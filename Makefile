@@ -1,4 +1,4 @@
-.PHONY: build test icon app release run clean xcode
+.PHONY: build test icon app release dmg dmg-all run clean xcode
 
 XCODE_DEV_DIR := $(shell [ -d /Applications/Xcode.app/Contents/Developer ] && echo /Applications/Xcode.app/Contents/Developer)
 ENV_PREFIX := $(if $(XCODE_DEV_DIR),DEVELOPER_DIR=$(XCODE_DEV_DIR),)
@@ -17,6 +17,13 @@ app:
 
 release:
 	./scripts/bundle_app.sh release
+
+dmg:
+	./scripts/package_dmg.sh
+
+dmg-all:
+	./scripts/package_dmg.sh arm64
+	./scripts/package_dmg.sh x86_64
 
 run: app
 	open build/SnapClip.app

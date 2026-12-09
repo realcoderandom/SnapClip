@@ -134,8 +134,20 @@ make app
 # Build release .app bundle
 make release
 
+# Package DMG for current architecture, or both arm64 & x86_64
+make dmg
+make dmg-all
+
 # Build and launch SnapClip.app
 make run
+```
+
+### Prebuilt DMG Releases
+
+Prebuilt `arm64` (Apple Silicon) and `x86_64` (Intel) `.dmg` packages are built automatically via GitHub Actions on tagged releases (`v*`). Because releases currently use free ad-hoc signing without Apple notarization, if macOS Gatekeeper blocks the first launch after dragging `SnapClip.app` into `/Applications`, run:
+
+```bash
+xattr -cr /Applications/SnapClip.app
 ```
 
 ### Open in Xcode

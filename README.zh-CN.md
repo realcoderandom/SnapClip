@@ -128,8 +128,20 @@ make app
 # 构建 Release 版本 .app
 make release
 
+# 打包当前架构的 DMG，或分别打包 arm64 与 x86_64 两个 DMG
+make dmg
+make dmg-all
+
 # 构建并启动应用
 make run
+```
+
+### 下载预构建 DMG
+
+推送 `v*` 标签后，GitHub Actions 会自动分别构建 `arm64`（Apple Silicon）与 `x86_64`（Intel）两个 `.dmg` 安装包并发布到 Releases。由于当前 Release 使用免费的 ad-hoc 签名（未经过 Apple 公证），将 `SnapClip.app` 拖入 `/Applications` 后若首次打开被 macOS Gatekeeper 拦截，可执行以下命令后重新打开：
+
+```bash
+xattr -cr /Applications/SnapClip.app
 ```
 
 ### 使用 Xcode 打开

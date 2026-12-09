@@ -2,21 +2,27 @@
 set -euo pipefail
 
 CONFIG="${1:-debug}"
+ARCH="${2:-${ARCH:-}}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="SnapClip"
 BUNDLE_ID="com.snapclip.app"
-BUILD_DIR="$ROOT_DIR/build"
+BUILD_DIR="${OUTPUT_DIR:-$ROOT_DIR/build}"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 
 if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer" ]]; then
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
-echo "Building $APP_NAME ($CONFIG)..."
-cd "$ROOT_DIR"
-swift build -c "$CONFIG"
+BUILD_ARGS=(-c "$CONFIG")
+if [[ -n "$ARCH" ]]; then
+  BUILD_ARGS+=(--arch "$ARCH")
+fi
 
-BIN_PATH="$(swift build -c "$CONFIG" --show-bin-path)/$APP_NAME"
+echo "Building $APP_NAME ($CONFIG${ARCH:+, $ARCH})..."
+cd "$ROOT_DIR"
+swift build "${BUILD_ARGS[@]}"
+
+BIN_PATH="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)/$APP_NAME"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "Error: Binary not found at $BIN_PATH" >&2
   exit 1
@@ -36,6 +42,13 @@ sed \
   -e "s|\$(EXECUTABLE_NAME)|$APP_NAME|g" \
   -e "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$BUNDLE_ID|g" \
   "$ROOT_DIR/Resources/Info.plist" > "$APP_BUNDLE/Contents/Info.plist"
+
+if [[ -n "${APP_VERSION:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_BUNDLE/Contents/Info.plist"
+fi
+if [[ -n "${APP_BUILD_NUMBER:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_BUNDLE/Contents/Info.plist"
+fi
 
 printf "APPL????" > "$APP_BUNDLE/Contents/PkgInfo"
 
