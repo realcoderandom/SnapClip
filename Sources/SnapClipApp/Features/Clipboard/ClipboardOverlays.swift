@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SnapClipCore
 import SwiftUI
 
@@ -114,11 +115,17 @@ struct ClipboardQuickLookOverlay: View {
                let cached = ClipboardImageCache.shared.cachedPreview(for: fileName) {
                 fullImage = cached
             }
-            let decoded = await Task.detached(priority: .userInitiated) {
-                NSImage(contentsOf: imageURL)
+            let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
+                guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
+                    return nil
+                }
+                return CGImageSourceCreateImageAtIndex(source, 0, nil)
             }.value
             if !Task.isCancelled, let decoded {
-                fullImage = decoded
+                fullImage = NSImage(
+                    cgImage: decoded,
+                    size: NSSize(width: decoded.width, height: decoded.height)
+                )
             }
         }
     }

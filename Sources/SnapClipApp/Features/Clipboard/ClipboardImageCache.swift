@@ -20,7 +20,12 @@ final class ClipboardImageCache {
         return cache
     }()
 
-    private var inFlightTasks: [String: Task<NSImage?, Never>] = [:]
+    private struct DecodedImage: Sendable {
+        let cgImage: CGImage
+        let byteCost: Int
+    }
+
+    private var inFlightTasks: [String: Task<DecodedImage?, Never>] = [:]
 
     private init() {}
 
@@ -90,36 +95,52 @@ final class ClipboardImageCache {
         url: URL,
         maxPixelSize: Int
     ) async -> NSImage? {
+        let nsKey = cacheKey as NSString
+        if let cached = cache.object(forKey: nsKey) {
+            return cached
+        }
+
+        let task: Task<DecodedImage?, Never>
+        let isOwner: Bool
         if let existingTask = inFlightTasks[flightKey] {
-            return await existingTask.value
-        }
-
-        let task = Task<NSImage?, Never> {
-            let decoded: (CGImage, Int)? = await Task.detached(priority: .userInitiated) {
+            task = existingTask
+            isOwner = false
+        } else {
+            let newTask = Task.detached(priority: .userInitiated) {
                 Self.decodeDownsampledCGImage(url: url, maxPixelSize: maxPixelSize)
-            }.value
-
-            guard let (cgImage, byteCost) = decoded else {
-                return nil
             }
-            let image = NSImage(
-                cgImage: cgImage,
-                size: NSSize(width: cgImage.width, height: cgImage.height)
-            )
-            cache.setObject(image, forKey: cacheKey as NSString, cost: byteCost)
-            return image
+            inFlightTasks[flightKey] = newTask
+            task = newTask
+            isOwner = true
         }
 
-        inFlightTasks[flightKey] = task
-        let result = await task.value
-        inFlightTasks.removeValue(forKey: flightKey)
-        return result
+        let decoded = await task.value
+        if isOwner, inFlightTasks[flightKey] == task {
+            inFlightTasks.removeValue(forKey: flightKey)
+        }
+
+        guard !task.isCancelled else {
+            return nil
+        }
+        if let cached = cache.object(forKey: nsKey) {
+            return cached
+        }
+        guard let decoded else {
+            return nil
+        }
+
+        let image = NSImage(
+            cgImage: decoded.cgImage,
+            size: NSSize(width: decoded.cgImage.width, height: decoded.cgImage.height)
+        )
+        cache.setObject(image, forKey: nsKey, cost: decoded.byteCost)
+        return image
     }
 
     private nonisolated static func decodeDownsampledCGImage(
         url: URL,
         maxPixelSize: Int
-    ) -> (CGImage, Int)? {
+    ) -> DecodedImage? {
         let sourceOptions: [CFString: Any] = [
             kCGImageSourceShouldCache: false
         ]
@@ -142,6 +163,6 @@ final class ClipboardImageCache {
         }
 
         let byteCost = max(1, cgImage.bytesPerRow * cgImage.height)
-        return (cgImage, byteCost)
+        return DecodedImage(cgImage: cgImage, byteCost: byteCost)
     }
 }
