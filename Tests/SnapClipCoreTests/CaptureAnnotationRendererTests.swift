@@ -1,0 +1,199 @@
+import CoreGraphics
+import Testing
+@testable import SnapClipCore
+
+@Suite("CaptureAnnotationRenderer")
+struct CaptureAnnotationRendererTests {
+    /// Creates an RGBA CGImage where the top half is pure red and the bottom half is pure blue,
+    /// with a vertical white stripe down the center for verifying blur/mosaic & coordinate orientation.
+    private func makeTestBackdrop(width: Int, height: Int) -> CGImage? {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        // CoreGraphics origin is bottom-left: y in [height/2, height) is TOP half visually.
+        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height / 2))
+
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: height / 2, width: width, height: height / 2))
+
+        // Vertical white stripe in the middle to give high-contrast edges for mosaic/blur tests.
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: width / 2 - 4, y: 0, width: 8, height: height))
+
+        return ctx.makeImage()
+    }
+
+    /// Reads an RGBA pixel at top-left coordinates (x, y) from `image`.
+    private func pixelRGBA(in image: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8)? {
+        guard x >= 0, y >= 0, x < image.width, y < image.height else { return nil }
+        let bytesPerRow = image.width * 4
+        var buffer = [UInt8](repeating: 0, count: image.height * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+
+        let ok: Bool = buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: image.width,
+                      height: image.height,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else {
+                return false
+            }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        guard ok else { return nil }
+
+        // In memory after unflipped CGContext.draw, row 0 is the TOP row of the image.
+        let offset = y * bytesPerRow + x * 4
+        return (buffer[offset], buffer[offset + 1], buffer[offset + 2], buffer[offset + 3])
+    }
+
+    @Test("Renders rectangle, arrow, and freehand annotations at Retina 2x coordinates without Y-flip")
+    func rendersVectorAnnotationsAtRetinaScale() throws {
+        // 2x Retina display: viewSize 200x200 -> image 400x400
+        guard let backdrop = makeTestBackdrop(width: 400, height: 400) else {
+            Issue.record("Failed to create test backdrop")
+            return
+        }
+
+        let selection = CGRect(x: 20, y: 20, width: 160, height: 160)
+        let annotations: [CaptureAnnotation] = [
+            // Green rectangle in the top-left quadrant (view y=30..70 -> inside red top half)
+            CaptureAnnotation(kind: .rectangle(
+                rect: CGRect(x: 30, y: 30, width: 40, height: 40),
+                color: .green,
+                lineWidth: 6
+            )),
+            // Yellow arrow in the bottom-right quadrant (view y=130..160 -> inside blue bottom half)
+            CaptureAnnotation(kind: .arrow(
+                start: CGPoint(x: 110, y: 140),
+                end: CGPoint(x: 160, y: 140),
+                color: .yellow,
+                lineWidth: 6
+            )),
+            // Blue freehand stroke across top-right (view y=50 -> inside red top half)
+            CaptureAnnotation(kind: .freehand(
+                points: [CGPoint(x: 120, y: 50), CGPoint(x: 145, y: 50), CGPoint(x: 165, y: 50)],
+                color: .blue,
+                lineWidth: 6
+            ))
+        ]
+
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: backdrop,
+            selectionRectInView: selection,
+            viewSize: CGSize(width: 200, height: 200),
+            annotations: annotations
+        )
+
+        #expect(rendered.width == 320)
+        #expect(rendered.height == 320)
+
+        // Check untouched top-left corner inside crop (view (22, 22) -> crop pixel (4, 4)): should be red.
+        let untouchedTop = try #require(pixelRGBA(in: rendered, x: 4, y: 4))
+        #expect(untouchedTop.r > 230 && untouchedTop.g < 25 && untouchedTop.b < 25)
+
+        // Check untouched bottom-left corner inside crop (view (22, 175) -> crop pixel (4, 310)): should be blue.
+        let untouchedBottom = try #require(pixelRGBA(in: rendered, x: 4, y: 310))
+        #expect(untouchedBottom.b > 230 && untouchedBottom.r < 25)
+
+        // Check green rectangle top border (view (50, 30) -> crop pixel (60, 20)): should be green!
+        let rectStroke = try #require(pixelRGBA(in: rendered, x: 60, y: 20))
+        #expect(rectStroke.g > 170 && rectStroke.r < 90)
+
+        // Check yellow arrow shaft (view (130, 140) -> crop pixel (220, 240)): should be yellow!
+        let arrowShaft = try #require(pixelRGBA(in: rendered, x: 220, y: 240))
+        #expect(arrowShaft.r > 220 && arrowShaft.g > 180 && arrowShaft.b < 40)
+
+        // Check blue freehand stroke (view (145, 50) -> crop pixel (250, 60)): should be blue!
+        let freehandStroke = try #require(pixelRGBA(in: rendered, x: 250, y: 60))
+        #expect(freehandStroke.b > 220 && freehandStroke.r < 40)
+    }
+
+    @Test("Renders pixelate mosaic and Gaussian blur strictly within painted brush strokes")
+    func rendersMosaicAndGaussianBlur() throws {
+        guard let backdrop = makeTestBackdrop(width: 200, height: 200) else {
+            Issue.record("Failed to create test backdrop")
+            return
+        }
+
+        let selection = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let annotations: [CaptureAnnotation] = [
+            // Pixelate stroke across the vertical white stripe in the RED top half (y = 40)
+            CaptureAnnotation(kind: .redact(
+                points: [CGPoint(x: 75, y: 40), CGPoint(x: 125, y: 40)],
+                mode: .pixelate,
+                brushWidth: 28
+            )),
+            // Gaussian blur stroke across the vertical white stripe in the BLUE bottom half (y = 160)
+            CaptureAnnotation(kind: .redact(
+                points: [CGPoint(x: 75, y: 160), CGPoint(x: 125, y: 160)],
+                mode: .gaussian,
+                brushWidth: 28
+            ))
+        ]
+
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: backdrop,
+            selectionRectInView: selection,
+            viewSize: CGSize(width: 200, height: 200),
+            annotations: annotations
+        )
+
+        // Top stripe at y=40 was pixelated across red+white, so pure white center pixel (100, 40)
+        // must become blended (reddish-pink: r high, g & b reduced from 255) and NOT flipped to blue!
+        let pixelatedCenter = try #require(pixelRGBA(in: rendered, x: 100, y: 40))
+        #expect(pixelatedCenter.r > 200)
+        #expect(pixelatedCenter.g < 240)
+        #expect(pixelatedCenter.b < 240)
+
+        // Untouched stripe in top half at y=80 must remain pure white.
+        let untouchedTopStripe = try #require(pixelRGBA(in: rendered, x: 100, y: 80))
+        #expect(untouchedTopStripe.r == 255 && untouchedTopStripe.g == 255 && untouchedTopStripe.b == 255)
+
+        // Bottom stripe at y=160 was Gaussian-blurred across blue+white, so (100, 160)
+        // must become bluish-white (b high, r & g clearly reduced from 255) and NOT flipped to red!
+        let blurredCenter = try #require(pixelRGBA(in: rendered, x: 100, y: 160))
+        #expect(blurredCenter.b > 200)
+        #expect(blurredCenter.r < 220)
+        #expect(blurredCenter.g < 220)
+
+        // Untouched stripe in bottom half at y=120 must remain pure white.
+        let untouchedBottomStripe = try #require(pixelRGBA(in: rendered, x: 100, y: 120))
+        #expect(untouchedBottomStripe.r == 255 && untouchedBottomStripe.g == 255 && untouchedBottomStripe.b == 255)
+    }
+
+    @Test("Generates valid arrow geometry and rejects degenerate zero-length arrows")
+    func computesArrowGeometry() {
+        #expect(CaptureArrowShape.make(start: CGPoint(x: 10, y: 10), end: CGPoint(x: 10, y: 10), lineWidth: 4) == nil)
+
+        let arrow = CaptureArrowShape.make(
+            start: CGPoint(x: 0, y: 0),
+            end: CGPoint(x: 100, y: 0),
+            lineWidth: 4
+        )
+        #expect(arrow != nil)
+        #expect(arrow?.tip == CGPoint(x: 100, y: 0))
+        #expect((arrow?.shaftEnd.x ?? 0) < 100)
+        #expect((arrow?.leftWing.y ?? 0) > 0)
+        #expect((arrow?.rightWing.y ?? 0) < 0)
+    }
+}

@@ -1,0 +1,153 @@
+<div align="center">
+  <img src="Resources/AppIcon.png" width="96" height="96" alt="SnapClip App Icon" />
+  <h1>SnapClip</h1>
+  <p>
+    极简、极速的 macOS 原生桌面生产力增强工具，将<strong>剪贴板历史回溯</strong>、<strong>智能截屏与标注</strong>、<strong>屏幕贴图</strong>与<strong>端侧 AI 识别 (OCR / 二维码)</strong>深度整合为无缝的信息捕获与重组闭环。
+  </p>
+  <p>
+    <a href="README.md">English</a> | <strong>简体中文</strong>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple" alt="macOS 14.0+" />
+    <img src="https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&logoColor=white" alt="Swift 6.0" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+  </p>
+</div>
+
+---
+
+## 核心闭环
+
+1. **剪贴板历史回溯 (`⌥⇧V`)**
+   - 后台低开销监听 `NSPasteboard`（自动忽略 1Password 等密码管理器的敏感/临时剪贴板内容）。
+   - 基于 SQLite 持久化与 **FTS5 Trigram 全文检索**，支持文本、链接、图片记录与内容哈希去重、置顶收藏、类型筛选、一键直接粘贴与删除撤销（`⌘Z`）。
+   - **智能语义识别**：自动识别颜色值（HEX/RGB 色块预览）、邮箱、电话、本地文件路径（支持在访达中显示）及代码片段。
+   - 键盘优先交互：支持快速预览（`Space` / `⌘Y`）、`⌘1–⌘9` 直达前 9 条、可配置回车默认粘贴或复制、自定义窗口尺寸与弹出位置，以及内置快捷键速查表（`⌘/`）。
+   - **图片端侧 OCR & 二维码索引**：默认按需识别省电（也可切换低优先级后台自动索引），识别结果自动缓存，可直接在剪贴板历史中用文字搜到历史截图。
+
+2. **智能截屏与标注 (`⌥⇧A`)**
+   - 基于 `ScreenCaptureKit` (`SCScreenshotManager`) 无闪烁冻结当前屏幕，支持**自动捕获鼠标下方窗口**（单击直接锁定）与**拖拽自由框选**，实时显示应用名与像素尺寸，锁定后支持整体拖拽移动与八方向精细调框。
+   - **内置矢量标注与隐私打码**：
+     - 矩形框（`1`）、箭头（`2`）、自由画笔（`3`）、马赛克像素化 / 高斯模糊笔刷（`4`），支持逐步撤销（`⌘Z`）。
+     - 提供 5 种高对比度颜色（红/黄/蓝/绿/白）与 3 档线宽/笔刷大小。
+   - 截屏后的浮动操作菜单一键：**复制**（`↵`，自动入库剪贴板）、**贴图**（`P`，原位悬浮置顶）、**OCR / 二维码识别**（`O`）、**保存 PNG**（`S`）。
+
+3. **屏幕贴图 (`⌥⇧P` 或截屏/剪贴板一键贴图)**
+   - 无边框始终置顶浮窗（`NSPanel`），支持图片与可选中文本卡片。
+   - 拖拽移动、滚轮平滑缩放、悬停快捷栏与右键菜单支持调整透明度（`100%` / `85%` / `65%` / `45%`）、重置缩放、复制、对贴图二次执行 OCR/二维码识别、`Esc` 关闭。
+
+4. **端侧 AI 识别 (Apple Vision)**
+   - 深度集成在截屏操作菜单、剪贴板历史与屏幕贴图右键菜单中，完全基于 Apple `Vision` 框架本地运行（支持中/英/日文本 OCR + 二维码/条形码解析），零网络延迟、数据不出本机。
+   - 识别结果支持一键打开二维码链接、复制全文或直接生成文本贴图。
+
+## 快捷键一览
+
+### 全局快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `⌥⇧V` | 打开 / 关闭剪贴板历史 |
+| `⌥⇧A` | 启动智能截屏（窗口 / 区域 / 标注 / OCR） |
+| `⌥⇧P` | 将最新一条剪贴板内容贴图到屏幕 |
+
+### 截屏界面
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `1` / `2` / `3` / `4` | 切换矩形 / 箭头 / 自由画笔 / 马赛克与模糊工具 |
+| `⌘Z` | 撤销上一条标注 |
+| `↵` | 复制选区到剪贴板 |
+| `P` | 原位贴图到桌面 |
+| `O` | 端侧 OCR / 二维码识别 |
+| `S` | 保存为 PNG |
+| `Esc` | 重新选择 / 取消截屏 |
+
+### 剪贴板历史面板
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `↑` / `↓`（`⌘↑` / `⌘↓`） | 上下选择条目（跳到顶部 / 底部） |
+| `Tab` / `⇧Tab` 或 `⌘←` / `⌘→` | 切换分类筛选 |
+| `⌘F` | 聚焦搜索框 |
+| `↵` / `⌘↵` / `⇧↵` | 默认操作（粘贴或复制） / 切换另一操作 / 纯文本模式 |
+| `⌘1` – `⌘9` | 直达前 9 条记录 |
+| `Space` / `⌘Y` | 快速预览大图或全文 |
+| `⌘P` / `⌘E` / `⌘O` | 置顶条目 / 贴到屏幕 / 打开链接、邮箱或文件路径 |
+| `⌘⌫` / `⌘Z` | 删除条目 / 撤销最近删除 |
+| `⌘/` | 打开 / 关闭快捷键速查表 |
+| `Esc` | 清空搜索 / 关闭面板 |
+
+## 项目结构
+
+```text
+SnapClip/
+├── Package.swift                      # SwiftPM 工程定义（Swift 6 / macOS 14+）
+├── SnapClip.xcodeproj/                # 原生 Xcode 工程（可直接 Cmd+R 调试与打包）
+├── Makefile                           # 常用构建/测试/打包命令
+├── Resources/
+│   ├── Info.plist                     # LSUIElement 菜单栏应用与权限描述
+│   ├── SnapClip.entitlements          # 应用权限配置
+│   └── AppIcon.{icns,png,svg}         # 应用图标资源
+├── Sources/
+│   ├── SnapClipCore/                  # 纯核心引擎（可独立单元测试）
+│   │   ├── Models/                    # ClipboardItem, PinItem, VisionResult, AppSettings
+│   │   ├── Clipboard/                 # ClipboardStore, SQLite FTS5 数据库, Monitor, TextInspector
+│   │   ├── Capture/                   # ScreenCaptureService, 选区几何, 标注与渲染引擎
+│   │   ├── Vision/                    # VisionRecognitionService, ClipboardVisionIndexer
+│   │   └── System/                    # HotKeyManager (Carbon), PermissionsManager
+│   └── SnapClipApp/                   # AppKit + SwiftUI 界面层
+│       ├── App/                       # SnapClipApp, AppDelegate, AppCoordinator
+│       ├── Shared/                    # FloatingPanel, PasteService, StatusHUD
+│       └── Features/                  # MenuBar, Clipboard, Capture, Pin, Vision, Settings
+├── Tests/
+│   └── SnapClipCoreTests/             # 存储、语义解析、截屏标注与端侧 Vision 单元测试
+└── scripts/
+    ├── bundle_app.sh                  # SwiftPM 构建并封装为签名 .app
+    └── generate_app_icon.swift        # 生成应用图标资源
+```
+
+## 快速开始
+
+### 环境要求
+
+- **macOS 14.0+**（Sonoma 及以上）
+- **Xcode 16+** 或 **Swift 6.0+**
+
+### 命令行构建与运行
+
+```bash
+git clone https://github.com/realcoderandom/SnapClip.git
+cd SnapClip
+
+# 运行单元测试（包含存储去重/持久化、标注渲染与端侧 OCR/二维码真实识别测试）
+make test
+
+# 构建并打包为 build/SnapClip.app（Debug）
+make app
+
+# 构建 Release 版本 .app
+make release
+
+# 构建并启动应用
+make run
+```
+
+### 使用 Xcode 打开
+
+```bash
+make xcode
+# 或：open SnapClip.xcodeproj
+```
+
+## 系统权限与代码签名
+
+- **屏幕录制权限**（用于局部截屏、屏幕贴图与端侧识别）：
+  首次使用时，请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中允许 `SnapClip`。
+- **辅助功能权限**（可选，用于剪贴板历史回车直接粘贴到前台应用）：
+  在「系统设置 → 隐私与安全性 → 辅助功能」中允许 `SnapClip`；未授权时会自动降级为仅复制到剪贴板。
+- **代码签名说明**：
+  `scripts/bundle_app.sh` 与 `SnapClip.xcodeproj` 默认使用 ad-hoc 签名（`-`），若本机钥匙串存在名为 `SnapClip Dev` 的自签名证书则脚本会自动选用。由于 macOS 会在 ad-hoc 签名重新构建后重置屏幕录制/辅助功能授权，本地开发时可在「钥匙串访问」中创建一个名为 `SnapClip Dev` 的自签名代码签名证书（或通过 `SIGN_IDENTITY="你的证书名" make app` 指定），以在反复构建时保留系统权限。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

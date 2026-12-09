@@ -1,0 +1,159 @@
+<div align="center">
+  <img src="Resources/AppIcon.png" width="96" height="96" alt="SnapClip App Icon" />
+  <h1>SnapClip</h1>
+  <p>
+    A fast, minimalist native macOS productivity tool combining <strong>Clipboard History</strong>,
+    <strong>Smart Screenshots &amp; Annotations</strong>, <strong>Floating Screen Pins</strong>,
+    and <strong>On-Device OCR / QR Recognition</strong> in one seamless workflow.
+  </p>
+  <p>
+    <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/macOS-14.0%2B-000000?logo=apple" alt="macOS 14.0+" />
+    <img src="https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&logoColor=white" alt="Swift 6.0" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+  </p>
+</div>
+
+---
+
+## Core Workflow
+
+1. **Clipboard History (`⌥⇧V`)**
+   - Low-overhead `NSPasteboard` monitoring that automatically ignores concealed/transient entries from password managers (such as 1Password).
+   - Persistent SQLite storage with **FTS5 trigram full-text search**, content-hash deduplication, pinning/favorites, category filtering, direct paste or copy, and undoable deletion (`⌘Z`).
+   - **Smart semantic recognition** for copied text: HEX/RGB color swatches, email addresses, phone numbers, local file paths (reveal in Finder), and code snippets.
+   - Keyboard-first panel with Quick Look (`Space` / `⌘Y`), instant top-9 selection (`⌘1–⌘9`), configurable Return-key behavior, resizable window, and an in-app shortcuts cheatsheet (`⌘/`).
+   - **On-device OCR & QR indexing** for clipboard images (on-demand by default for low power usage, or optional low-priority background indexing), allowing you to search past screenshots by their text content.
+
+2. **Smart Screenshot & Annotation (`⌥⇧A`)**
+   - Powered by `ScreenCaptureKit` (`SCScreenshotManager`) to freeze the active display cleanly.
+   - **Auto-detects windows under the cursor** (single-click to snap & lock) or drag for freeform selection, with live app name & pixel dimension HUD, drag-to-move, and 8-handle resizing.
+   - **Built-in vector annotations & privacy redaction**:
+     - Rectangle (`1`), Arrow (`2`), Freehand pen (`3`), Mosaic pixelate & Gaussian blur brush (`4`), Undo (`⌘Z`).
+     - 5 high-contrast colors (Red, Yellow, Blue, Green, White) and 3 stroke/brush sizes.
+   - Floating action bar right beside the selection: **Copy** (`↵`, saved to clipboard history), **Pin to Screen** (`P`, floats in place), **OCR / QR Recognition** (`O`), and **Save PNG** (`S`).
+
+3. **Floating Screen Pins (`⌥⇧P` or one-click from Capture / Clipboard)**
+   - Frameless, always-on-top floating panels (`NSPanel`) for both images and selectable text cards.
+   - Drag to move, scroll wheel to smoothly zoom, hover toolbar & right-click menu for opacity presets (`100%` / `85%` / `65%` / `45%`), reset zoom, copy, run on-device OCR/QR on pinned images, or press `Esc` to close.
+
+4. **On-Device AI Recognition (Apple Vision)**
+   - Deeply integrated across screenshot capture, clipboard history, and pinned images.
+   - Runs 100% locally via Apple's `Vision` framework (multi-language OCR for Chinese / English / Japanese + QR & barcode decoding) — zero network latency, your data never leaves your Mac.
+   - One-click to open detected QR links, copy extracted text, or pin recognized text directly to the desktop.
+
+> **Note:** The application UI is currently localized in Simplified Chinese (`zh-Hans`). Contributions for English and other localizations are welcome!
+
+## Keyboard Shortcuts
+
+### Global Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌥⇧V` | Toggle Clipboard History |
+| `⌥⇧A` | Start Smart Screenshot (Window / Region / Annotate / OCR) |
+| `⌥⇧P` | Pin Latest Clipboard Item |
+
+### Screenshot Overlay
+
+| Shortcut | Action |
+| --- | --- |
+| `1` / `2` / `3` / `4` | Toggle Rectangle / Arrow / Freehand / Mosaic & Blur tool |
+| `⌘Z` | Undo last annotation |
+| `↵` | Copy selection to clipboard |
+| `P` | Pin selection to screen |
+| `O` | Run on-device OCR / QR recognition |
+| `S` | Save selection as PNG |
+| `Esc` | Reset selection / Cancel capture |
+
+### Clipboard History Panel
+
+| Shortcut | Action |
+| --- | --- |
+| `↑` / `↓` (`⌘↑` / `⌘↓`) | Navigate items (jump to top / bottom) |
+| `Tab` / `⇧Tab` or `⌘←` / `⌘→` | Switch category filter |
+| `⌘F` | Focus search bar |
+| `↵` / `⌘↵` / `⇧↵` | Default action (Paste or Copy) / Alternate action / Plain text |
+| `⌘1` – `⌘9` | Jump directly to items 1–9 |
+| `Space` / `⌘Y` | Quick Look preview |
+| `⌘P` / `⌘E` / `⌘O` | Pin item / Pin to screen / Open link, email, or file path |
+| `⌘⌫` / `⌘Z` | Delete item / Undo recent deletion |
+| `⌘/` | Toggle shortcuts cheatsheet |
+| `Esc` | Clear search / Close panel |
+
+## Project Structure
+
+```text
+SnapClip/
+├── Package.swift                      # SwiftPM manifest (Swift 6 / macOS 14+)
+├── SnapClip.xcodeproj/                # Native Xcode project (Cmd+R ready)
+├── Makefile                           # Common build, test, and bundle commands
+├── Resources/
+│   ├── Info.plist                     # LSUIElement menu bar app config & usage descriptions
+│   ├── SnapClip.entitlements          # App entitlements
+│   └── AppIcon.{icns,png,svg}         # App icon assets
+├── Sources/
+│   ├── SnapClipCore/                  # Platform core engine (independently unit-testable)
+│   │   ├── Models/                    # ClipboardItem, PinItem, VisionResult, AppSettings
+│   │   ├── Clipboard/                 # ClipboardStore, SQLite FTS5 DB, Monitor, TextInspector
+│   │   ├── Capture/                   # ScreenCaptureService, Geometry, Annotations & Renderer
+│   │   ├── Vision/                    # VisionRecognitionService, ClipboardVisionIndexer
+│   │   └── System/                    # HotKeyManager (Carbon), PermissionsManager
+│   └── SnapClipApp/                   # AppKit + SwiftUI UI layer
+│       ├── App/                       # SnapClipApp, AppDelegate, AppCoordinator
+│       ├── Shared/                    # FloatingPanel, PasteService, StatusHUD
+│       └── Features/                  # MenuBar, Clipboard, Capture, Pin, Vision, Settings
+├── Tests/
+│   └── SnapClipCoreTests/             # Unit tests for storage, text inspection, capture & Vision
+└── scripts/
+    ├── bundle_app.sh                  # Builds via SwiftPM and packages a signed .app bundle
+    └── generate_app_icon.swift        # Generates AppIcon assets
+```
+
+## Getting Started
+
+### Requirements
+
+- **macOS 14.0+** (Sonoma or later)
+- **Xcode 16+** or **Swift 6.0+**
+
+### Build & Run from CLI
+
+```bash
+git clone https://github.com/realcoderandom/SnapClip.git
+cd SnapClip
+
+# Run unit tests (storage deduplication/persistence, annotations, and on-device OCR/QR)
+make test
+
+# Build and package build/SnapClip.app (debug)
+make app
+
+# Build release .app bundle
+make release
+
+# Build and launch SnapClip.app
+make run
+```
+
+### Open in Xcode
+
+```bash
+make xcode
+# or: open SnapClip.xcodeproj
+```
+
+## Permissions & Code Signing
+
+- **Screen Recording** (Required for screenshots, pinning captures, and OCR):
+  Go to **System Settings → Privacy & Security → Screen & System Audio Recording** and allow `SnapClip`.
+- **Accessibility** (Optional, for direct auto-paste on `↵`):
+  Go to **System Settings → Privacy & Security → Accessibility** and allow `SnapClip`. Without it, SnapClip gracefully falls back to copying to the clipboard.
+- **Code Signing Tip**:
+  By default, `scripts/bundle_app.sh` and `SnapClip.xcodeproj` use ad-hoc signing (`-`), or automatically pick a local `"SnapClip Dev"` certificate if present in your keychain. Because macOS resets Screen Recording / Accessibility permissions whenever an ad-hoc-signed binary is rebuilt, you can optionally create a self-signed code-signing certificate named `SnapClip Dev` in Keychain Access (or pass `SIGN_IDENTITY="Your Certificate" make app`) to keep permissions across rebuilds.
+
+## License
+
+SnapClip is released under the [MIT License](LICENSE).

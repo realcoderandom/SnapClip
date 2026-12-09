@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# SwiftPM & Build Outputs
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.dSYM
+*.dSYM.zip
+*.dmg
+*.pkg
+
+# Xcode User Data
+xcuserdata/
+*.xcuserdata
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
