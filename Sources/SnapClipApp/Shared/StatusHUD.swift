@@ -59,9 +59,13 @@ final class StatusHUDController {
                 panel.orderOut(nil)
                 return
             }
-            await NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
-                panel.animator().alphaValue = 0
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.22
+                    panel.animator().alphaValue = 0
+                }, completionHandler: {
+                    continuation.resume()
+                })
             }
             guard !Task.isCancelled else { return }
             panel.orderOut(nil)
