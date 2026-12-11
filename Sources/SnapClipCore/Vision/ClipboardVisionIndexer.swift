@@ -26,16 +26,23 @@ public final class ClipboardVisionIndexer {
         }
     }
 
+    private enum JobSource: Sendable {
+        case fileURL(URL)
+        case data(Data)
+    }
+
     private struct Job {
         let itemID: UUID
-        let imageData: Data
+        let source: JobSource
     }
 
     public typealias Analyzer = @Sendable (Data) async throws -> VisionAnalysisResult
+    public typealias FileAnalyzer = @Sendable (URL) async throws -> VisionAnalysisResult
     public typealias CompletionHandler = @MainActor (UUID, VisionAnalysisResult) -> Void
 
     private let limits: Limits
-    private let analyzer: Analyzer
+    private let dataAnalyzer: Analyzer
+    private let fileAnalyzer: FileAnalyzer
     private let onComplete: CompletionHandler
 
     private var queue: [Job] = []
@@ -53,8 +60,11 @@ public final class ClipboardVisionIndexer {
         onComplete: @escaping CompletionHandler
     ) {
         self.limits = limits
-        self.analyzer = { data in
+        self.dataAnalyzer = { data in
             try await visionService.analyze(imageData: data, priority: .utility)
+        }
+        self.fileAnalyzer = { url in
+            try await visionService.analyze(imageURL: url, priority: .utility)
         }
         self.onComplete = onComplete
     }
@@ -65,13 +75,41 @@ public final class ClipboardVisionIndexer {
         onComplete: @escaping CompletionHandler
     ) {
         self.limits = limits
-        self.analyzer = analyzer
+        self.dataAnalyzer = analyzer
+        self.fileAnalyzer = { url in
+            let data = try Data(contentsOf: url)
+            return try await analyzer(data)
+        }
         self.onComplete = onComplete
+    }
+
+    public init(
+        limits: Limits = Limits(),
+        fileAnalyzer: @escaping FileAnalyzer,
+        onComplete: @escaping CompletionHandler
+    ) {
+        self.limits = limits
+        self.fileAnalyzer = fileAnalyzer
+        self.dataAnalyzer = { data in
+            try await VisionRecognitionService().analyze(imageData: data, priority: .utility)
+        }
+        self.onComplete = onComplete
+    }
+
+    /// Enqueues an image stored on disk without holding raw image bytes in memory.
+    @discardableResult
+    public func enqueue(item: ClipboardItem, imageURL: URL) -> Bool {
+        enqueueJob(item: item, source: .fileURL(imageURL))
     }
 
     @discardableResult
     public func enqueue(item: ClipboardItem, imageData: Data) -> Bool {
-        guard item.kind == .image, !imageData.isEmpty else { return false }
+        guard !imageData.isEmpty else { return false }
+        return enqueueJob(item: item, source: .data(imageData))
+    }
+
+    private func enqueueJob(item: ClipboardItem, source: JobSource) -> Bool {
+        guard item.kind == .image else { return false }
         guard !item.hasVisionMetadata else { return false }
         guard isEligibleForBackgroundIndexing(width: item.imageWidth, height: item.imageHeight) else {
             return false
@@ -85,7 +123,7 @@ public final class ClipboardVisionIndexer {
             queuedIDs.remove(dropped.itemID)
         }
 
-        queue.append(Job(itemID: item.id, imageData: imageData))
+        queue.append(Job(itemID: item.id, source: source))
         queuedIDs.insert(item.id)
         startWorkerIfNeeded()
         return true
@@ -130,8 +168,15 @@ public final class ClipboardVisionIndexer {
                 self.queuedIDs.remove(job.itemID)
                 self.activeItemID = job.itemID
 
-                let analyzer = self.analyzer
-                let result = try? await analyzer(job.imageData)
+                let result: VisionAnalysisResult?
+                switch job.source {
+                case .fileURL(let url):
+                    let fileAnalyzer = self.fileAnalyzer
+                    result = try? await fileAnalyzer(url)
+                case .data(let data):
+                    let dataAnalyzer = self.dataAnalyzer
+                    result = try? await dataAnalyzer(data)
+                }
 
                 let wasCancelled = Task.isCancelled || self.activeItemID != job.itemID
                 if self.activeItemID == job.itemID {

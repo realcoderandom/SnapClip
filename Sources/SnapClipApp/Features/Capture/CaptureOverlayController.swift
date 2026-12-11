@@ -203,6 +203,8 @@ public final class CaptureOverlayController {
     private let rootView: CaptureOverlayRootView
     private let selectionState: CaptureSelectionState
     private var hotKeySession: CaptureHotKeySession?
+    private var pixelatePreviewTask: Task<Void, Never>?
+    private var blurPreviewTask: Task<Void, Never>?
     private var isShown = false
 
     public init(
@@ -314,6 +316,12 @@ public final class CaptureOverlayController {
 
         hotKeySession?.invalidate()
         hotKeySession = nil
+        pixelatePreviewTask?.cancel()
+        pixelatePreviewTask = nil
+        blurPreviewTask?.cancel()
+        blurPreviewTask = nil
+        selectionState.pixelatedPreviewImage = nil
+        selectionState.blurredPreviewImage = nil
         rootView.setHoveringToolbar(false)
         panel.orderOut(nil)
         NSCursor.arrow.set()
@@ -372,22 +380,45 @@ public final class CaptureOverlayController {
     }
 
     private func ensureBlurPreviewImage(for mode: CaptureBlurMode) {
+        let sourceImage = snapshot.image
+        let targetSize = screen.frame.size
+
         switch mode {
         case .pixelate:
-            guard selectionState.pixelatedPreviewImage == nil else { return }
-            selectionState.pixelatedPreviewImage = CaptureAnnotationRenderer.makePixelatedImage(
-                from: snapshot.image,
-                blockSizePixels: max(4, Int(CaptureAnnotationRenderer.defaultBlockPoints.rounded())),
-                targetSize: screen.frame.size
-            )
+            guard selectionState.pixelatedPreviewImage == nil, pixelatePreviewTask == nil else { return }
+            let blockSize = max(4, Int(CaptureAnnotationRenderer.defaultBlockPoints.rounded()))
+            pixelatePreviewTask = Task { [weak self] in
+                let image = await Task.detached(priority: .userInitiated) {
+                    autoreleasepool {
+                        CaptureAnnotationRenderer.makePixelatedImage(
+                            from: sourceImage,
+                            blockSizePixels: blockSize,
+                            targetSize: targetSize
+                        )
+                    }
+                }.value
+                guard !Task.isCancelled, let self, self.isShown else { return }
+                self.selectionState.pixelatedPreviewImage = image
+                self.pixelatePreviewTask = nil
+            }
 
         case .gaussian:
-            guard selectionState.blurredPreviewImage == nil else { return }
-            selectionState.blurredPreviewImage = CaptureAnnotationRenderer.makeBlurredImage(
-                from: snapshot.image,
-                radiusPixels: CaptureAnnotationRenderer.defaultBlurRadiusPoints,
-                targetSize: screen.frame.size
-            )
+            guard selectionState.blurredPreviewImage == nil, blurPreviewTask == nil else { return }
+            let radius = CaptureAnnotationRenderer.defaultBlurRadiusPoints
+            blurPreviewTask = Task { [weak self] in
+                let image = await Task.detached(priority: .userInitiated) {
+                    autoreleasepool {
+                        CaptureAnnotationRenderer.makeBlurredImage(
+                            from: sourceImage,
+                            radiusPixels: radius,
+                            targetSize: targetSize
+                        )
+                    }
+                }.value
+                guard !Task.isCancelled, let self, self.isShown else { return }
+                self.selectionState.blurredPreviewImage = image
+                self.blurPreviewTask = nil
+            }
         }
     }
 

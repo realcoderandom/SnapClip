@@ -1,4 +1,5 @@
 import AppKit
+import Dispatch
 import Foundation
 import ImageIO
 
@@ -26,8 +27,28 @@ final class ClipboardImageCache {
     }
 
     private var inFlightTasks: [String: Task<DecodedImage?, Never>] = [:]
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
-    private init() {}
+    private init() {
+        installMemoryPressureHandler()
+    }
+
+    private func installMemoryPressureHandler() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            let event = source?.data ?? []
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if event.contains(.critical) {
+                    self.removeAll()
+                } else {
+                    self.removePreviews()
+                }
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
 
     func cachedThumbnail(for key: String) -> NSImage? {
         thumbnailCache.object(forKey: key as NSString)

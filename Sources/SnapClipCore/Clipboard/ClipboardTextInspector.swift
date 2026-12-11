@@ -47,6 +47,22 @@ public struct ClipboardColorValue: Equatable, Sendable {
 }
 
 public enum ClipboardTextInspector {
+    /// Classifies clipboard text purely in memory without touching the filesystem.
+    /// File-path candidates are returned as `.plain` until verified asynchronously.
+    public static func fastTrait(for text: String) -> ClipboardTextTrait {
+        trait(for: text, fileExists: { _ in false })
+    }
+
+    /// Returns a normalized local path candidate if `text` looks like a single-line file path,
+    /// without touching the filesystem.
+    public static func candidateFilePath(for text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 1024, !trimmed.contains(where: \.isNewline) else {
+            return nil
+        }
+        return filePath(from: trimmed)
+    }
+
     /// Classifies a clipboard text. Cheap enough to run for every visible row.
     public static func trait(
         for text: String,
@@ -190,15 +206,23 @@ public enum ClipboardTextInspector {
     // MARK: - Code heuristics
 
     public static func looksLikeCode(_ text: String) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).prefix(80)
-        guard lines.count >= 2 else { return false }
+        let sample = text.prefix(16_384)
+        var lineCount = 0
         var score = 0
         var indentedLines = 0
         let keywords = [
             "func ", "let ", "var ", "const ", "return ", "import ", "class ", "struct ",
             "def ", "public ", "private ", "#include", "function ", "if (", "for (", "=>", "SELECT ",
         ]
-        for line in lines {
+
+        var idx = sample.startIndex
+        while idx < sample.endIndex && lineCount < 80 {
+            let lineEnd = sample[idx...].firstIndex(of: "\n") ?? sample.endIndex
+            let line = sample[idx..<lineEnd]
+            idx = lineEnd < sample.endIndex ? sample.index(after: lineEnd) : sample.endIndex
+            if line.isEmpty { continue }
+
+            lineCount += 1
             if line.hasPrefix("    ") || line.hasPrefix("\t") { indentedLines += 1 }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasSuffix("{") || trimmed.hasSuffix("}") || trimmed.hasSuffix(";") || trimmed.hasSuffix(":") {
@@ -208,7 +232,8 @@ public enum ClipboardTextInspector {
                 score += 1
             }
         }
-        let ratio = Double(score + indentedLines / 2) / Double(lines.count)
+        guard lineCount >= 2 else { return false }
+        let ratio = Double(score + indentedLines / 2) / Double(lineCount)
         return ratio >= 0.5
     }
 }

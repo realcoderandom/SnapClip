@@ -196,4 +196,52 @@ struct CaptureAnnotationRendererTests {
         #expect((arrow?.leftWing.y ?? 0) > 0)
         #expect((arrow?.rightWing.y ?? 0) < 0)
     }
+
+    @Test("Batches consecutive redact strokes while preserving interleaved vector z-order")
+    func batchedRedactAndInterleavedZOrder() throws {
+        guard let backdrop = makeTestBackdrop(width: 240, height: 240) else {
+            Issue.record("Failed to create test backdrop")
+            return
+        }
+
+        let selection = CGRect(x: 20, y: 20, width: 200, height: 200)
+        let annotations: [CaptureAnnotation] = [
+            // Two consecutive pixelate strokes across the top red+white stripe (batched into one layer)
+            CaptureAnnotation(kind: .redact(
+                points: [CGPoint(x: 90, y: 50), CGPoint(x: 150, y: 50)],
+                mode: .pixelate,
+                brushWidth: 24
+            )),
+            CaptureAnnotation(kind: .redact(
+                points: [CGPoint(x: 90, y: 74), CGPoint(x: 150, y: 74)],
+                mode: .pixelate,
+                brushWidth: 24
+            )),
+            // Green freehand stroke painted ON TOP of the first pixelate stroke at (120, 50)
+            CaptureAnnotation(kind: .freehand(
+                points: [CGPoint(x: 100, y: 50), CGPoint(x: 140, y: 50)],
+                color: .green,
+                lineWidth: 8
+            ))
+        ]
+
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: backdrop,
+            selectionRectInView: selection,
+            viewSize: CGSize(width: 240, height: 240),
+            annotations: annotations
+        )
+
+        // View (120, 50) -> crop (100, 30): green freehand stroke must remain on top of mosaic
+        let overStroke = try #require(pixelRGBA(in: rendered, x: 100, y: 30))
+        #expect(overStroke.g > 170 && overStroke.r < 90)
+
+        // View (120, 74) -> crop (100, 54): second batched mosaic stroke blends white+red stripe
+        let secondMosaic = try #require(pixelRGBA(in: rendered, x: 100, y: 54))
+        #expect(secondMosaic.r > 200 && secondMosaic.g < 245 && secondMosaic.b < 245)
+
+        // Untouched stripe far below at view (120, 180) -> crop (100, 160): pure white
+        let untouched = try #require(pixelRGBA(in: rendered, x: 100, y: 160))
+        #expect(untouched.r == 255 && untouched.g == 255 && untouched.b == 255)
+    }
 }

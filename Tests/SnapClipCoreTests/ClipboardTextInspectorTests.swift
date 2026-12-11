@@ -57,6 +57,10 @@ struct ClipboardTextInspectorTests {
         }
         """
         #expect(ClipboardTextInspector.trait(for: swiftCode) == .code)
+        #expect(ClipboardTextInspector.fastTrait(for: swiftCode) == .code)
+        #expect(ClipboardTextInspector.fastTrait(for: "/Users/demo/report.pdf") == .plain)
+        #expect(ClipboardTextInspector.candidateFilePath(for: "/Users/demo/report.pdf") == "/Users/demo/report.pdf")
+        #expect(ClipboardTextInspector.candidateFilePath(for: "plain text") == nil)
     }
 
     @Test("Highlights matches and builds centred snippets")

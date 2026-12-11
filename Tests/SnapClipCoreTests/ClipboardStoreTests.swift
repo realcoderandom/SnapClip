@@ -276,4 +276,190 @@ struct ClipboardStoreTests {
         #expect(store.items.count == 1)
         #expect(store.items.first?.textContent == "Hello plain text")
     }
+
+    @Test("Reads image dimensions via ImageIO headers and ingests images asynchronously with deduplication")
+    func imageHeaderDimensionsAndAsyncIngestion() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil,
+            width: 120,
+            height: 64,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let cgImage = try #require(ctx.makeImage())
+        let pngData = try #require(ScreenCaptureService().pngData(from: cgImage))
+
+        let size = try #require(ClipboardMonitor.readImagePixelSize(from: pngData))
+        #expect(size.width == 120)
+        #expect(size.height == 64)
+
+        let store = ClipboardStore(storageDirectory: dir, maxItems: 20)
+        let first = try #require(await store.addImageAsync(
+            pngData: pngData,
+            width: size.width,
+            height: size.height,
+            sourceAppName: "Preview"
+        ))
+        let duplicate = try #require(await store.addImageAsync(
+            pngData: pngData,
+            width: size.width,
+            height: size.height,
+            sourceAppName: "Preview"
+        ))
+        #expect(first.id == duplicate.id)
+        #expect(store.items.count == 1)
+        #expect(store.imageData(for: first) == pngData)
+    }
+
+    @Test("Compacts long text/OCR in memory while lazily loading full payloads and preserving them across undo/reload")
+    func hotColdTextSeparationAndUndoRestore() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ClipboardStore(storageDirectory: dir, maxItems: 20)
+        let longText = String(repeating: "SnapClipLongLine ", count: 400) + "TAIL_MARKER_999"
+        #expect(longText.count > ClipboardItem.inlineTextPreviewLimit)
+
+        _ = try #require(store.addText(longText, sourceAppName: "Xcode"))
+        let resident = try #require(store.items.first)
+        #expect(resident.isTextContentTruncated == true)
+        #expect(resident.textContent?.count == ClipboardItem.inlineTextPreviewLimit)
+        #expect(resident.fullTextCharacterCount == longText.count)
+        #expect(store.fullTextContent(for: resident) == longText)
+
+        // Evicting cache still lazily loads complete text from SQLite
+        store.releaseFullTextCache()
+        #expect(store.fullTextContent(for: resident) == longText)
+
+        // FTS search still matches text beyond the in-memory prefix
+        #expect(store.search(query: "TAIL_MARKER_999").map(\.id) == [resident.id])
+
+        // Undoable removal + restore must preserve the full untruncated payload
+        let removed = store.remove(ids: [resident.id])
+        #expect(removed.first?.textContent == longText)
+        #expect(store.items.isEmpty)
+
+        store.restore(removed)
+        let restoredResident = try #require(store.items.first)
+        #expect(restoredResident.isTextContentTruncated == true)
+        #expect(store.fullTextContent(for: restoredResident) == longText)
+
+        // Fresh reload from SQLite keeps compact resident item and full lazy payload
+        let reloaded = ClipboardStore(storageDirectory: dir, maxItems: 20)
+        let reloadedItem = try #require(reloaded.items.first)
+        #expect(reloadedItem.isTextContentTruncated == true)
+        #expect(reloadedItem.fullTextCharacterCount == longText.count)
+        #expect(reloaded.fullTextContent(for: reloadedItem) == longText)
+
+        // Long OCR metadata follows the same hot/cold compaction rule
+        let samplePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let img = try #require(store.addImage(pngData: samplePNG, width: 100, height: 100))
+        let longOCR = String(repeating: "OCR行内容 ", count: 500) + "OCR_TAIL_888"
+        store.updateVisionMetadata(id: img.id, ocrText: longOCR, qrCodes: [])
+        let updatedImg = try #require(store.items.first(where: { $0.id == img.id }))
+        #expect(updatedImg.isOCRTextTruncated == true)
+        #expect(updatedImg.ocrText?.count == ClipboardItem.inlineTextPreviewLimit)
+        store.releaseFullTextCache()
+        #expect(store.fullOCRText(for: updatedImg) == longOCR)
+    }
+
+    @Test("Maintains pinned/unpinned ordering across inserts, bumps, and pin toggles")
+    func orderedPartitionMaintenance() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ClipboardStore(storageDirectory: dir, maxItems: 20)
+        let a = try #require(store.addText("item-a"))
+        let b = try #require(store.addText("item-b"))
+        let c = try #require(store.addText("item-c"))
+
+        // Order: c, b, a
+        #expect(store.items.map(\.id) == [c.id, b.id, a.id])
+
+        // Pin 'a' -> moves to pinned partition ahead of unpinned
+        store.togglePin(id: a.id)
+        #expect(store.items.map(\.id) == [a.id, c.id, b.id])
+
+        // Insert 'd' -> lands at top of unpinned partition (after 'a')
+        let d = try #require(store.addText("item-d"))
+        #expect(store.items.map(\.id) == [a.id, d.id, c.id, b.id])
+
+        // Bump 'b' -> lands at top of unpinned partition (after 'a')
+        _ = store.addText("item-b")
+        #expect(store.items.map(\.id) == [a.id, b.id, d.id, c.id])
+
+        // Unpin 'a' -> returns to chronological position among unpinned items
+        store.togglePin(id: a.id)
+        #expect(store.items.first?.id == b.id)
+        #expect(store.items.last?.id == a.id)
+    }
+
+    @Test("Migrates v2 standalone FTS5 database to v3 external-content FTS5 and supports batch delete")
+    func v3ExternalContentFTSMigrationAndBatchDelete() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbURL = dir.appendingPathComponent("history.sqlite")
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(dbURL.path, &handle) == SQLITE_OK)
+        let v2SetupSQL = """
+        CREATE TABLE clipboard_items (
+            rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            text_content TEXT,
+            image_file_name TEXT,
+            image_width INTEGER,
+            image_height INTEGER,
+            file_paths_json TEXT,
+            source_app_name TEXT,
+            source_app_bundle_id TEXT,
+            content_hash TEXT NOT NULL UNIQUE,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            ocr_text TEXT,
+            detected_qr_codes_json TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE VIRTUAL TABLE clipboard_items_fts USING fts5(
+            text_content, ocr_text, qr_codes_text, file_paths_text, source_app_name,
+            tokenize = 'trigram'
+        );
+        INSERT INTO clipboard_items (
+            id, kind, created_at, updated_at, text_content, source_app_name, content_hash, is_pinned, ocr_text, detected_qr_codes_json
+        ) VALUES (
+            '\(UUID().uuidString)', 'image', 1700000000, 1700000100, NULL, 'Preview', 'v2-qr-hash', 0, '旧版识别内容', '["https://example.org/pay?k=\\"v2\\""]'
+        );
+        PRAGMA user_version = 2;
+        """
+        #expect(sqlite3_exec(handle, v2SetupSQL, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(handle)
+
+        let store = ClipboardStore(storageDirectory: dir, maxItems: 20)
+        #expect(store.items.count == 1)
+        let migratedID = try #require(store.items.first?.id)
+        #expect(store.search(query: "旧版识别").map(\.id) == [migratedID])
+        #expect(store.search(query: "\"v2\"").map(\.id) == [migratedID])
+        #expect(store.search(query: "v2").map(\.id) == [migratedID])
+
+        // Batch remove multiple items in a single transaction
+        let extra1 = try #require(store.addText("BatchItemAlpha"))
+        let extra2 = try #require(store.addText("BatchItemBeta"))
+        let extra3 = try #require(store.addText("BatchItemGamma"))
+        let removed = store.remove(ids: [extra1.id, extra3.id])
+        #expect(Set(removed.map(\.id)) == Set([extra1.id, extra3.id]))
+        #expect(store.search(query: "BatchItemAlpha").isEmpty)
+        #expect(store.search(query: "BatchItemGamma").isEmpty)
+        #expect(store.search(query: "BatchItemBeta").map(\.id) == [extra2.id])
+
+        store.performDatabaseMaintenance(truncateWAL: true)
+        let reloaded = ClipboardStore(storageDirectory: dir, maxItems: 20)
+        #expect(Set(reloaded.items.map(\.id)) == Set([migratedID, extra2.id]))
+    }
 }

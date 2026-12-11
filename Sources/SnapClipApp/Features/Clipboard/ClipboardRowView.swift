@@ -20,13 +20,21 @@ enum ClipboardRowSection: String, CaseIterable, Identifiable, Hashable {
     }
 
     static func classify(item: ClipboardItem, relativeTo now: Date) -> ClipboardRowSection {
-        if item.isPinned { return .pinned }
         let calendar = Calendar.current
-        if calendar.isDate(item.updatedAt, inSameDayAs: now) { return .today }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(item.updatedAt, inSameDayAs: yesterday) {
-            return .yesterday
-        }
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(-86_400)
+        return classify(item: item, startOfToday: startOfToday, startOfYesterday: startOfYesterday)
+    }
+
+    static func classify(
+        item: ClipboardItem,
+        startOfToday: Date,
+        startOfYesterday: Date
+    ) -> ClipboardRowSection {
+        if item.isPinned { return .pinned }
+        if item.updatedAt >= startOfToday { return .today }
+        if item.updatedAt >= startOfYesterday { return .yesterday }
         return .earlier
     }
 }
@@ -142,28 +150,14 @@ struct ClipboardRowView: View, Equatable {
             )
         } else if case .color(let colorValue) = row.trait {
             colorSwatchTile(colorValue)
-        } else if let appIcon = AppIconProvider.shared.icon(forBundleID: row.sourceAppBundleID) {
-            ZStack(alignment: .bottomTrailing) {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-
-                if let badge = contentBadgeSymbol {
-                    Image(systemName: badge)
-                        .font(.system(size: 7.5, weight: .bold))
-                        .foregroundStyle(theme.isDark ? Color.white : Color.primary)
-                        .frame(width: 13, height: 13)
-                        .background(
-                            (theme.isDark ? Color(white: 0.18) : Color.white).opacity(0.95),
-                            in: Circle()
-                        )
-                        .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 0.5))
-                        .offset(x: 2, y: 2)
-                }
-            }
-            .frame(width: 30, height: 30)
+        } else if let bundleID = row.sourceAppBundleID, !bundleID.isEmpty {
+            ClipboardRowAppIcon(
+                bundleID: bundleID,
+                contentBadgeSymbol: contentBadgeSymbol,
+                fallbackSymbolName: fallbackSymbolName,
+                isSelected: isSelected,
+                theme: theme
+            )
         } else {
             Image(systemName: fallbackSymbolName)
                 .font(.system(size: 13, weight: .regular))
@@ -298,6 +292,73 @@ struct ClipboardRowView: View, Equatable {
             attributed[attrRange].foregroundColor = .primary
         }
         return Text(attributed)
+    }
+}
+
+struct ClipboardRowAppIcon: View {
+    let bundleID: String
+    let contentBadgeSymbol: String?
+    let fallbackSymbolName: String
+    let isSelected: Bool
+    let theme: ClipboardGlassTheme
+
+    @State private var loadedIcon: NSImage?
+    @State private var loadedBundleID: String?
+
+    var body: some View {
+        let displayIcon: NSImage? = {
+            if loadedBundleID == bundleID, let loadedIcon {
+                return loadedIcon
+            }
+            return AppIconProvider.shared.cachedIcon(forBundleID: bundleID)
+        }()
+
+        Group {
+            if let displayIcon {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(nsImage: displayIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 28, height: 28)
+
+                    if let badge = contentBadgeSymbol {
+                        Image(systemName: badge)
+                            .font(.system(size: 7.5, weight: .bold))
+                            .foregroundStyle(theme.isDark ? Color.white : Color.primary)
+                            .frame(width: 13, height: 13)
+                            .background(
+                                (theme.isDark ? Color(white: 0.18) : Color.white).opacity(0.95),
+                                in: Circle()
+                            )
+                            .overlay(Circle().strokeBorder(theme.hairline, lineWidth: 0.5))
+                            .offset(x: 2, y: 2)
+                    }
+                }
+                .frame(width: 30, height: 30)
+            } else {
+                Image(systemName: fallbackSymbolName)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(isSelected ? .primary : theme.secondaryText)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        isSelected ? theme.iconTileSelectedFill : theme.iconTileFill,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+            }
+        }
+        .task(id: bundleID) {
+            if let cached = AppIconProvider.shared.cachedIcon(forBundleID: bundleID) {
+                loadedBundleID = bundleID
+                loadedIcon = cached
+                return
+            }
+            let icon = await AppIconProvider.shared.loadIcon(forBundleID: bundleID)
+            if !Task.isCancelled {
+                loadedBundleID = bundleID
+                loadedIcon = icon
+            }
+        }
     }
 }
 

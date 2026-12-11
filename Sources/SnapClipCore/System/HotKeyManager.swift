@@ -1,7 +1,9 @@
 import Carbon
 import Foundation
+import Observation
 
 @MainActor
+@Observable
 public final class HotKeyManager {
     private static let signature: OSType = 0x534E4350 // 'SNCP'
 
@@ -23,20 +25,29 @@ public final class HotKeyManager {
     private var actionMap: [UInt32: HotKeyAction] = [:]
     private var nextID: UInt32 = 1
 
+    public private(set) var failedActions: Set<HotKeyAction> = []
     public var onAction: ((HotKeyAction) -> Void)?
 
     public init() {
         installEventHandler()
     }
 
-    public func registerDefaults(from settings: AppSettings) {
+    @discardableResult
+    public func registerDefaults(from settings: AppSettings) -> Set<HotKeyAction> {
         unregisterAll()
+        var failures = Set<HotKeyAction>()
         for action in HotKeyAction.allCases {
-            register(action: action, binding: settings.binding(for: action))
+            guard let binding = settings.binding(for: action) else { continue }
+            if !register(action: action, binding: binding) {
+                failures.insert(action)
+            }
         }
+        failedActions = failures
+        return failures
     }
 
-    public func register(action: HotKeyAction, binding: HotKeyBinding) {
+    @discardableResult
+    public func register(action: HotKeyAction, binding: HotKeyBinding) -> Bool {
         let id = nextID
         nextID += 1
 
@@ -54,7 +65,9 @@ public final class HotKeyManager {
         if status == noErr, let ref {
             handles.hotKeyRefs[id] = ref
             actionMap[id] = action
+            return true
         }
+        return false
     }
 
     public func unregisterAll() {

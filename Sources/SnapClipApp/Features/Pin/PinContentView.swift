@@ -2,85 +2,177 @@ import AppKit
 import SnapClipCore
 import SwiftUI
 
+private struct PinToolbarFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        if let next = nextValue() {
+            value = next
+        }
+    }
+}
+
 struct PinContentView: View {
     let item: PinItem
+    let state: PinWindowViewState
     let onCopy: () -> Void
+    let onSave: () -> Void
     let onOCR: () -> Void
     let onSetOpacity: (CGFloat) -> Void
+    let onZoomIn: () -> Void
+    let onZoomOut: () -> Void
     let onResetSize: () -> Void
     let onClose: () -> Void
+    let onToolbarFrameChanged: (CGRect?) -> Void
 
     private let cachedImage: NSImage?
-    @State private var isHovering = false
+    private let isImagePin: Bool
 
     init(
         item: PinItem,
+        state: PinWindowViewState,
         onCopy: @escaping () -> Void,
+        onSave: @escaping () -> Void,
         onOCR: @escaping () -> Void,
         onSetOpacity: @escaping (CGFloat) -> Void,
+        onZoomIn: @escaping () -> Void,
+        onZoomOut: @escaping () -> Void,
         onResetSize: @escaping () -> Void,
-        onClose: @escaping () -> Void
+        onClose: @escaping () -> Void,
+        onToolbarFrameChanged: @escaping (CGRect?) -> Void
     ) {
         self.item = item
+        self.state = state
         self.onCopy = onCopy
+        self.onSave = onSave
         self.onOCR = onOCR
         self.onSetOpacity = onSetOpacity
+        self.onZoomIn = onZoomIn
+        self.onZoomOut = onZoomOut
         self.onResetSize = onResetSize
         self.onClose = onClose
-        if case .image(let data, _) = item.content {
+        self.onToolbarFrameChanged = onToolbarFrameChanged
+        switch item.content {
+        case .image(let data, _):
             self.cachedImage = NSImage(data: data)
-        } else {
+            self.isImagePin = true
+        case .cgImage(let cgImage):
+            self.cachedImage = NSImage(
+                cgImage: cgImage,
+                size: NSSize(width: cgImage.width, height: cgImage.height)
+            )
+            self.isImagePin = true
+        case .text:
             self.cachedImage = nil
+            self.isImagePin = false
         }
     }
 
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            contentBody
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(isHovering ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: isHovering ? 2 : 1)
-                )
+    private var cornerRadius: CGFloat {
+        let minSide = min(state.currentSize.width, state.currentSize.height)
+        return min(10, max(5, minSide * 0.16))
+    }
 
-            if isHovering {
-                hoverToolbar
-                    .padding(8)
+    private var highlightedHandle: PinResizeHandle? {
+        state.activeResizeHandle ?? state.hoveredResizeHandle
+    }
+
+    private var showToolbar: Bool {
+        state.isHovering && !state.isInteracting
+    }
+
+    var body: some View {
+        ZStack {
+            contentBody
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(borderOverlay)
+                .overlay(resizeAffordanceOverlay)
+
+            if showToolbar {
+                VStack {
+                    HStack {
+                        Spacer(minLength: 0)
+                        hoverToolbar
+                            .background(
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: PinToolbarFrameKey.self,
+                                        value: proxy.frame(in: .named("pinRoot"))
+                                    )
+                                }
+                            )
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .transition(.opacity)
+                .onDisappear {
+                    onToolbarFrameChanged(nil)
+                }
+            }
+
+            if state.showZoomBadge {
+                zoomBadgeOverlay
+                    .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                isHovering = hovering
-            }
+        .coordinateSpace(name: "pinRoot")
+        .onPreferenceChange(PinToolbarFrameKey.self) { rect in
+            onToolbarFrameChanged(showToolbar ? rect : nil)
         }
         .contextMenu {
-            Button("复制") { onCopy() }
-            if case .image = item.content {
+            Button("复制 (⌘C)") { onCopy() }
+            if isImagePin {
+                Button("保存为 PNG… (⌘S)") { onSave() }
                 Button("端侧识别 (OCR / 二维码)") { onOCR() }
+                Divider()
+                Button("放大 (⌘+)") { onZoomIn() }
+                Button("缩小 (⌘-)") { onZoomOut() }
+                Button(state.isScaled ? "重置为 100% (当前 \(state.zoomPercentageText))" : "重置缩放 (100%)") {
+                    onResetSize()
+                }
+            } else {
+                Divider()
+                Button("重置默认尺寸") { onResetSize() }
             }
             Divider()
             Menu("透明度") {
-                Button("100%") { onSetOpacity(1.0) }
-                Button("85%") { onSetOpacity(0.85) }
-                Button("65%") { onSetOpacity(0.65) }
-                Button("45%") { onSetOpacity(0.45) }
+                opacityMenuButton(label: "100%", value: 1.0)
+                opacityMenuButton(label: "85%", value: 0.85)
+                opacityMenuButton(label: "65%", value: 0.65)
+                opacityMenuButton(label: "45%", value: 0.45)
             }
-            Button("重置缩放") { onResetSize() }
             Divider()
             Button("关闭贴图 (Esc)") { onClose() }
         }
     }
 
     @ViewBuilder
+    private func opacityMenuButton(label: String, value: CGFloat) -> some View {
+        let isSelected = abs(state.opacity - value) < 0.02
+        Button {
+            onSetOpacity(value)
+        } label: {
+            if isSelected {
+                Label(label, systemImage: "checkmark")
+            } else {
+                Text(label)
+            }
+        }
+    }
+
+    @ViewBuilder
     private var contentBody: some View {
         switch item.content {
-        case .image:
+        case .image, .cgImage:
             if let nsImage = cachedImage {
                 Image(nsImage: nsImage)
                     .resizable()
-                    .scaledToFill()
+                    .interpolation(.high)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transaction { transaction in
+                        transaction.animation = nil
+                    }
             } else {
                 Color.secondary.opacity(0.2)
             }
@@ -98,17 +190,61 @@ struct PinContentView: View {
         }
     }
 
+    private var borderOverlay: some View {
+        let isHighlighted = state.isHovering || state.isResizing
+        let strokeColor: Color = if state.isResizing {
+            Color.accentColor
+        } else if isHighlighted {
+            Color.accentColor.opacity(0.82)
+        } else {
+            Color.primary.opacity(0.22)
+        }
+
+        return RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(strokeColor, lineWidth: state.isResizing ? 2 : (isHighlighted ? 1.5 : 1))
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var resizeAffordanceOverlay: some View {
+        if state.isHovering || state.isResizing, !state.isMoving {
+            PinResizeCueOverlay(
+                cornerRadius: cornerRadius,
+                highlightedHandle: highlightedHandle,
+                isResizing: state.isResizing
+            )
+            .allowsHitTesting(false)
+        }
+    }
+
     private var hoverToolbar: some View {
-        HStack(spacing: 4) {
+        let compact = state.currentSize.width < 155
+
+        return HStack(spacing: compact ? 2 : 4) {
+            if isImagePin && state.isScaled && !compact {
+                Button(action: onResetSize) {
+                    Text(state.zoomPercentageText)
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("点击重置为 100% (⌘0 或双击图片)")
+            }
+
             Button(action: onCopy) {
-                Image(systemName: "doc.on.doc")
+                Image(systemName: state.justCopied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(state.justCopied ? Color.green : Color.white)
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("复制")
+            .help("复制 (⌘C)")
 
-            if case .image = item.content {
+            if isImagePin && !compact {
                 Button(action: onOCR) {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 11, weight: .semibold))
@@ -124,12 +260,212 @@ struct PinContentView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("关闭贴图")
+            .help("关闭贴图 (Esc)")
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, compact ? 4 : 6)
         .padding(.vertical, 3)
-        .background(.black.opacity(0.72))
+        .background(.black.opacity(0.74))
+        .overlay(
+            Capsule()
+                .strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
+        )
         .clipShape(Capsule())
+    }
+
+    private var zoomBadgeOverlay: some View {
+        let showDimensions = state.currentSize.width >= 165
+        let badgeText: String = if isImagePin {
+            showDimensions ? "\(state.zoomPercentageText) · \(state.sizeText)" : state.zoomPercentageText
+        } else {
+            state.sizeText
+        }
+
+        let isVeryShort = state.currentSize.height < 72
+
+        return VStack {
+            if !isVeryShort {
+                Spacer(minLength: 0)
+            }
+            Text(badgeText)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(.black.opacity(0.78))
+                .overlay(
+                    Capsule()
+                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                )
+                .clipShape(Capsule())
+            if isVeryShort {
+                // Centered vertically for very short strips
+            }
+        }
+        .padding(.bottom, isVeryShort ? 0 : 10)
+    }
+}
+
+/// Renders subtle corner/edge resize indicators inside the pin frame.
+private struct PinResizeCueOverlay: View {
+    let cornerRadius: CGFloat
+    let highlightedHandle: PinResizeHandle?
+    let isResizing: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width >= 32, size.height >= 24 else { return }
+
+            // Always show a subtle bottom-right resize arc on hover so the affordance is discoverable.
+            let bottomRightHighlighted = highlightedHandle == .bottomRight
+            drawCornerArc(
+                in: &context,
+                size: size,
+                corner: .bottomRight,
+                radius: cornerRadius,
+                emphasized: bottomRightHighlighted
+            )
+
+            // When hovering or dragging any other corner/edge, highlight that specific handle.
+            if let handle = highlightedHandle, handle != .bottomRight {
+                if handle.isCorner {
+                    drawCornerArc(
+                        in: &context,
+                        size: size,
+                        corner: handle,
+                        radius: cornerRadius,
+                        emphasized: true
+                    )
+                } else {
+                    drawEdgeGrip(in: &context, size: size, edge: handle)
+                }
+            }
+        }
+    }
+
+    private func drawCornerArc(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        corner: PinResizeHandle,
+        radius: CGFloat,
+        emphasized: Bool
+    ) {
+        let inset: CGFloat = 4.5
+        let arcRadius = max(4.5, radius - inset + 1.5)
+        let armLength: CGFloat = emphasized ? 7 : 5
+
+        let path = Path { p in
+            switch corner {
+            case .bottomRight:
+                let cx = size.width - inset - arcRadius
+                let cy = size.height - inset - arcRadius
+                p.move(to: CGPoint(x: size.width - inset, y: cy - armLength))
+                p.addLine(to: CGPoint(x: size.width - inset, y: cy))
+                p.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: arcRadius,
+                    startAngle: .degrees(0),
+                    endAngle: .degrees(90),
+                    clockwise: false
+                )
+                p.addLine(to: CGPoint(x: cx - armLength, y: size.height - inset))
+
+            case .bottomLeft:
+                let cx = inset + arcRadius
+                let cy = size.height - inset - arcRadius
+                p.move(to: CGPoint(x: cx + armLength, y: size.height - inset))
+                p.addLine(to: CGPoint(x: cx, y: size.height - inset))
+                p.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: arcRadius,
+                    startAngle: .degrees(90),
+                    endAngle: .degrees(180),
+                    clockwise: false
+                )
+                p.addLine(to: CGPoint(x: inset, y: cy - armLength))
+
+            case .topLeft:
+                let cx = inset + arcRadius
+                let cy = inset + arcRadius
+                p.move(to: CGPoint(x: inset, y: cy + armLength))
+                p.addLine(to: CGPoint(x: inset, y: cy))
+                p.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: arcRadius,
+                    startAngle: .degrees(180),
+                    endAngle: .degrees(270),
+                    clockwise: false
+                )
+                p.addLine(to: CGPoint(x: cx + armLength, y: inset))
+
+            case .topRight:
+                let cx = size.width - inset - arcRadius
+                let cy = inset + arcRadius
+                p.move(to: CGPoint(x: cx - armLength, y: inset))
+                p.addLine(to: CGPoint(x: cx, y: inset))
+                p.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: arcRadius,
+                    startAngle: .degrees(270),
+                    endAngle: .degrees(360),
+                    clockwise: false
+                )
+                p.addLine(to: CGPoint(x: size.width - inset, y: cy + armLength))
+
+            default:
+                break
+            }
+        }
+
+        let haloWidth: CGFloat = emphasized ? 4.8 : 4.0
+        let coreWidth: CGFloat = emphasized ? 2.6 : 2.0
+        let style = StrokeStyle(lineWidth: haloWidth, lineCap: .round, lineJoin: .round)
+        let coreStyle = StrokeStyle(lineWidth: coreWidth, lineCap: .round, lineJoin: .round)
+
+        context.stroke(path, with: .color(.black.opacity(emphasized ? 0.52 : 0.38)), style: style)
+        let coreColor: Color = emphasized
+            ? (isResizing ? Color.accentColor : Color.white)
+            : Color.white.opacity(0.86)
+        context.stroke(path, with: .color(coreColor), style: coreStyle)
+    }
+
+    private func drawEdgeGrip(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        edge: PinResizeHandle
+    ) {
+        let inset: CGFloat = 4.5
+        let barLength = min(28, max(12, min(size.width, size.height) * 0.22))
+
+        let path = Path { p in
+            switch edge {
+            case .top:
+                p.move(to: CGPoint(x: size.width / 2 - barLength / 2, y: inset))
+                p.addLine(to: CGPoint(x: size.width / 2 + barLength / 2, y: inset))
+            case .bottom:
+                p.move(to: CGPoint(x: size.width / 2 - barLength / 2, y: size.height - inset))
+                p.addLine(to: CGPoint(x: size.width / 2 + barLength / 2, y: size.height - inset))
+            case .left:
+                p.move(to: CGPoint(x: inset, y: size.height / 2 - barLength / 2))
+                p.addLine(to: CGPoint(x: inset, y: size.height / 2 + barLength / 2))
+            case .right:
+                p.move(to: CGPoint(x: size.width - inset, y: size.height / 2 - barLength / 2))
+                p.addLine(to: CGPoint(x: size.width - inset, y: size.height / 2 + barLength / 2))
+            default:
+                break
+            }
+        }
+
+        context.stroke(
+            path,
+            with: .color(.black.opacity(0.45)),
+            style: StrokeStyle(lineWidth: 4.6, lineCap: .round)
+        )
+        context.stroke(
+            path,
+            with: .color(isResizing ? Color.accentColor : Color.white),
+            style: StrokeStyle(lineWidth: 2.4, lineCap: .round)
+        )
     }
 }

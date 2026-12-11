@@ -154,6 +154,48 @@ struct ClipboardVisionPolicyTests {
         try await Task.sleep(for: .milliseconds(120))
         #expect(completedIDs.isEmpty)
     }
+
+    @Test("Background indexer accepts URL-backed jobs without retaining raw image bytes")
+    func backgroundIndexerURLBackedQueue() async throws {
+        var analyzedURLs: [URL] = []
+        var completedIDs: [UUID] = []
+
+        let indexer = ClipboardVisionIndexer(
+            fileAnalyzer: { url in
+                await MainActor.run {
+                    analyzedURLs.append(url)
+                }
+                return VisionAnalysisResult(
+                    fullText: "URL-OCR",
+                    textBlocks: [],
+                    barcodes: [],
+                    processingTimeMs: 4
+                )
+            },
+            onComplete: { id, _ in
+                completedIDs.append(id)
+            }
+        )
+
+        let item = ClipboardItem(
+            kind: .image,
+            imageFileName: "disk.png",
+            imageWidth: 400,
+            imageHeight: 300,
+            contentHash: "url-job-1"
+        )
+        let fakeURL = URL(fileURLWithPath: "/tmp/snapclip-disk.png")
+        #expect(indexer.enqueue(item: item, imageURL: fakeURL) == true)
+        #expect(indexer.enqueue(item: item, imageURL: fakeURL) == false) // deduplicated
+
+        for _ in 0..<40 where completedIDs.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(completedIDs == [item.id])
+        #expect(analyzedURLs == [fakeURL])
+        #expect(indexer.pendingCount == 0)
+    }
 }
 
 private actor ConcurrencyTracker {

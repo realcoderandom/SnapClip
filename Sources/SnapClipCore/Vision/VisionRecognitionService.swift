@@ -15,66 +15,169 @@ public enum VisionRecognitionError: Error, LocalizedError, Sendable {
 }
 
 public struct VisionRecognitionService: Sendable {
+    /// Caps the long edge of images fed to Vision to bound memory/ANE usage while keeping
+    /// small UI text and QR codes sharp.
+    public static let defaultMaxAnalysisDimension: Int = 2560
+
+    public static let defaultBarcodeSymbologies: [VNBarcodeSymbology] = [
+        .qr,
+        .ean13,
+        .ean8,
+        .upce,
+        .code128,
+        .code39,
+        .aztec,
+        .dataMatrix,
+        .pdf417
+    ]
+
     public init() {}
 
     public func analyze(
-        imageData: Data,
-        priority: TaskPriority = .userInitiated
+        imageURL: URL,
+        priority: TaskPriority = .userInitiated,
+        maxDimension: Int = VisionRecognitionService.defaultMaxAnalysisDimension
     ) async throws -> VisionAnalysisResult {
-        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            throw VisionRecognitionError.invalidImageData
-        }
-        return try await analyze(cgImage: cgImage, priority: priority)
+        try await Task.detached(priority: priority) {
+            try autoreleasepool {
+                let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+                guard let source = CGImageSourceCreateWithURL(
+                    imageURL as CFURL,
+                    sourceOptions as CFDictionary
+                ), let cgImage = Self.decodeImage(from: source, maxDimension: maxDimension) else {
+                    throw VisionRecognitionError.invalidImageData
+                }
+                return try Self.performAnalysis(on: cgImage)
+            }
+        }.value
+    }
+
+    public func analyze(
+        imageData: Data,
+        priority: TaskPriority = .userInitiated,
+        maxDimension: Int = VisionRecognitionService.defaultMaxAnalysisDimension
+    ) async throws -> VisionAnalysisResult {
+        try await Task.detached(priority: priority) {
+            try autoreleasepool {
+                let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+                guard let source = CGImageSourceCreateWithData(
+                    imageData as CFData,
+                    sourceOptions as CFDictionary
+                ), let cgImage = Self.decodeImage(from: source, maxDimension: maxDimension) else {
+                    throw VisionRecognitionError.invalidImageData
+                }
+                return try Self.performAnalysis(on: cgImage)
+            }
+        }.value
     }
 
     public func analyze(
         cgImage: CGImage,
-        priority: TaskPriority = .userInitiated
+        priority: TaskPriority = .userInitiated,
+        maxDimension: Int = VisionRecognitionService.defaultMaxAnalysisDimension
     ) async throws -> VisionAnalysisResult {
         try await Task.detached(priority: priority) {
-            let start = CFAbsoluteTimeGetCurrent()
-
-            let textRequest = VNRecognizeTextRequest()
-            textRequest.recognitionLevel = .accurate
-            textRequest.usesLanguageCorrection = true
-            textRequest.automaticallyDetectsLanguage = true
-            textRequest.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP"]
-
-            let barcodeRequest = VNDetectBarcodesRequest()
-
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try handler.perform([textRequest, barcodeRequest])
-
-            let textObservations = textRequest.results ?? []
-            let textBlocks: [RecognizedTextBlock] = textObservations.compactMap { observation in
-                guard let candidate = observation.topCandidates(1).first else { return nil }
-                return RecognizedTextBlock(
-                    text: candidate.string,
-                    confidence: candidate.confidence,
-                    boundingBox: observation.boundingBox
-                )
+            try autoreleasepool {
+                let targetImage = Self.downscaleIfNeeded(cgImage, maxDimension: maxDimension)
+                return try Self.performAnalysis(on: targetImage)
             }
-
-            let fullText = textBlocks.map(\.text).joined(separator: "\n")
-
-            let barcodeObservations = barcodeRequest.results ?? []
-            let barcodes: [DetectedBarcode] = barcodeObservations.compactMap { observation in
-                guard let payload = observation.payloadStringValue, !payload.isEmpty else { return nil }
-                return DetectedBarcode(
-                    payload: payload,
-                    symbology: observation.symbology.rawValue,
-                    boundingBox: observation.boundingBox
-                )
-            }
-
-            let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
-            return VisionAnalysisResult(
-                fullText: fullText,
-                textBlocks: textBlocks,
-                barcodes: barcodes,
-                processingTimeMs: elapsedMs
-            )
         }.value
+    }
+
+    private static func performAnalysis(on cgImage: CGImage) throws -> VisionAnalysisResult {
+        let start = CFAbsoluteTimeGetCurrent()
+
+        let textRequest = VNRecognizeTextRequest()
+        textRequest.recognitionLevel = .accurate
+        textRequest.usesLanguageCorrection = true
+        textRequest.automaticallyDetectsLanguage = true
+        textRequest.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP"]
+
+        let barcodeRequest = VNDetectBarcodesRequest()
+        barcodeRequest.symbologies = defaultBarcodeSymbologies
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        try handler.perform([textRequest, barcodeRequest])
+
+        let textObservations = textRequest.results ?? []
+        let textBlocks: [RecognizedTextBlock] = textObservations.compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            return RecognizedTextBlock(
+                text: candidate.string,
+                confidence: candidate.confidence,
+                boundingBox: observation.boundingBox
+            )
+        }
+
+        let fullText = textBlocks.map(\.text).joined(separator: "\n")
+
+        let barcodeObservations = barcodeRequest.results ?? []
+        let barcodes: [DetectedBarcode] = barcodeObservations.compactMap { observation in
+            guard let payload = observation.payloadStringValue, !payload.isEmpty else { return nil }
+            return DetectedBarcode(
+                payload: payload,
+                symbology: observation.symbology.rawValue,
+                boundingBox: observation.boundingBox
+            )
+        }
+
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        return VisionAnalysisResult(
+            fullText: fullText,
+            textBlocks: textBlocks,
+            barcodes: barcodes,
+            processingTimeMs: elapsedMs
+        )
+    }
+
+    private static func decodeImage(from source: CGImageSource, maxDimension: Int) -> CGImage? {
+        let noCacheOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        let maxSide = max(256, maxDimension)
+
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, noCacheOptions as CFDictionary) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int,
+           let height = props[kCGImagePropertyPixelHeight] as? Int,
+           max(width, height) > maxSide {
+            let downsampleOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: false,
+                kCGImageSourceThumbnailMaxPixelSize: maxSide
+            ]
+            if let downsampled = CGImageSourceCreateThumbnailAtIndex(
+                source,
+                0,
+                downsampleOptions as CFDictionary
+            ) {
+                return downsampled
+            }
+        }
+
+        return CGImageSourceCreateImageAtIndex(source, 0, noCacheOptions as CFDictionary)
+    }
+
+    private static func downscaleIfNeeded(_ image: CGImage, maxDimension: Int) -> CGImage {
+        let maxSide = max(256, maxDimension)
+        let currentMax = max(image.width, image.height)
+        guard currentMax > maxSide else { return image }
+
+        let scale = CGFloat(maxSide) / CGFloat(currentMax)
+        let targetWidth = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let targetHeight = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return image
+        }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return context.makeImage() ?? image
     }
 }

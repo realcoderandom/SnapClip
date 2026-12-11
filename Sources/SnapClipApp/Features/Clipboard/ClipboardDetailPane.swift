@@ -15,6 +15,9 @@ struct ClipboardDetailPane: View {
     let onShowToast: (String) -> Void
 
     @State private var showFullText = false
+    @State private var headerAppIcon: NSImage?
+    @State private var headerAppIconBundleID: String?
+    @State private var cachedCodeLineCount: (itemID: UUID, lines: Int)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,6 +40,33 @@ struct ClipboardDetailPane: View {
             }
             .onChange(of: item.id) { _, _ in
                 showFullText = false
+                cachedCodeLineCount = nil
+            }
+            .task(id: item.sourceAppBundleID) {
+                guard let bundleID = item.sourceAppBundleID, !bundleID.isEmpty else {
+                    headerAppIconBundleID = nil
+                    headerAppIcon = nil
+                    return
+                }
+                if let cached = AppIconProvider.shared.cachedIcon(forBundleID: bundleID) {
+                    headerAppIconBundleID = bundleID
+                    headerAppIcon = cached
+                    return
+                }
+                let loaded = await AppIconProvider.shared.loadIcon(forBundleID: bundleID)
+                if !Task.isCancelled {
+                    headerAppIconBundleID = bundleID
+                    headerAppIcon = loaded
+                }
+            }
+            .task(id: item.id) {
+                guard item.kind == .text, case .code = trait else {
+                    cachedCodeLineCount = nil
+                    return
+                }
+                let text = resolvedText
+                let lines = Self.countLines(in: text)
+                cachedCodeLineCount = (item.id, lines)
             }
 
             Rectangle()
@@ -71,7 +101,7 @@ struct ClipboardDetailPane: View {
 
             Spacer(minLength: 8)
 
-            if let appIcon = AppIconProvider.shared.icon(forBundleID: item.sourceAppBundleID) {
+            if let appIcon = currentHeaderAppIcon {
                 Image(nsImage: appIcon)
                     .resizable()
                     .interpolation(.high)
@@ -130,15 +160,45 @@ struct ClipboardDetailPane: View {
             if case .color(let c) = trait {
                 return c.hexString
             }
-            let text = item.textContent ?? ""
-            let count = text.count
-            guard count > 0 else { return nil }
             if case .code = trait {
-                let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+                let count = item.fullTextCharacterCount ?? resolvedText.count
+                guard count > 0 else { return nil }
+                let lines: Int
+                if let cached = cachedCodeLineCount, cached.itemID == item.id {
+                    lines = cached.lines
+                } else {
+                    lines = Self.countLines(in: resolvedText)
+                }
                 return "\(lines) 行 · \(count) 字"
             }
+            let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
+            guard count > 0 else { return nil }
             return "\(count) 字"
         }
+    }
+
+    private var currentHeaderAppIcon: NSImage? {
+        guard let bundleID = item.sourceAppBundleID, !bundleID.isEmpty else { return nil }
+        if headerAppIconBundleID == bundleID, let headerAppIcon {
+            return headerAppIcon
+        }
+        return AppIconProvider.shared.cachedIcon(forBundleID: bundleID)
+    }
+
+    private static func countLines(in text: String) -> Int {
+        var count = 1
+        for byte in text.utf8 where byte == 0x0A {
+            count += 1
+        }
+        return count
+    }
+
+    private var resolvedText: String {
+        coordinator.store.fullTextContent(for: item) ?? ""
+    }
+
+    private var resolvedOCRText: String? {
+        coordinator.store.fullOCRText(for: item)
     }
 
     private var sourceAndTimeSummary: String {
@@ -239,7 +299,7 @@ struct ClipboardDetailPane: View {
             .clipboardCard(theme)
         }
 
-        if let ocr = item.ocrText, item.hasOCRText {
+        if item.hasOCRText, let ocr = resolvedOCRText {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Label("识别文字", systemImage: "text.viewfinder")
@@ -303,7 +363,7 @@ struct ClipboardDetailPane: View {
 
     @ViewBuilder
     private var linkDetailContent: some View {
-        let raw = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: raw), let host = url.host {
             HStack(spacing: 10) {
                 Image(systemName: "globe")
@@ -330,7 +390,7 @@ struct ClipboardDetailPane: View {
             .clipboardCard(theme)
         }
 
-        plainTextCard(text: item.textContent ?? "", isMonospace: false)
+        plainTextCard(text: resolvedText, isMonospace: false)
     }
 
     // MARK: - Text Variants
@@ -341,9 +401,9 @@ struct ClipboardDetailPane: View {
         case .color(let colorValue):
             colorDetailContent(colorValue)
         case .code:
-            plainTextCard(text: item.textContent ?? "", isMonospace: true)
+            plainTextCard(text: resolvedText, isMonospace: true)
         case .email, .phone, .filePath, .plain:
-            plainTextCard(text: item.textContent ?? "", isMonospace: false)
+            plainTextCard(text: resolvedText, isMonospace: false)
         }
     }
 
@@ -494,8 +554,7 @@ struct ClipboardDetailPane: View {
     @ViewBuilder
     private var contextSpecificAction: some View {
         if item.kind == .link,
-           let text = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
-           let url = Self.openableURL(from: text) {
+           let url = Self.openableURL(from: resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
             MinimalButton(title: "打开", systemImage: "arrow.up.right", style: .secondary, theme: theme) {
                 NSWorkspace.shared.open(url)
             }

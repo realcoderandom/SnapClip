@@ -42,8 +42,7 @@ public final class AppCoordinator {
     private var captureOverlayController: CaptureOverlayController?
     private var isStartingCapture = false
     private var visionPanelController: VisionResultPanelController?
-    private var settingsWindow: NSWindow?
-    private var settingsWindowCloseObserver: Any?
+    private var settingsWindowController: SettingsWindowController?
     private var backgroundVisionIndexer: ClipboardVisionIndexer?
     private var activeInlineOCRTasks: [UUID: Task<Void, Never>] = [:]
 
@@ -89,10 +88,9 @@ public final class AppCoordinator {
         clipboardPanelController?.hide()
         clipboardPanelController?.releaseCachedResourcesImmediately()
         finalizePendingDeletion()
-        if let observer = settingsWindowCloseObserver {
-            NotificationCenter.default.removeObserver(observer)
-            settingsWindowCloseObserver = nil
-        }
+        store.performDatabaseMaintenance(truncateWAL: true)
+        settingsWindowController?.close()
+        settingsWindowController = nil
         monitor.stop()
         hotKeyManager.unregisterAll()
         backgroundVisionIndexer?.cancelAll()
@@ -107,6 +105,21 @@ public final class AppCoordinator {
         if mode == .manual {
             backgroundVisionIndexer?.cancelAll()
         }
+    }
+
+    public func updateHotKey(_ binding: HotKeyBinding?, for action: HotKeyAction) {
+        settings.setBinding(binding, for: action)
+        hotKeyManager.registerDefaults(from: settings)
+    }
+
+    public func resetHotKey(for action: HotKeyAction) {
+        settings.resetBinding(for: action)
+        hotKeyManager.registerDefaults(from: settings)
+    }
+
+    public func resetAllHotKeys() {
+        settings.resetAllBindings()
+        hotKeyManager.registerDefaults(from: settings)
     }
 
     // MARK: - Actions
@@ -172,25 +185,34 @@ public final class AppCoordinator {
     ) {
         finishCaptureOverlay()
 
-        guard let pngData = captureService.pngData(from: cgImage) else { return }
-
         switch action {
         case .copy:
-            let created = monitor.writeImagePNG(
-                pngData,
-                width: cgImage.width,
-                height: cgImage.height,
-                recordInStore: true
-            )
-            if let created {
-                enqueueBackgroundVisionIfEnabled(for: created, imageData: pngData)
+            let captureService = self.captureService
+            let width = cgImage.width
+            let height = cgImage.height
+            Task { @MainActor [weak self] in
+                let pngData = await Task.detached(priority: .userInitiated) {
+                    autoreleasepool {
+                        captureService.pngData(from: cgImage)
+                    }
+                }.value
+                guard let self, let pngData else { return }
+                let created = await self.monitor.writeImagePNGAsync(
+                    pngData,
+                    width: width,
+                    height: height,
+                    recordInStore: true
+                )
+                if let created {
+                    self.enqueueBackgroundVisionIfEnabled(for: created)
+                }
+                self.lastStatusMessage = "截图已复制到剪贴板"
+                self.showHUD("截图已复制到剪贴板", systemImage: "camera.viewfinder")
             }
-            lastStatusMessage = "截图已复制到剪贴板"
-            showHUD("截图已复制到剪贴板", systemImage: "camera.viewfinder")
 
         case .pin:
             let item = PinItem(
-                content: .image(data: pngData, pixelSize: CGSize(width: cgImage.width, height: cgImage.height)),
+                content: .cgImage(cgImage),
                 title: "截屏贴图",
                 initialScreenRect: screenRect
             )
@@ -201,7 +223,7 @@ public final class AppCoordinator {
             analyzeAndPresent(cgImage: cgImage)
 
         case .save:
-            savePNGWithPanel(pngData)
+            saveCGImage(cgImage)
         }
     }
 
@@ -229,7 +251,7 @@ public final class AppCoordinator {
             lastStatusMessage = "已贴到屏幕"
 
         case .text, .link:
-            guard let text = item.textContent, !text.isEmpty else { return }
+            guard let text = store.fullTextContent(for: item), !text.isEmpty else { return }
             let pin = PinItem(content: .text(text), title: item.previewTitle)
             pinManager.pin(pin, coordinator: self)
             lastStatusMessage = "已贴到屏幕"
@@ -274,9 +296,9 @@ public final class AppCoordinator {
         let plainText: String?
         switch item.kind {
         case .text, .link:
-            plainText = item.textContent
+            plainText = store.fullTextContent(for: item)
         case .image:
-            plainText = item.hasOCRText ? item.ocrText : nil
+            plainText = item.hasOCRText ? store.fullOCRText(for: item) : nil
         }
 
         guard let text = plainText, !text.isEmpty else {
@@ -330,7 +352,8 @@ public final class AppCoordinator {
 
         guard activeInlineOCRTasks[item.id] == nil else { return }
 
-        guard let data = store.imageData(for: item) else {
+        guard let imageURL = store.imageURL(for: item),
+              FileManager.default.fileExists(atPath: imageURL.path) else {
             inlineOCRStates[item.id] = .failed("找不到图片文件，无法识别")
             return
         }
@@ -345,7 +368,7 @@ public final class AppCoordinator {
             defer { self.activeInlineOCRTasks.removeValue(forKey: itemID) }
 
             do {
-                let result = try await vision.analyze(imageData: data, priority: .userInitiated)
+                let result = try await vision.analyze(imageURL: imageURL, priority: .userInitiated)
                 guard !Task.isCancelled else { return }
 
                 let trimmedText = result.fullText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -380,7 +403,7 @@ public final class AppCoordinator {
             DetectedBarcode(payload: payload, symbology: "QR", boundingBox: .zero)
         }
         let result = VisionAnalysisResult(
-            fullText: item.ocrText ?? "",
+            fullText: store.fullOCRText(for: item) ?? "",
             textBlocks: [],
             barcodes: barcodes,
             processingTimeMs: 0
@@ -468,9 +491,29 @@ public final class AppCoordinator {
             presentCachedVisionResult(for: item)
             return
         }
-        guard let data = store.imageData(for: item) else { return }
+        guard let imageURL = store.imageURL(for: item) else { return }
         clipboardPanelController?.hide()
-        analyzeAndPresent(imageData: data, updatingItemID: item.id)
+        analyzeAndPresent(imageURL: imageURL, updatingItemID: item.id)
+    }
+
+    public func analyzeAndPresent(imageURL: URL, updatingItemID: UUID? = nil) {
+        presentVisionPanel(state: .loading)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.visionService.analyze(imageURL: imageURL)
+                if let updatingItemID {
+                    self.store.updateVisionMetadata(
+                        id: updatingItemID,
+                        ocrText: result.fullText.isEmpty ? nil : result.fullText,
+                        qrCodes: result.barcodes.map(\.payload)
+                    )
+                }
+                self.presentVisionPanel(state: .result(result))
+            } catch {
+                self.presentVisionPanel(state: .failure(error.localizedDescription))
+            }
+        }
     }
 
     public func analyzeAndPresent(imageData: Data, updatingItemID: UUID? = nil) {
@@ -520,40 +563,21 @@ public final class AppCoordinator {
     }
 
     public func openSettings() {
-        if let existing = settingsWindow {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        openSettings(tab: nil)
+    }
+
+    func openSettings(tab: SettingsTab?) {
+        if let existing = settingsWindowController {
+            existing.show(tab: tab)
             return
         }
 
-        let hosting = NSHostingController(rootView: SettingsView(coordinator: self))
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "SnapClip 偏好设置"
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.setContentSize(NSSize(width: 520, height: 480))
-        window.center()
-        window.isReleasedWhenClosed = false
-        settingsWindow = window
-        if let observer = settingsWindowCloseObserver {
-            NotificationCenter.default.removeObserver(observer)
+        let controller = SettingsWindowController(coordinator: self, initialTab: tab ?? .general)
+        controller.onClose = { [weak self] in
+            self?.settingsWindowController = nil
         }
-        settingsWindowCloseObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: window,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let observer = self.settingsWindowCloseObserver {
-                    NotificationCenter.default.removeObserver(observer)
-                    self.settingsWindowCloseObserver = nil
-                }
-                self.settingsWindow?.contentViewController = nil
-                self.settingsWindow = nil
-            }
-        }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        settingsWindowController = controller
+        controller.show(tab: tab)
     }
 
     // MARK: - Private Helpers
@@ -571,14 +595,15 @@ public final class AppCoordinator {
             }
         }
 
-        monitor.onNewImageItem = { [weak self] item, pngData in
-            self?.enqueueBackgroundVisionIfEnabled(for: item, imageData: pngData)
+        monitor.onNewImageItem = { [weak self] item in
+            self?.enqueueBackgroundVisionIfEnabled(for: item)
         }
     }
 
-    private func enqueueBackgroundVisionIfEnabled(for item: ClipboardItem, imageData: Data) {
-        guard settings.clipboardImageOCRMode == .automaticBackground else { return }
-        backgroundVisionIndexer?.enqueue(item: item, imageData: imageData)
+    private func enqueueBackgroundVisionIfEnabled(for item: ClipboardItem) {
+        guard settings.clipboardImageOCRMode == .automaticBackground,
+              let imageURL = store.imageURL(for: item) else { return }
+        backgroundVisionIndexer?.enqueue(item: item, imageURL: imageURL)
     }
 
     private func presentVisionPanel(state: VisionPanelState) {
@@ -588,18 +613,64 @@ public final class AppCoordinator {
         visionPanelController?.show(state: state)
     }
 
-    private func savePNGWithPanel(_ data: Data) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
+    private static let saveFileDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        panel.nameFieldStringValue = "SnapClip-\(formatter.string(from: Date())).png"
+        return formatter
+    }()
 
-        NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url {
-            try? data.write(to: url, options: .atomic)
-            lastStatusMessage = "已保存到 \(url.lastPathComponent)"
+    public func saveImageData(_ data: Data) {
+        savePNGWithPanel(data)
+    }
+
+    public func saveCGImage(_ cgImage: CGImage) {
+        let captureService = self.captureService
+        let encodeTask = Task.detached(priority: .userInitiated) {
+            autoreleasepool {
+                captureService.pngData(from: cgImage)
+            }
         }
+
+        let panel = makePNGSavePanel()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else {
+                encodeTask.cancel()
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let pngData = await encodeTask.value else { return }
+                let saved = await Task.detached(priority: .userInitiated) {
+                    (try? pngData.write(to: url, options: .atomic)) != nil
+                }.value
+                if saved {
+                    self?.lastStatusMessage = "已保存到 \(url.lastPathComponent)"
+                }
+            }
+        }
+    }
+
+    private func savePNGWithPanel(_ data: Data) {
+        let panel = makePNGSavePanel()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor [weak self] in
+                let saved = await Task.detached(priority: .userInitiated) {
+                    (try? data.write(to: url, options: .atomic)) != nil
+                }.value
+                if saved {
+                    self?.lastStatusMessage = "已保存到 \(url.lastPathComponent)"
+                }
+            }
+        }
+    }
+
+    private func makePNGSavePanel() -> NSSavePanel {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "SnapClip-\(Self.saveFileDateFormatter.string(from: Date())).png"
+        return panel
     }
 
     private func showAlert(title: String, message: String) {

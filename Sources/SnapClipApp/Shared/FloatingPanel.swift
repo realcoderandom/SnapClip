@@ -28,6 +28,13 @@ public final class FrostedPanelEffectView: NSVisualEffectView {
         applyAppearanceMaterial()
     }
 
+    public func setActive(_ active: Bool) {
+        let target: NSVisualEffectView.State = active ? .active : .inactive
+        if state != target {
+            state = target
+        }
+    }
+
     private func applyAppearanceMaterial() {
         let match = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
         material = (match == .darkAqua) ? .hudWindow : .popover

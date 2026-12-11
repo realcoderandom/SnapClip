@@ -27,6 +27,9 @@ struct ClipboardHistoryView: View {
     @State private var keyboardScrollTick: Int = 0
     @State private var referenceDate = Date()
     @State private var searchDebounceTask: Task<Void, Never>?
+    @State private var pathVerificationTask: Task<Void, Never>?
+    @State private var staticTraitCache: [UUID: ClipboardTextTrait] = [:]
+    @State private var verifiedFilePathCache: [String: Bool] = [:]
     @State private var inlineToastMessage: String?
     @State private var inlineToastTask: Task<Void, Never>?
     @State private var dismissedDeletionToken: Int = -1
@@ -241,7 +244,12 @@ struct ClipboardHistoryView: View {
 
                 MinimalIconButton(
                     systemImage: "viewfinder",
-                    accessibilityTitle: "局部截屏 (\(coordinator.settings.binding(for: .captureRegion).displayLabel))",
+                    accessibilityTitle: {
+                        if let label = coordinator.settings.binding(for: .captureRegion)?.displayLabel {
+                            return "局部截屏 (\(label))"
+                        }
+                        return "局部截屏"
+                    }(),
                     theme: theme
                 ) {
                     onDismiss()
@@ -1003,17 +1011,48 @@ struct ClipboardHistoryView: View {
         var traits: [UUID: ClipboardTextTrait] = [:]
         var indexLookup: [UUID: Int] = [:]
         var sectionBuckets: [ClipboardRowSection: [ClipboardRowModel]] = [:]
+        var unverifiedPaths = Set<String>()
 
         models.reserveCapacity(results.count)
         lookup.reserveCapacity(results.count)
         traits.reserveCapacity(results.count)
         indexLookup.reserveCapacity(results.count)
 
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: referenceDate)
+        let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(-86_400)
+
         for (idx, item) in results.enumerated() {
-            let section = ClipboardRowSection.classify(item: item, relativeTo: referenceDate)
-            let trait: ClipboardTextTrait = (item.kind == .text)
-                ? ClipboardTextInspector.trait(for: item.textContent ?? "")
-                : .plain
+            let section = ClipboardRowSection.classify(
+                item: item,
+                startOfToday: startOfToday,
+                startOfYesterday: startOfYesterday
+            )
+
+            let trait: ClipboardTextTrait
+            if item.kind == .text, let text = item.textContent {
+                let baseTrait: ClipboardTextTrait
+                if let cached = staticTraitCache[item.id] {
+                    baseTrait = cached
+                } else {
+                    baseTrait = ClipboardTextInspector.fastTrait(for: text)
+                    staticTraitCache[item.id] = baseTrait
+                }
+                if baseTrait == .plain, let candidatePath = ClipboardTextInspector.candidateFilePath(for: text) {
+                    if let exists = verifiedFilePathCache[candidatePath] {
+                        trait = exists ? .filePath(candidatePath) : .plain
+                    } else {
+                        unverifiedPaths.insert(candidatePath)
+                        trait = .plain
+                    }
+                } else {
+                    trait = baseTrait
+                }
+            } else {
+                trait = .plain
+            }
+
             let title = rowDisplayTitle(for: item)
             let titleMatches = trimmedQuery.isEmpty
                 ? []
@@ -1021,8 +1060,13 @@ struct ClipboardHistoryView: View {
             let snippet = (trimmedQuery.isEmpty || !titleMatches.isEmpty)
                 ? nil
                 : searchMatchSnippet(for: item, query: trimmedQuery)
-            let subtitle = rowSubtitle(for: item)
-            let relativeTime = Self.formatRelativeTime(item.updatedAt, relativeTo: referenceDate)
+            let relativeTime = Self.formatRelativeTime(
+                item.updatedAt,
+                relativeTo: referenceDate,
+                startOfToday: startOfToday,
+                startOfYesterday: startOfYesterday
+            )
+            let subtitle = rowSubtitle(for: item, relativeTime: relativeTime)
 
             let model = ClipboardRowModel(
                 id: item.id,
@@ -1054,6 +1098,11 @@ struct ClipboardHistoryView: View {
             sectionBuckets[section, default: []].append(model)
         }
 
+        if staticTraitCache.count > coordinator.store.items.count + 64 {
+            let liveIDs = Set(coordinator.store.items.map(\.id))
+            staticTraitCache = staticTraitCache.filter { liveIDs.contains($0.key) }
+        }
+
         rowModels = models
         groupedSections = ClipboardRowSection.allCases.compactMap { section in
             guard let rows = sectionBuckets[section], !rows.isEmpty else { return nil }
@@ -1071,11 +1120,45 @@ struct ClipboardHistoryView: View {
         } else {
             selectedItemID = results.first?.id
         }
+
+        scheduleFilePathVerificationIfNeeded(unverifiedPaths)
+    }
+
+    private func scheduleFilePathVerificationIfNeeded(_ paths: Set<String>) {
+        guard !paths.isEmpty else { return }
+        pathVerificationTask?.cancel()
+        let pathsToCheck = Array(paths)
+        pathVerificationTask = Task { @MainActor in
+            let results = await Task.detached(priority: .utility) {
+                var checked: [String: Bool] = [:]
+                checked.reserveCapacity(pathsToCheck.count)
+                let fm = FileManager.default
+                for path in pathsToCheck {
+                    if Task.isCancelled { break }
+                    checked[path] = fm.fileExists(atPath: path)
+                }
+                return checked
+            }.value
+
+            guard !Task.isCancelled, panelState.isPresented else { return }
+            var foundAnyExistingPath = false
+            for (path, exists) in results {
+                verifiedFilePathCache[path] = exists
+                if exists {
+                    foundAnyExistingPath = true
+                }
+            }
+            if foundAnyExistingPath {
+                refreshFilteredItems(resetSelection: false)
+            }
+        }
     }
 
     private func releaseTransientViewState() {
         searchDebounceTask?.cancel()
         searchDebounceTask = nil
+        pathVerificationTask?.cancel()
+        pathVerificationTask = nil
         clearInlineToast()
         panelState.onKeyCommand = nil
         rowModels.removeAll(keepingCapacity: false)
@@ -1083,6 +1166,8 @@ struct ClipboardHistoryView: View {
         itemLookup.removeAll(keepingCapacity: false)
         traitLookup.removeAll(keepingCapacity: false)
         itemIndexLookup.removeAll(keepingCapacity: false)
+        staticTraitCache.removeAll(keepingCapacity: false)
+        verifiedFilePathCache.removeAll(keepingCapacity: false)
         totalMatchCount = 0
         kindCounts.removeAll(keepingCapacity: false)
         unpinnedItemCount = 0
@@ -1131,8 +1216,7 @@ struct ClipboardHistoryView: View {
         return nil
     }
 
-    private func rowSubtitle(for item: ClipboardItem) -> String {
-        let timeText = Self.formatRelativeTime(item.updatedAt, relativeTo: referenceDate)
+    private func rowSubtitle(for item: ClipboardItem, relativeTime: String) -> String {
         var parts: [String] = []
         if item.kind == .image && item.hasOCRText, let w = item.imageWidth, let h = item.imageHeight {
             parts.append("\(w) × \(h)")
@@ -1140,7 +1224,7 @@ struct ClipboardHistoryView: View {
         if let app = item.sourceAppName, !app.isEmpty {
             parts.append(app)
         }
-        parts.append(timeText)
+        parts.append(relativeTime)
         return parts.joined(separator: " · ")
     }
 
@@ -1174,6 +1258,24 @@ struct ClipboardHistoryView: View {
     }()
 
     private static func formatRelativeTime(_ date: Date, relativeTo now: Date) -> String {
+        let calendar = Calendar.current
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)
+            ?? startOfToday.addingTimeInterval(-86_400)
+        return formatRelativeTime(
+            date,
+            relativeTo: now,
+            startOfToday: startOfToday,
+            startOfYesterday: startOfYesterday
+        )
+    }
+
+    private static func formatRelativeTime(
+        _ date: Date,
+        relativeTo now: Date,
+        startOfToday: Date,
+        startOfYesterday: Date
+    ) -> String {
         let delta = max(0, now.timeIntervalSince(date))
         if delta < 60 {
             return "刚刚"
@@ -1181,11 +1283,10 @@ struct ClipboardHistoryView: View {
         if delta < 3600 {
             return "\(Int(delta / 60)) 分钟前"
         }
-        if Calendar.current.isDate(date, inSameDayAs: now) {
+        if date >= startOfToday {
             return shortTimeFormatter.string(from: date)
         }
-        if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now),
-           Calendar.current.isDate(date, inSameDayAs: yesterday) {
+        if date >= startOfYesterday {
             return "昨天 \(shortTimeFormatter.string(from: date))"
         }
         return shortDateFormatter.string(from: date)

@@ -3,6 +3,7 @@ import Foundation
 
 public enum PinContent: Sendable {
     case image(data: Data, pixelSize: CGSize)
+    case cgImage(CGImage)
     case text(String)
 }
 

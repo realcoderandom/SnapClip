@@ -115,11 +115,31 @@ struct ClipboardQuickLookOverlay: View {
                let cached = ClipboardImageCache.shared.cachedPreview(for: fileName) {
                 fullImage = cached
             }
+            let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+            let maxPixelSize = Int(
+                min(2560, max(1440, ClipboardPanelController.maxPanelSize.width * scale))
+            )
             let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
-                guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
+                let sourceOptions: [CFString: Any] = [
+                    kCGImageSourceShouldCache: false
+                ]
+                guard let source = CGImageSourceCreateWithURL(
+                    imageURL as CFURL,
+                    sourceOptions as CFDictionary
+                ) else {
                     return nil
                 }
-                return CGImageSourceCreateImageAtIndex(source, 0, nil)
+                let downsampleOptions: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(
+                    source,
+                    0,
+                    downsampleOptions as CFDictionary
+                )
             }.value
             if !Task.isCancelled, let decoded {
                 fullImage = NSImage(
@@ -174,7 +194,9 @@ struct ClipboardQuickLookOverlay: View {
             switch trait {
             case .color(let c): return "颜色预览 · \(c.hexString)"
             case .code: return "代码预览"
-            default: return "全文预览 · \((item.textContent ?? "").count) 字"
+            default:
+                let count = item.fullTextCharacterCount ?? (coordinator.store.fullTextContent(for: item) ?? "").count
+                return "全文预览 · \(count) 字"
             }
         }
     }
@@ -231,7 +253,7 @@ struct ClipboardQuickLookOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.vertical, trait == .code ? .horizontal : []]) {
-                    Text(item.textContent ?? "")
+                    Text(coordinator.store.fullTextContent(for: item) ?? "")
                         .font(trait == .code ? ClipboardType.mono(ClipboardType.bodySize) : ClipboardType.body())
                         .lineSpacing(5)
                         .foregroundStyle(.primary)

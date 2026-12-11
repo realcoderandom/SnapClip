@@ -50,16 +50,31 @@ struct CaptureOverlayView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // Live annotations layer rendered right over the frozen screenshot backdrop,
-            // clipped to the active selection rectangle.
-            if let clipRect = activeRect, clipRect.width > 1, clipRect.height > 1,
-               !state.allAnnotationsForRendering.isEmpty {
-                Canvas { context, _ in
-                    context.clip(to: Path(clipRect))
-                    drawAnnotations(state.allAnnotationsForRendering, in: &context)
+            // Committed annotations canvas (re-renders only when committed list or clip/preview changes,
+            // NOT on every pointer move of the active draft stroke).
+            if let clipRect = activeRect, clipRect.width > 1, clipRect.height > 1 {
+                if !state.annotations.isEmpty {
+                    CaptureAnnotationCanvas(
+                        annotations: state.annotations,
+                        clipRect: clipRect,
+                        screenSize: screenSize,
+                        pixelatedPreviewImage: state.pixelatedPreviewImage,
+                        blurredPreviewImage: state.blurredPreviewImage
+                    )
+                    .allowsHitTesting(false)
                 }
-                .frame(width: screenSize.width, height: screenSize.height)
-                .allowsHitTesting(false)
+
+                // Active draft stroke canvas (only draws the single stroke currently being dragged).
+                if let draft = state.draftAnnotation {
+                    CaptureAnnotationCanvas(
+                        annotations: [draft],
+                        clipRect: clipRect,
+                        screenSize: screenSize,
+                        pixelatedPreviewImage: state.pixelatedPreviewImage,
+                        blurredPreviewImage: state.blurredPreviewImage
+                    )
+                    .allowsHitTesting(false)
+                }
             }
 
             // Dimmed mask with cutout for hovered window or active selection.
@@ -154,113 +169,6 @@ struct CaptureOverlayView: View {
         .transaction { transaction in
             transaction.animation = nil
         }
-    }
-
-    // MARK: - Live Annotation Drawing (SwiftUI Canvas)
-
-    private func drawAnnotations(_ items: [CaptureAnnotation], in context: inout GraphicsContext) {
-        for annotation in items {
-            switch annotation.kind {
-            case .rectangle(let rect, let color, let lineWidth):
-                guard rect.width >= 1 || rect.height >= 1 else { continue }
-                context.stroke(
-                    Path(rect),
-                    with: .color(color.swiftUIColor),
-                    style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round)
-                )
-
-            case .arrow(let start, let end, let color, let lineWidth):
-                guard let arrow = CaptureArrowShape.make(start: start, end: end, lineWidth: lineWidth) else {
-                    continue
-                }
-                let swiftColor = color.swiftUIColor
-                var shaft = Path()
-                shaft.move(to: arrow.shaftStart)
-                shaft.addLine(to: arrow.shaftEnd)
-                context.stroke(
-                    shaft,
-                    with: .color(swiftColor),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                )
-
-                var head = Path()
-                head.move(to: arrow.tip)
-                head.addLine(to: arrow.leftWing)
-                head.addLine(to: arrow.rightWing)
-                head.closeSubpath()
-                context.fill(head, with: .color(swiftColor))
-
-            case .freehand(let points, let color, let lineWidth):
-                guard let first = points.first else { continue }
-                let swiftColor = color.swiftUIColor
-                if points.count == 1 {
-                    let dot = CGRect(
-                        x: first.x - lineWidth / 2,
-                        y: first.y - lineWidth / 2,
-                        width: lineWidth,
-                        height: lineWidth
-                    )
-                    context.fill(Path(ellipseIn: dot), with: .color(swiftColor))
-                } else {
-                    context.stroke(
-                        smoothStrokePath(points: points),
-                        with: .color(swiftColor),
-                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                    )
-                }
-
-            case .redact(let points, let mode, let brushWidth):
-                guard let first = points.first else { continue }
-                let backdrop: CGImage? = (mode == .pixelate)
-                    ? state.pixelatedPreviewImage
-                    : state.blurredPreviewImage
-                guard let backdrop else { continue }
-
-                context.drawLayer { layerContext in
-                    if points.count == 1 {
-                        let dot = CGRect(
-                            x: first.x - brushWidth / 2,
-                            y: first.y - brushWidth / 2,
-                            width: brushWidth,
-                            height: brushWidth
-                        )
-                        layerContext.fill(Path(ellipseIn: dot), with: .color(.black))
-                    } else {
-                        layerContext.stroke(
-                            smoothStrokePath(points: points),
-                            with: .color(.black),
-                            style: StrokeStyle(lineWidth: brushWidth, lineCap: .round, lineJoin: .round)
-                        )
-                    }
-                    layerContext.blendMode = .sourceIn
-                    layerContext.draw(
-                        Image(decorative: backdrop, scale: 1.0, orientation: .up),
-                        in: CGRect(origin: .zero, size: screenSize)
-                    )
-                }
-            }
-        }
-    }
-
-    private func smoothStrokePath(points: [CGPoint]) -> Path {
-        var path = Path()
-        guard let first = points.first else { return path }
-        path.move(to: first)
-        if points.count == 2 {
-            path.addLine(to: points[1])
-            return path
-        }
-        for i in 1..<(points.count - 1) {
-            let mid = CGPoint(
-                x: (points[i].x + points[i + 1].x) * 0.5,
-                y: (points[i].y + points[i + 1].y) * 0.5
-            )
-            path.addQuadCurve(to: mid, control: points[i])
-        }
-        if let last = points.last {
-            path.addLine(to: last)
-        }
-        return path
     }
 
     // MARK: - Drag / Move / Resize / Annotate Handling
@@ -803,5 +711,180 @@ struct CaptureOverlayView: View {
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+}
+
+private struct CaptureAnnotationCanvas: View, Equatable {
+    let annotations: [CaptureAnnotation]
+    let clipRect: CGRect
+    let screenSize: CGSize
+    let pixelatedPreviewImage: CGImage?
+    let blurredPreviewImage: CGImage?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.annotations == rhs.annotations
+            && lhs.clipRect == rhs.clipRect
+            && lhs.screenSize == rhs.screenSize
+            && lhs.pixelatedPreviewImage === rhs.pixelatedPreviewImage
+            && lhs.blurredPreviewImage === rhs.blurredPreviewImage
+    }
+
+    var body: some View {
+        Canvas { context, _ in
+            context.clip(to: Path(clipRect))
+            drawAnnotations(annotations, in: &context)
+        }
+        .frame(width: screenSize.width, height: screenSize.height)
+    }
+
+    private func drawAnnotations(_ items: [CaptureAnnotation], in context: inout GraphicsContext) {
+        var index = 0
+        while index < items.count {
+            let annotation = items[index]
+            switch annotation.kind {
+            case .rectangle(let rect, let color, let lineWidth):
+                index += 1
+                guard rect.width >= 1 || rect.height >= 1 else { continue }
+                context.stroke(
+                    Path(rect),
+                    with: .color(color.swiftUIColor),
+                    style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round)
+                )
+
+            case .arrow(let start, let end, let color, let lineWidth):
+                index += 1
+                guard let arrow = CaptureArrowShape.make(start: start, end: end, lineWidth: lineWidth) else {
+                    continue
+                }
+                let swiftColor = color.swiftUIColor
+                var shaft = Path()
+                shaft.move(to: arrow.shaftStart)
+                shaft.addLine(to: arrow.shaftEnd)
+                context.stroke(
+                    shaft,
+                    with: .color(swiftColor),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                )
+
+                var head = Path()
+                head.move(to: arrow.tip)
+                head.addLine(to: arrow.leftWing)
+                head.addLine(to: arrow.rightWing)
+                head.closeSubpath()
+                context.fill(head, with: .color(swiftColor))
+
+            case .freehand(let points, let color, let lineWidth):
+                index += 1
+                guard let first = points.first else { continue }
+                let swiftColor = color.swiftUIColor
+                if points.count == 1 {
+                    let dot = CGRect(
+                        x: first.x - lineWidth / 2,
+                        y: first.y - lineWidth / 2,
+                        width: lineWidth,
+                        height: lineWidth
+                    )
+                    context.fill(Path(ellipseIn: dot), with: .color(swiftColor))
+                } else {
+                    context.stroke(
+                        smoothStrokePath(points: points),
+                        with: .color(swiftColor),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                    )
+                }
+
+            case .redact(_, let mode, _):
+                var batch: [(points: [CGPoint], brushWidth: CGFloat)] = []
+                var batchBounds = CGRect.null
+                while index < items.count,
+                      case .redact(let pts, let nextMode, let width) = items[index].kind,
+                      nextMode == mode {
+                    index += 1
+                    guard !pts.isEmpty else { continue }
+                    batch.append((pts, width))
+                    let bounds = strokeBounds(points: pts, brushWidth: width).intersection(clipRect)
+                    if !bounds.isEmpty {
+                        batchBounds = batchBounds.union(bounds)
+                    }
+                }
+
+                let backdrop: CGImage? = (mode == .pixelate)
+                    ? pixelatedPreviewImage
+                    : blurredPreviewImage
+                guard !batch.isEmpty, let backdrop, !batchBounds.isNull, !batchBounds.isEmpty else {
+                    continue
+                }
+
+                var clippedContext = context
+                clippedContext.clip(to: Path(batchBounds))
+                clippedContext.drawLayer { layerContext in
+                    for stroke in batch {
+                        guard let first = stroke.points.first else { continue }
+                        if stroke.points.count == 1 {
+                            let dot = CGRect(
+                                x: first.x - stroke.brushWidth / 2,
+                                y: first.y - stroke.brushWidth / 2,
+                                width: stroke.brushWidth,
+                                height: stroke.brushWidth
+                            )
+                            layerContext.fill(Path(ellipseIn: dot), with: .color(.black))
+                        } else {
+                            layerContext.stroke(
+                                smoothStrokePath(points: stroke.points),
+                                with: .color(.black),
+                                style: StrokeStyle(lineWidth: stroke.brushWidth, lineCap: .round, lineJoin: .round)
+                            )
+                        }
+                    }
+                    layerContext.blendMode = .sourceIn
+                    layerContext.draw(
+                        Image(decorative: backdrop, scale: 1.0, orientation: .up),
+                        in: CGRect(origin: .zero, size: screenSize)
+                    )
+                }
+            }
+        }
+    }
+
+    private func strokeBounds(points: [CGPoint], brushWidth: CGFloat) -> CGRect {
+        guard let first = points.first else { return .zero }
+        var minX = first.x
+        var maxX = first.x
+        var minY = first.y
+        var maxY = first.y
+        for point in points.dropFirst() {
+            if point.x < minX { minX = point.x }
+            if point.x > maxX { maxX = point.x }
+            if point.y < minY { minY = point.y }
+            if point.y > maxY { maxY = point.y }
+        }
+        let pad = brushWidth * 0.5 + 2
+        return CGRect(
+            x: minX - pad,
+            y: minY - pad,
+            width: (maxX - minX) + pad * 2,
+            height: (maxY - minY) + pad * 2
+        )
+    }
+
+    private func smoothStrokePath(points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        if points.count == 2 {
+            path.addLine(to: points[1])
+            return path
+        }
+        for i in 1..<(points.count - 1) {
+            let mid = CGPoint(
+                x: (points[i].x + points[i + 1].x) * 0.5,
+                y: (points[i].y + points[i + 1].y) * 0.5
+            )
+            path.addQuadCurve(to: mid, control: points[i])
+        }
+        if let last = points.last {
+            path.addLine(to: last)
+        }
+        return path
     }
 }

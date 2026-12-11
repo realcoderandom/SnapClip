@@ -51,6 +51,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
 
     private unowned let coordinator: AppCoordinator
     private let panel: FloatingPanel
+    private let effectView: FrostedPanelEffectView
     private let panelState = ClipboardPanelState()
     private nonisolated(unsafe) var globalMouseMonitor: Any?
     private nonisolated(unsafe) var localMouseMonitor: Any?
@@ -67,6 +68,9 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             contentRect: initialRect,
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView, .resizable]
         )
+        let effectView = FrostedPanelEffectView(cornerRadius: ClipboardHistoryView.panelCornerRadius)
+        effectView.setActive(false)
+        self.effectView = effectView
         super.init()
 
         panel.minSize = Self.minPanelSize
@@ -80,7 +84,6 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             }
         }
 
-        let effectView = FrostedPanelEffectView(cornerRadius: ClipboardHistoryView.panelCornerRadius)
         effectView.frame = NSRect(origin: .zero, size: ClipboardHistoryView.defaultPanelSize)
         effectView.autoresizingMask = [.width, .height]
 
@@ -146,6 +149,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         panelState.isShowingShortcutsHelp = false
         panelState.isPresented = true
         panelState.presentationToken &+= 1
+        effectView.setActive(true)
 
         applyFrameForPresentation()
         // Keep the previous app active: our FloatingPanel is a .nonactivatingPanel with
@@ -161,6 +165,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         panelState.isShowingQuickLook = false
         panelState.isShowingShortcutsHelp = false
         panelState.isPresented = false
+        effectView.setActive(false)
         if panel.isVisible {
             panel.orderOut(nil)
         }
@@ -177,6 +182,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             panelState.isDormant = true
         }
         ClipboardImageCache.shared.removeAll()
+        coordinator.store.releaseFullTextCache()
     }
 
     private func scheduleIdleCleanup() {
@@ -186,6 +192,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             guard !Task.isCancelled, let self, !self.panelState.isPresented else { return }
             self.panelState.isDormant = true
             ClipboardImageCache.shared.removeAll()
+            self.coordinator.store.releaseFullTextCache()
             self.idleCleanupTask = nil
         }
     }

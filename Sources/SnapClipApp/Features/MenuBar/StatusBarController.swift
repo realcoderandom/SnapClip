@@ -110,17 +110,17 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(makeItem(
             title: "剪贴板历史  (\(coordinator.store.items.count))",
-            shortcutHint: coordinator.settings.binding(for: .toggleClipboard).displayLabel,
+            shortcutHint: coordinator.settings.binding(for: .toggleClipboard)?.displayLabel,
             action: #selector(openClipboard)
         ))
         menu.addItem(makeItem(
             title: "截屏（窗口 / 区域）",
-            shortcutHint: coordinator.settings.binding(for: .captureRegion).displayLabel,
+            shortcutHint: coordinator.settings.binding(for: .captureRegion)?.displayLabel,
             action: #selector(startCapture)
         ))
         menu.addItem(makeItem(
             title: "贴图最新剪贴板",
-            shortcutHint: coordinator.settings.binding(for: .pinLatestClipboard).displayLabel,
+            shortcutHint: coordinator.settings.binding(for: .pinLatestClipboard)?.displayLabel,
             action: #selector(pinLatest)
         ))
 
@@ -155,8 +155,14 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(quitItem)
     }
 
-    private func makeItem(title: String, shortcutHint: String, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: "\(title)    \(shortcutHint)", action: action, keyEquivalent: "")
+    private func makeItem(title: String, shortcutHint: String?, action: Selector) -> NSMenuItem {
+        let fullTitle: String
+        if let shortcutHint, !shortcutHint.isEmpty {
+            fullTitle = "\(title)    \(shortcutHint)"
+        } else {
+            fullTitle = title
+        }
+        let item = NSMenuItem(title: fullTitle, action: action, keyEquivalent: "")
         item.target = self
         return item
     }
