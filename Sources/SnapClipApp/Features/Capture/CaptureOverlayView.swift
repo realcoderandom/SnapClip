@@ -131,7 +131,8 @@ struct CaptureOverlayView: View {
 
             if restoringSelection {
                 let frame = CaptureSelectionGeometry.restoreHintFrame(in: screenSize)
-                Text("⌘Z 恢复原选区")
+                Text(L10n.Capture.restore)
+                    .accessibilityLabel(L10n.Capture.reselectHelp)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
@@ -289,13 +290,13 @@ struct CaptureOverlayView: View {
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .fixedSize()
             if showWindowHint {
-                Text("⌥ 选整窗")
+                Text(L10n.Capture.fullWindow)
                     .font(.system(size: 11, weight: .medium))
                     .fixedSize()
-                    .accessibilityLabel("按住 Option 选取整个窗口")
+                    .accessibilityLabel(L10n.Capture.fullWindowHelp)
             }
             if let windowLabel, !windowLabel.isEmpty {
-                Text(windowLabel)
+                Text(verbatim: windowLabel)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white.opacity(0.82))
             }
@@ -374,10 +375,10 @@ private struct CaptureFeedback: View {
 
     private func label(for action: CaptureAction) -> String {
         switch action {
-        case .copy: "复制中…"
-        case .save: "准备保存…"
-        case .pin: "生成贴图…"
-        case .ocr: "准备识别…"
+        case .copy: L10n.Capture.copying
+        case .save: L10n.Capture.preparingSave
+        case .pin: L10n.Capture.creatingPin
+        case .ocr: L10n.Capture.preparingRecognition
         }
     }
 
@@ -394,7 +395,7 @@ private struct CaptureFeedback: View {
                         ProgressView().controlSize(.small).accessibilityLabel(label(for: action))
                         if phase == .detail {
                             Text(label(for: action))
-                            Text("Esc 取消").foregroundStyle(.secondary)
+                            Text(L10n.Capture.cancel).foregroundStyle(.secondary)
                         }
                     }
                     .modifier(CaptureFeedbackStyle())
@@ -404,8 +405,8 @@ private struct CaptureFeedback: View {
             .allowsHitTesting(false)
         } else if let failed = state.failedPreview(in: previews) {
             HStack {
-                Text(failed.displayName + "预览失败，暂以实色覆盖")
-                Button("重试") { previews.ensure(failed) }
+                Text(L10n.Capture.previewFailed(failed.accessibilityName))
+                Button(L10n.Common.retry) { previews.ensure(failed) }
             }
             .modifier(CaptureFeedbackStyle())
         }

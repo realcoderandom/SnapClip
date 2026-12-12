@@ -81,14 +81,14 @@ struct ClipboardQuickLookOverlay: View {
 
             Spacer()
 
-            Text(sourceSummary)
+            Text(L10n.Clipboard.sourceTime(item.sourceAppName, time: relativeTime))
                 .font(ClipboardType.caption())
                 .foregroundStyle(theme.tertiaryText)
                 .lineLimit(1)
 
             MinimalIconButton(
                 systemImage: "xmark",
-                accessibilityTitle: "关闭快速预览 (Esc)",
+                accessibilityTitle: L10n.Clipboard.closeQuickLook,
                 size: 24,
                 iconSize: 11,
                 theme: theme,
@@ -103,27 +103,20 @@ struct ClipboardQuickLookOverlay: View {
         switch item.kind {
         case .image:
             if let w = item.imageWidth, let h = item.imageHeight {
-                return "图片预览　\(w) × \(h)"
+                return L10n.Clipboard.imagePreviewSize(width: w, height: h)
             }
-            return "图片预览"
+            return L10n.Clipboard.imagePreview
         case .link:
-            return "链接预览"
+            return L10n.Clipboard.linkPreview
         case .text:
             switch trait {
-            case .color(let c): return "颜色预览　\(c.hexString)"
-            case .code: return "代码预览"
+            case .color(let c): return L10n.Clipboard.colorPreview(c.hexString)
+            case .code: return L10n.Clipboard.codePreview
             default:
                 let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
-                return "全文预览　\(count) 字"
+                return L10n.Clipboard.textPreview(count)
             }
         }
-    }
-
-    private var sourceSummary: String {
-        if let app = item.sourceAppName, !app.isEmpty {
-            return "\(app)　\(relativeTime)"
-        }
-        return relativeTime
     }
 
     @ViewBuilder
@@ -178,7 +171,7 @@ struct ClipboardQuickLookOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.vertical, trait == .code ? .horizontal : []]) {
-                    Text(currentPreview?.visibleText ?? item.textContent ?? "")
+                    Text(verbatim: currentPreview?.visibleText ?? item.textContent ?? "")
                         .font(trait == .code ? ClipboardType.mono(ClipboardType.bodySize) : ClipboardType.body())
                         .lineSpacing(5)
                         .foregroundStyle(.primary)
@@ -201,18 +194,18 @@ struct ClipboardQuickLookOverlay: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             KeycapLabel(key: "Space", theme: theme)
-            Text("或")
+            Text(L10n.Clipboard.or)
                 .font(ClipboardType.caption())
                 .foregroundStyle(theme.tertiaryText)
             KeycapLabel(key: "Esc", theme: theme)
-            Text("返回")
+            Text(L10n.Clipboard.back)
                 .font(ClipboardType.caption())
                 .foregroundStyle(theme.tertiaryText)
 
             Spacer()
 
             if item.kind == .image {
-                MinimalButton(title: "保存 PNG…", systemImage: "square.and.arrow.down", style: .secondary, theme: theme) {
+                MinimalButton(title: L10n.Common.savePNG, systemImage: "square.and.arrow.down", style: .secondary, theme: theme) {
                     coordinator.saveClipboardImage(item)
                 }
             }
@@ -235,13 +228,13 @@ struct ClipboardShortcutsOverlay: View {
 
     private var navigationItems: [(String, String)] {
         [
-            ("↑ / ↓", "上下选择条目"),
-            ("⌘↑ / ⌘↓", "跳到顶部 / 底部"),
-            ("PgUp / PgDn", "快速翻页"),
-            ("Tab / ⇧Tab", "切换分类筛选"),
-            ("⌘← / ⌘→", "列表中切换分类"),
-            ("⌘F", "聚焦搜索框"),
-            ("Esc", "清空搜索 / 关闭面板")
+            ("↑ / ↓", L10n.Clipboard.selectItem),
+            ("⌘↑ / ⌘↓", L10n.Clipboard.jump),
+            ("PgUp / PgDn", L10n.Clipboard.page),
+            ("Tab / ⇧Tab", L10n.Clipboard.switchFilter),
+            ("⌘← / ⌘→", L10n.Clipboard.switchListFilter),
+            ("⌘F", L10n.Clipboard.focusSearch),
+            ("Esc", L10n.Clipboard.clearOrClose)
         ]
     }
 
@@ -249,16 +242,16 @@ struct ClipboardShortcutsOverlay: View {
         let submitItems = canPaste
             ? [("↵", returnAction.title), ("⌘↵", returnAction.alternate.title)]
             : [("↵ / ⌘↵", returnAction.title)]
-        let textItems = canSubmitText ? [("⇧↵", "以纯文本\(returnAction.shortLabel)")] : []
+        let textItems = canSubmitText ? [("⇧↵", L10n.Clipboard.plainText(returnAction))] : []
         return submitItems + textItems + [
-            ("⌘1 – ⌘9", "按序号\(returnAction.shortLabel)"),
-            ("Space / ⌘Y", "快速预览"),
-            ("⌘P", "置顶 / 取消置顶"),
-            ("⌘E", "贴到屏幕"),
-            ("⌘O", "打开链接 / 邮箱 / 路径"),
-            ("⌘⌫", "列表中删除选中项"),
-            ("⌘Z", "列表中撤销删除"),
-            ("⌘/", "键盘快捷键")
+            ("⌘1 – ⌘9", L10n.Clipboard.byNumber(returnAction)),
+            ("Space / ⌘Y", L10n.Clipboard.quickLook),
+            ("⌘P", L10n.Clipboard.togglePin),
+            ("⌘E", L10n.Common.pinToScreen),
+            ("⌘O", L10n.Clipboard.openItem),
+            ("⌘⌫", L10n.Clipboard.deleteSelected),
+            ("⌘Z", L10n.Clipboard.undoDelete),
+            ("⌘/", L10n.Common.keyboardShortcuts)
         ]
     }
 
@@ -270,13 +263,13 @@ struct ClipboardShortcutsOverlay: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Label("键盘快捷键", systemImage: "keyboard")
+                    Label(L10n.Common.keyboardShortcuts, systemImage: "keyboard")
                         .font(ClipboardType.body(.semibold))
                         .foregroundStyle(.primary)
                     Spacer()
                     MinimalIconButton(
                         systemImage: "xmark",
-                        accessibilityTitle: "关闭快捷键帮助",
+                        accessibilityTitle: L10n.Clipboard.closeShortcuts,
                         size: 24,
                         iconSize: 11,
                         theme: theme,
@@ -287,8 +280,8 @@ struct ClipboardShortcutsOverlay: View {
                 Rectangle().fill(theme.hairline).frame(height: 0.5)
 
                 HStack(alignment: .top, spacing: 24) {
-                    shortcutColumn(title: "导航与筛选", items: navigationItems)
-                    shortcutColumn(title: "常用操作", items: actionItems)
+                    shortcutColumn(title: L10n.Clipboard.navigation, items: navigationItems)
+                    shortcutColumn(title: L10n.Clipboard.actions, items: actionItems)
                 }
             }
             .padding(20)

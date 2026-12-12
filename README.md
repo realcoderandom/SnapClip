@@ -22,7 +22,7 @@
 
 1. **Clipboard History (`⌥⇧V`)**
    - The menu bar shows the five most recent copies by default, regardless of pin status. Hover or pause on a row with the arrow keys to preview its contents, source, and copy time. Link previews omit credentials, queries, and fragments. Click or press Return to copy the full text, link, or image without pasting.
-   - Choose 3, 5, or 8 under **Preferences → General → History**. Select **Off** to hide menu summaries and previews when sharing your screen.
+   - Choose 3, 5, or 8 under **Settings → General → History**. Select **Off** to hide menu summaries and previews when sharing your screen.
    - Low-overhead `NSPasteboard` monitoring that automatically ignores concealed/transient entries from password managers (such as 1Password).
    - Persistent SQLite storage with **FTS5 trigram full-text search**, content-hash deduplication, pinning/favorites, category filtering, direct paste or copy, and undoable deletion (`⌘Z`).
    - **Smart semantic recognition** for copied text: HEX/RGB color swatches, email addresses, phone numbers, local file paths (reveal in Finder), and code snippets.
@@ -48,7 +48,7 @@
    - Runs 100% locally via Apple's `Vision` framework (multi-language OCR for Chinese / English / Japanese + QR & barcode decoding) — zero network latency, your data never leaves your Mac.
    - One-click to open detected QR links, copy extracted text, or pin recognized text directly to the desktop.
 
-> **Note:** The application UI is currently localized in Simplified Chinese (`zh-Hans`). Contributions for English and other localizations are welcome!
+> SnapClip supports Simplified Chinese (`zh-Hans`) and English (`en`). The app follows your macOS language preferences.
 
 ## Keyboard Shortcuts
 
@@ -62,7 +62,7 @@
 
 ### Screenshot Overlay
 
-Open **Preferences → Shortcuts** for the capture controls. Once per capture, hovering over a detected region briefly shows an Option-key hint beside its dimensions. When reselecting, press `⌘Z` to restore the previous selection and annotations before confirming a new selection.
+Open **Settings → Shortcuts** for the capture controls. Once per capture, hovering over a detected region briefly shows an Option-key hint beside its dimensions. When reselecting, press `⌘Z` to restore the previous selection and annotations before confirming a new selection.
 
 | Shortcut | Action |
 | --- | --- |
@@ -177,7 +177,7 @@ make xcode
 
 ## Permissions & Code Signing
 
-- **Screen Recording** allows SnapClip to capture a window or selected area. macOS handles the initial permission prompt. If access is still unavailable, open Screen Recording settings from the SnapClip menu or go to **Preferences → Permissions**. After enabling SnapClip, follow any system instructions and trigger capture again.
+- **Screen Recording** allows SnapClip to capture a window or selected area. macOS handles the initial permission prompt. If access is still unavailable, open Screen Recording settings from the SnapClip menu or go to **Settings → Permissions**. After enabling SnapClip, follow any system instructions and trigger capture again.
 - **Accessibility** (optional, for direct paste):
   Go to **System Settings → Privacy & Security → Accessibility** and allow `SnapClip`. Without it, SnapClip gracefully falls back to copying to the clipboard.
 - **Code Signing Tip**:

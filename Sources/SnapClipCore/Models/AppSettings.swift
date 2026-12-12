@@ -12,9 +12,9 @@ public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable 
 
     public var title: String {
         switch self {
-        case .toggleClipboard: return "剪贴板历史"
-        case .captureRegion: return "截屏"
-        case .pinLatestClipboard: return "将首条记录贴到屏幕"
+        case .toggleClipboard: return L10n.text("actions.history", "剪贴板历史")
+        case .captureRegion: return L10n.text("actions.capture", "截屏")
+        case .pinLatestClipboard: return L10n.text("actions.pinFirst", "将首条记录贴到屏幕")
         }
     }
 
@@ -251,8 +251,8 @@ public enum ClipboardImageOCRMode: String, Codable, CaseIterable, Identifiable, 
 
     public var title: String {
         switch self {
-        case .manual: return "按需"
-        case .automaticBackground: return "自动后台"
+        case .manual: return L10n.text("actions.manual", "按需")
+        case .automaticBackground: return L10n.text("actions.background", "自动后台")
         }
     }
 }
@@ -266,15 +266,15 @@ public enum ClipboardReturnAction: String, Codable, CaseIterable, Identifiable, 
 
     public var title: String {
         switch self {
-        case .paste: return "直接粘贴"
-        case .copy: return "仅复制"
+        case .paste: return L10n.text("actions.pasteDirectly", "直接粘贴")
+        case .copy: return L10n.text("actions.copyOnly", "仅复制")
         }
     }
 
     public var shortLabel: String {
         switch self {
-        case .paste: return "粘贴"
-        case .copy: return "复制"
+        case .paste: return L10n.text("actions.paste", "粘贴")
+        case .copy: return L10n.text("common.copy", "复制")
         }
     }
 
@@ -292,8 +292,8 @@ public enum ClipboardPanelPlacement: String, Codable, CaseIterable, Identifiable
 
     public var title: String {
         switch self {
-        case .screenCenter: return "屏幕中央"
-        case .nearMouse: return "鼠标附近"
+        case .screenCenter: return L10n.text("actions.screenCenter", "屏幕中央")
+        case .nearMouse: return L10n.text("actions.nearPointer", "鼠标附近")
         }
     }
 }

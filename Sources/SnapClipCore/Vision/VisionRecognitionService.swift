@@ -9,7 +9,7 @@ public enum VisionRecognitionError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidImageData:
-            return "无法解码图像数据"
+            return L10n.text("error.invalidImage", "无法解码图像数据")
         }
     }
 }

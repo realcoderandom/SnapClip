@@ -13,9 +13,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general: return "通用"
-        case .hotKeys: return "快捷键"
-        case .permissions: return "权限"
+        case .general: return L10n.Settings.general
+        case .hotKeys: return L10n.Settings.shortcuts
+        case .permissions: return L10n.Settings.permissions
         }
     }
 
@@ -115,12 +115,12 @@ final class SettingsViewModel {
         }
         guard let binding = HotKeyBinding.make(keyCode: key, cocoaModifiers: flags) else {
             let message = flags.intersection([.command, .control, .option]).isEmpty
-                ? "请搭配 ⌘、⌥ 或 ⌃" : "此按键不可用"
+                ? L10n.Settings.useModifier : L10n.Settings.invalidKey
             conflictNotice = HotKeyConflictNotice(action: action, message: message)
             return
         }
         if let other = coordinator.settings.conflictingAction(for: binding, excluding: action) {
-            conflictNotice = HotKeyConflictNotice(action: action, message: "已用于「\(other.title)」")
+            conflictNotice = HotKeyConflictNotice(action: action, message: L10n.Settings.conflict(other.title))
             return
         }
         let failure = coordinator.updateHotKey(binding, for: action)
@@ -143,10 +143,10 @@ final class SettingsViewModel {
         recordingAction = nil
         switch failure {
         case .conflict(let other):
-            conflictNotice = HotKeyConflictNotice(action: action ?? other, message: "已用于「\(other.title)」")
+            conflictNotice = HotKeyConflictNotice(action: action ?? other, message: L10n.Settings.conflict(other.title))
         case .unavailable(let failed):
             let key = proposed ?? failed.defaultBinding
-            conflictNotice = HotKeyConflictNotice(action: failed, message: "\(key.displayLabel) 不可用")
+            conflictNotice = HotKeyConflictNotice(action: failed, message: L10n.Settings.bindingUnavailable(key.displayLabel))
         case nil:
             conflictNotice = nil
         }

@@ -15,7 +15,7 @@ public struct PendingClipboardDeletion {
     let batch: ClipboardDeletionBatch
     var isClear: Bool { batch.isClear }
     public var message: String {
-        isClear ? "已清空 \(batch.count) 条未置顶记录" : "已删除 \(batch.count) 条"
+        L10n.Feedback.deletion(count: batch.count, isClear: isClear)
     }
 }
 
@@ -193,7 +193,7 @@ public final class AppCoordinator {
             switch action {
             case .none: return
             case .showHint:
-                self.showHUD("请从 SnapClip 菜单打开录屏权限设置", systemImage: "lock", duration: .seconds(2))
+                self.showHUD(L10n.Feedback.screenAccess, systemImage: "lock", duration: .seconds(2))
             case .openSettings:
                 self.screenSettingsUnavailable = !PermissionsManager.openScreenRecordingSettings()
                 if self.screenSettingsUnavailable { self.openSettings(tab: .permissions) }
@@ -214,7 +214,7 @@ public final class AppCoordinator {
             onCancel: { [weak self] in self?.finishCaptureOverlay() },
             onDisplayChange: { [weak self] in
                 self?.finishCaptureOverlay()
-                self?.showHUD("显示器已变化，请重新截屏", systemImage: "display")
+                self?.showHUD(L10n.Feedback.displayChanged, systemImage: "display")
             }
         )
         captureSession = session
@@ -292,22 +292,22 @@ public final class AppCoordinator {
         switch output {
         case .copy(let pngData, let width, let height):
             guard let ticket else {
-                resumeEditing("复制失败，请重试")
+                resumeEditing(L10n.Common.copyFailed)
                 return
             }
             switch publishImagePNG(pngData, width: width, height: height, ticket: ticket) {
             case .written:
                 finishCaptureOverlay()
-                lastStatusMessage = "截图已复制到剪贴板"
-                showHUD("截图已复制到剪贴板", systemImage: "camera.viewfinder", sourceScreen: overlay.screen)
-            case .superseded: resumeEditing("剪贴板已更改，未覆盖新内容")
-            case .failed: resumeEditing("复制失败，请重试")
+                lastStatusMessage = L10n.Feedback.screenshotCopied
+                showHUD(L10n.Feedback.screenshotCopied, systemImage: "camera.viewfinder", sourceScreen: overlay.screen)
+            case .superseded: resumeEditing(L10n.Feedback.clipboardChanged)
+            case .failed: resumeEditing(L10n.Common.copyFailed)
             }
         case .pin(let cgImage, let screenRect):
             finishCaptureOverlay()
-            let item = PinItem(content: .cgImage(cgImage), title: "截屏贴图", initialScreenRect: screenRect)
+            let item = PinItem(content: .cgImage(cgImage), title: L10n.Feedback.screenshotPin, initialScreenRect: screenRect)
             pinManager.pin(item, coordinator: self)
-            lastStatusMessage = "已贴图到屏幕"
+            lastStatusMessage = L10n.Common.pinnedToScreen
         case .ocr(let cgImage):
             finishCaptureOverlay()
             analyzeAndPresent(cgImage: cgImage, sourceScreen: overlay.screen)
@@ -317,7 +317,7 @@ public final class AppCoordinator {
                 switch outcome {
                 case .saved:
                     self.finishCaptureOverlay()
-                    self.showHUD("截图已保存", sourceScreen: overlay.screen)
+                    self.showHUD(L10n.Feedback.screenshotSaved, sourceScreen: overlay.screen)
                 case .cancelled: resumeEditing(nil)
                 case .failed(let reason): resumeEditing(reason)
                 }
@@ -332,7 +332,7 @@ public final class AppCoordinator {
             if let created {
                 self?.enqueueBackgroundVisionIfEnabled(for: created)
             } else {
-                self?.showHUD("图片未保存到历史记录", systemImage: "exclamationmark.circle")
+                self?.showHUD(L10n.Feedback.imageNotSaved, systemImage: "exclamationmark.circle")
             }
         }
     }
@@ -341,7 +341,7 @@ public final class AppCoordinator {
         Task { @MainActor in
             await store.waitForPendingChanges()
             guard let latest = store.items.first else {
-                lastStatusMessage = "剪贴板历史为空"
+                lastStatusMessage = L10n.Feedback.emptyHistory
                 return
             }
             pinClipboardItem(latest)
@@ -356,21 +356,21 @@ public final class AppCoordinator {
             switch item.kind {
             case .image:
                 guard let data = await store.loadImageData(for: item) else {
-                    onResult?("无法读取记录")
+                    onResult?(L10n.Feedback.unreadableItem)
                     return
                 }
                 let size = CGSize(width: item.imageWidth ?? 360, height: item.imageHeight ?? 240)
                 content = .image(data: data, pixelSize: size)
             case .text, .link:
                 guard let text = await store.loadText(for: item), !text.isEmpty else {
-                    onResult?("无法读取记录")
+                    onResult?(L10n.Feedback.unreadableItem)
                     return
                 }
                 content = .text(text)
             }
             pinManager.pin(PinItem(content: content, title: item.previewTitle), coordinator: self)
-            lastStatusMessage = "已贴到屏幕"
-            onResult?("已贴到屏幕")
+            lastStatusMessage = L10n.Common.pinnedToScreen
+            onResult?(L10n.Common.pinnedToScreen)
         }
     }
 
@@ -388,10 +388,10 @@ public final class AppCoordinator {
             guard !Task.isCancelled else { return }
             clipboardTransfer = nil
             if written {
-                lastStatusMessage = "文本已复制"
+                lastStatusMessage = L10n.Feedback.textCopied
                 clipboardFeedbackToken &+= 1
             }
-            onResult(written ? "已复制识别文字" : "剪贴板已更改或记录不可用")
+            onResult(written ? L10n.Feedback.recognizedTextCopied : L10n.Feedback.transferFailed)
         }
     }
 
@@ -407,18 +407,18 @@ public final class AppCoordinator {
             }
             guard let write = await self.monitor.writeHistoryItem(item, plainText: plainText, ticket: ticket) else {
                 guard !Task.isCancelled else { return }
-                self.showHUD("剪贴板已更改或记录不可用", systemImage: "exclamationmark.circle")
+                self.showHUD(L10n.Feedback.transferFailed, systemImage: "exclamationmark.circle")
                 return
             }
             guard !Task.isCancelled, write.isCurrent else { return }
             self.clipboardPanelController?.dismissAfterTransfer()
             if action == .paste, await PasteService.shared.paste(write, into: target) {
-                self.lastStatusMessage = plainText ? "已粘贴纯文本" : "已粘贴"
+                self.lastStatusMessage = plainText ? L10n.Feedback.plainTextPasted : L10n.Feedback.pasted
             } else {
                 guard !Task.isCancelled, write.isCurrent else { return }
                 if action == .paste { self.refreshPastePermission() }
-                self.lastStatusMessage = plainText ? "已复制纯文本" : "已复制到剪贴板"
-                self.showHUD(plainText ? "已复制纯文本" : "已复制", systemImage: "doc.on.doc.fill")
+                self.lastStatusMessage = plainText ? L10n.Feedback.plainTextCopied : L10n.Common.copiedToClipboard
+                self.showHUD(plainText ? L10n.Feedback.plainTextCopied : L10n.Common.copied, systemImage: "doc.on.doc.fill")
             }
         }
     }
@@ -487,7 +487,7 @@ public final class AppCoordinator {
 
         guard let imageURL = store.imageURL(for: item),
               FileManager.default.fileExists(atPath: imageURL.path) else {
-            inlineOCRStates[item.id] = .failed("找不到图片文件，无法识别")
+            inlineOCRStates[item.id] = .failed(L10n.Feedback.missingImage)
             return
         }
 
@@ -616,10 +616,10 @@ public final class AppCoordinator {
     public func copyTextToClipboard(_ text: String) -> Bool {
         cancelClipboardTransfer()
         guard monitor.writeText(text, recordInStore: true) else {
-            lastStatusMessage = "无法写入剪贴板"
+            lastStatusMessage = L10n.Feedback.clipboardWriteFailed
             return false
         }
-        lastStatusMessage = "文本已复制"
+        lastStatusMessage = L10n.Feedback.textCopied
         clipboardFeedbackToken &+= 1
         return true
     }
@@ -627,7 +627,7 @@ public final class AppCoordinator {
     public func pinTextToScreen(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let pin = PinItem(content: .text(trimmed), title: "识别文本")
+        let pin = PinItem(content: .text(trimmed), title: L10n.Feedback.recognizedText)
         pinManager.pin(pin, coordinator: self)
     }
 
@@ -658,9 +658,9 @@ public final class AppCoordinator {
         }
         deletions.onFailure = { [weak self] failure in
             let message = switch failure {
-            case .deletion: "删除失败，原记录已保留"
-            case .undo: "撤销失败"
-            case .finalize: "历史记录将在下次启动时清理"
+            case .deletion: L10n.Feedback.deleteFailed
+            case .undo: L10n.Feedback.undoFailed
+            case .finalize: L10n.Feedback.cleanup
             }
             self?.showHUD(message, systemImage: "exclamationmark.circle")
         }
@@ -756,13 +756,13 @@ public final class AppCoordinator {
                         try await Task.detached(priority: .userInitiated) {
                             try data.write(to: url, options: .atomic)
                         }.value
-                        self?.lastStatusMessage = "已保存到 " + url.lastPathComponent
+                        self?.lastStatusMessage = L10n.Feedback.saved(to: url.lastPathComponent)
                         outcome = .saved
                     } catch {
-                        outcome = .failed("保存失败：" + error.localizedDescription)
+                        outcome = .failed(L10n.Feedback.saveFailed(error.localizedDescription))
                     }
                 } else {
-                    outcome = .failed("无法生成 PNG，请重试")
+                    outcome = .failed(L10n.Feedback.pngFailed)
                 }
                 completion?(outcome)
                 if case .failed(let message) = outcome, completion == nil {
@@ -786,11 +786,11 @@ public final class AppCoordinator {
             return
         }
         let alert = NSAlert()
-        alert.messageText = "无法截屏"
+        alert.messageText = L10n.Feedback.cannotCapture
         alert.informativeText = error.localizedDescription
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "重新截屏")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L10n.Feedback.recapture)
+        alert.addButton(withTitle: L10n.Common.cancel)
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { @MainActor [weak self] in self?.startRegionCapture(afterMenuDismissal: true) }

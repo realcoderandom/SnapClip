@@ -31,7 +31,8 @@ struct ClipboardVisionPolicyTests {
             imageHeight: 900,
             contentHash: "hash-img-1"
         )
-        #expect(item.previewTitle == "图片 (1440 × 900)")
+        let originalTitle = item.previewTitle
+        #expect(originalTitle == "\(item.kind.displayName) (1440 × 900)")
         #expect(!item.hasOCRText)
         #expect(!item.hasQRCodes)
         #expect(!item.hasVisionMetadata)
@@ -45,7 +46,7 @@ struct ClipboardVisionPolicyTests {
         #expect(item.hasOCRText)
         #expect(item.hasQRCodes)
         #expect(item.hasVisionMetadata)
-        #expect(item.previewTitle == "图片 (1440 × 900)")
+        #expect(item.previewTitle == originalTitle)
     }
 
     @Test("Background indexer runs serially, deduplicates, and filters ineligible images")

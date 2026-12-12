@@ -33,40 +33,41 @@ struct CaptureToolbar: View {
 
     private var mainBar: some View {
         HStack(spacing: compact ? 1 : 2) {
-            tool(.rectangle, "rectangle", "矩形框标注 (1)")
-            tool(.arrow, "arrow.up.right", "箭头标注 (2)")
-            tool(.freehand, "pencil", "自由画笔标注 (3)")
-            tool(.redact, "checkerboard.rectangle", "马赛克 / 高斯模糊 (4)")
-            icon("arrow.uturn.backward", "撤销标注 (⌘Z)") {
+            tool(.rectangle, "rectangle", L10n.Capture.rectangle)
+            tool(.arrow, "arrow.up.right", L10n.Capture.arrow)
+            tool(.freehand, "pencil", L10n.Capture.freehand)
+            tool(.redact, "checkerboard.rectangle", L10n.Capture.redact)
+            icon("arrow.uturn.backward", L10n.Capture.undo) {
                 _ = state.undoLastAnnotation()
             }
             .disabled(state.annotations.isEmpty)
 
             separator
             if layout.inside {
-                icon("arrow.up.left.and.arrow.down.right.square", alternateCorner ? "移动工具栏到右下角" : "移动工具栏到左上角") {
+                icon("arrow.up.left.and.arrow.down.right.square",
+                     alternateCorner ? L10n.Capture.moveBottomRight : L10n.Capture.moveTopLeft) {
                     alternateCorner.toggle()
                 }
             }
             moreMenu
-            icon("xmark", "放弃当前截屏并退出", style: .cancel, action: onCancel)
+            icon("xmark", L10n.Capture.discard, style: .cancel, action: onCancel)
 
             separator
             if !compact {
-                icon("square.and.arrow.down", "保存为 PNG (S)") { onAction(.save) }
-                icon("pin", "贴图到桌面 (P)") { onAction(.pin) }
+                icon("square.and.arrow.down", L10n.Capture.savePNG) { onAction(.save) }
+                icon("pin", L10n.Capture.pin) { onAction(.pin) }
             }
             Button { onAction(.copy) } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "doc.on.doc")
-                    if screenWidth >= 360 { Text("复制") }
+                    if screenWidth >= 360 { Text(L10n.Common.copy) }
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: screenWidth >= 360 ? 66 : buttonWidth, height: 28)
             }
             .buttonStyle(CaptureButtonStyle(.primary))
-            .accessibilityLabel("复制到剪贴板")
-            .help("复制到剪贴板 (↵)")
+            .accessibilityLabel(L10n.Capture.copy)
+            .help(L10n.Capture.copyHelp)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
@@ -103,16 +104,16 @@ struct CaptureToolbar: View {
 
     private var moreMenu: some View {
         Menu {
-            Button("重新框选", systemImage: "rectangle.dashed") {
+            Button(L10n.Capture.reselect, systemImage: "rectangle.dashed") {
                 state.beginReselection()
                 refreshCursor()
             }
-            .help("确认新选区前可按 ⌘Z 恢复原选区")
-            Button("识别文字与二维码 (O)", systemImage: "text.viewfinder") { onAction(.ocr) }
+            .help(L10n.Capture.reselectHelp)
+            Button(L10n.Capture.recognize, systemImage: "text.viewfinder") { onAction(.ocr) }
             if compact {
                 Divider()
-                Button("保存为 PNG (S)", systemImage: "square.and.arrow.down") { onAction(.save) }
-                Button("贴图到桌面 (P)", systemImage: "pin") { onAction(.pin) }
+                Button(L10n.Capture.savePNG, systemImage: "square.and.arrow.down") { onAction(.save) }
+                Button(L10n.Capture.pin, systemImage: "pin") { onAction(.pin) }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -125,8 +126,8 @@ struct CaptureToolbar: View {
         .background(Color.primary.opacity(menuHovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
         .onHover { menuHovered = $0 }
-        .accessibilityLabel("更多截屏操作")
-        .help(compact ? "更多操作（重新框选、识别、保存、贴图）" : "更多操作（重新框选、识别文字与二维码）")
+        .accessibilityLabel(L10n.Capture.more)
+        .help(compact ? L10n.Capture.moreCompactHelp : L10n.Capture.moreHelp)
     }
 
     // Keep the entire row plus the 6 pt gap within the 42 pt reserved by toolbarLayout.
@@ -160,9 +161,9 @@ struct CaptureToolbar: View {
                         .frame(width: 60, height: 22)
                 }
                 .buttonStyle(CaptureButtonStyle(selected ? .segment : .plain))
-                .accessibilityLabel(mode.displayName)
+                .accessibilityLabel(mode.accessibilityName)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .help("仅对新笔画使用" + mode.displayName)
+                .help(L10n.Capture.applyMode(mode.accessibilityName))
             }
         }
         .padding(2)
@@ -178,10 +179,15 @@ struct CaptureToolbar: View {
                 } else {
                     HStack(spacing: 3) {
                         ProgressView().controlSize(.mini)
-                        if phase == .detail { Text("加载中…").font(.system(size: 10.5)) }
+                        if phase == .detail {
+                            Text(L10n.Common.loading)
+                                .font(.system(size: 10.5))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(mode.displayName + "预览加载中")
+                    .accessibilityLabel(L10n.Capture.loadingPreview(mode.accessibilityName))
                 }
             }
         } else {
@@ -194,7 +200,7 @@ struct CaptureToolbar: View {
             ForEach(CaptureStrokeSize.allCases, id: \.self) { size in
                 let selected = (brush ? state.selectedBrushSize : state.selectedStrokeSize) == size
                 let width = brush ? size.redactBrushWidth : size.strokeWidth
-                let label = (brush ? "笔刷直径 " : "线宽 ") + width.formatted() + " pt"
+                let label = L10n.Capture.strokeSize(width, brush: brush)
                 Button {
                     if brush {
                         state.selectedBrushSize = size

@@ -38,6 +38,14 @@ if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
 
+for language in zh-Hans en; do
+  destination="$APP_BUNDLE/Contents/Resources/$language.lproj"
+  mkdir -p "$destination"
+  for resource in Localizable.strings Localizable.stringsdict InfoPlist.strings; do
+    cp "$ROOT_DIR/Resources/$language.lproj/$resource" "$destination/$resource"
+  done
+done
+
 sed \
   -e "s|\$(EXECUTABLE_NAME)|$APP_NAME|g" \
   -e "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$BUNDLE_ID|g" \

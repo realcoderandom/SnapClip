@@ -70,7 +70,7 @@ final class PinWindowViewState {
     }
 
     var zoomPercentageText: String {
-        "\(Int((currentScale * 100).rounded()))%"
+        L10n.Pin.percentage(currentScale)
     }
 
     var sizeText: String {
@@ -511,12 +511,12 @@ private final class PinWindowController: NSObject {
         func add(_ title: String, _ action: Selector, key: String = "") {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
-        add("复制", #selector(copyContent), key: "c")
-        add("保存为 PNG…", #selector(saveImage), key: "s")
-        add("识别文字与二维码", #selector(runVision))
-        if viewState.isScaled { add("重置缩放 (100%)", #selector(resetSize), key: "0") }
+        add(L10n.Common.copy, #selector(copyContent), key: "c")
+        add(L10n.Common.savePNG, #selector(saveImage), key: "s")
+        add(L10n.Common.recognize, #selector(runVision))
+        if viewState.isScaled { add(L10n.Pin.resetZoom, #selector(resetSize), key: "0") }
         menu.addItem(.separator())
-        add("关闭贴图", #selector(closeFromMenu))
+        add(L10n.Pin.close, #selector(closeFromMenu))
         let point = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
         menu.popUp(positioning: nil, at: point, in: containerView)
     }
@@ -528,14 +528,14 @@ private final class PinWindowController: NSObject {
     @objc private func copyContent() {
         copiedResetTask?.cancel()
         viewState.justCopied = false
-        let message = isImagePin ? "贴图已复制到剪贴板" : "文本已复制到剪贴板"
+        let message = isImagePin ? L10n.Pin.imageCopied : L10n.Pin.textCopied
         let complete: @MainActor (ClipboardMonitor.ImageWriteResult) -> Void = { [weak self, coordinator] result in
             switch result {
             case .written:
                 self?.showCopyCheckmark()
                 coordinator.showHUD(message, systemImage: "doc.on.doc.fill")
             case .failed:
-                coordinator.showHUD("复制失败，请重试", systemImage: "exclamationmark.circle")
+                coordinator.showHUD(L10n.Common.copyFailed, systemImage: "exclamationmark.circle")
             case .superseded:
                 break
             }

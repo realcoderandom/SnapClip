@@ -619,7 +619,7 @@ private final class ClipboardStorage {
     // MARK: - Undoable Removal
 
     private func openDatabase() throws -> ClipboardSQLiteDatabase {
-        guard let database else { throw ClipboardDatabaseError.executionFailed(message: "历史数据库不可用") }
+        guard let database else { throw ClipboardDatabaseError.executionFailed(message: "History database unavailable") }
         return database
     }
 

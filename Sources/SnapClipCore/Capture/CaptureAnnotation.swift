@@ -17,10 +17,14 @@ public enum CaptureBlurMode: String, CaseIterable, Equatable, Sendable {
     public var displayName: String {
         switch self {
         case .pixelate:
-            return "马赛克"
+            return L10n.text("annotation.pixelate", "马赛克")
         case .gaussian:
-            return "高斯模糊"
+            return L10n.text("annotation.blur", "高斯模糊")
         }
+    }
+
+    public var accessibilityName: String {
+        self == .gaussian ? L10n.text("annotation.gaussianBlur", "高斯模糊") : displayName
     }
 }
 
@@ -34,11 +38,11 @@ public enum CaptureAnnotationColor: String, CaseIterable, Equatable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .red: return "红色"
-        case .yellow: return "黄色"
-        case .blue: return "蓝色"
-        case .green: return "绿色"
-        case .white: return "白色"
+        case .red: return L10n.text("annotation.red", "红色")
+        case .yellow: return L10n.text("annotation.yellow", "黄色")
+        case .blue: return L10n.text("annotation.blue", "蓝色")
+        case .green: return L10n.text("annotation.green", "绿色")
+        case .white: return L10n.text("annotation.white", "白色")
         }
     }
 

@@ -13,7 +13,7 @@ struct StatusMenuLabel {
         let font = NSFont.menuFont(ofSize: 0)
         let detailFont = itemID == nil ? font : NSFont.systemFont(ofSize: 12)
         let width: CGFloat = compact ? 176 : 276
-        let action = itemID == nil ? detail : "复制 ↵"
+        let action = itemID == nil ? detail : L10n.Menu.copyHint
         let reserve = max(Self.width(of: detail, font: detailFont), Self.width(of: action, font: detailFont))
         let text = itemID == nil ? title : Self.fit(title, font: font, width: width - reserve - 14)
         let paragraph = NSMutableParagraphStyle()
@@ -57,16 +57,6 @@ struct StatusMenuLabel {
             }
         }
         return String(title.prefix(low)) + "…"
-    }
-
-    private static let ageFormatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "zh_Hans")
-        return formatter
-    }()
-
-    static func age(of date: Date, relativeTo now: Date) -> String {
-        now.timeIntervalSince(date) < 60 ? "刚刚" : ageFormatter.localizedString(for: date, relativeTo: now)
     }
 
     static func swatch(_ value: ClipboardColorValue) -> NSImage {

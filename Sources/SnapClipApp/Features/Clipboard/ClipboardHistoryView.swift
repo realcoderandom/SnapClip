@@ -161,7 +161,7 @@ struct ClipboardHistoryView: View {
                 keyboardScrollTick &+= 1
             }
             selectionToRestore = nil
-            showInlineToast("已恢复")
+            showInlineToast(L10n.Clipboard.restored)
         }
     }
 
@@ -197,13 +197,13 @@ struct ClipboardHistoryView: View {
             }
             if !searchQuery.isEmpty {
                 MinimalIconButton(
-                    systemImage: "xmark.circle.fill", accessibilityTitle: "清除搜索 (Esc)",
+                    systemImage: "xmark.circle.fill", accessibilityTitle: L10n.Clipboard.clearSearchShortcut,
                     size: 22, iconSize: 13, theme: theme, action: clearSearch
                 )
             }
 
             HStack(spacing: 2) {
-                filterTab(title: "全部", count: history.totalMatchCount, kind: nil, theme: theme)
+                filterTab(title: L10n.Clipboard.all, count: history.totalMatchCount, kind: nil, theme: theme)
                 ForEach(ClipboardContentKind.allCases, id: \.self) { kind in
                     filterTab(
                         title: kind.displayName,
@@ -439,7 +439,7 @@ struct ClipboardHistoryView: View {
             Button {
                 coordinator.performClipboardPlainTextAction(item)
             } label: {
-                Label("以纯文本\(returnAction.shortLabel)", systemImage: "doc.plaintext")
+                Label(L10n.Clipboard.plainText(returnAction), systemImage: "doc.plaintext")
             }
         }
 
@@ -449,19 +449,19 @@ struct ClipboardHistoryView: View {
             selectRow(item.id)
             openQuickLook()
         } label: {
-            Label("快速预览", systemImage: "eye")
+            Label(L10n.Clipboard.quickLook, systemImage: "eye")
         }
 
         Button {
             pinToScreen(item)
         } label: {
-            Label("贴到屏幕", systemImage: ClipboardGlyph.pinToScreen)
+            Label(L10n.Common.pinToScreen, systemImage: ClipboardGlyph.pinToScreen)
         }
 
         Button {
             coordinator.store.enqueueTogglePin(id: item.id)
         } label: {
-            Label(item.isPinned ? "取消置顶" : "置顶", systemImage: item.isPinned ? "pin.slash" : ClipboardGlyph.pinToTop)
+            Label(item.isPinned ? L10n.Clipboard.unpin : L10n.Clipboard.pin, systemImage: item.isPinned ? "pin.slash" : ClipboardGlyph.pinToTop)
         }
 
         if item.kind == .link {
@@ -469,19 +469,19 @@ struct ClipboardHistoryView: View {
             Button {
                 _ = openPrimaryTarget(for: item)
             } label: {
-                Label("在浏览器中打开", systemImage: "arrow.up.right")
+                Label(L10n.Clipboard.openInBrowser, systemImage: "arrow.up.right")
             }
         } else if item.kind == .image {
             Divider()
             Button {
                 coordinator.revealClipboardItemInFinder(item)
             } label: {
-                Label("在访达中显示原图", systemImage: "folder")
+                Label(L10n.Clipboard.showImageInFinder, systemImage: "folder")
             }
             Button {
                 coordinator.saveClipboardImage(item)
             } label: {
-                Label("保存 PNG…", systemImage: "square.and.arrow.down")
+                Label(L10n.Common.savePNG, systemImage: "square.and.arrow.down")
             }
         } else {
             switch trait {
@@ -492,7 +492,7 @@ struct ClipboardHistoryView: View {
                     Button {
                         NSWorkspace.shared.open(url)
                     } label: {
-                        Label("发送邮件", systemImage: "envelope")
+                        Label(L10n.Clipboard.sendEmail, systemImage: "envelope")
                     }
                 }
             case .phone(let phone):
@@ -502,7 +502,7 @@ struct ClipboardHistoryView: View {
                     Button {
                         NSWorkspace.shared.open(url)
                     } label: {
-                        Label("拨打电话", systemImage: "phone")
+                        Label(L10n.Clipboard.makeCall, systemImage: "phone")
                     }
                 }
             case .filePath:
@@ -510,7 +510,7 @@ struct ClipboardHistoryView: View {
                 Button {
                     coordinator.revealClipboardItemInFinder(item)
                 } label: {
-                    Label("在访达中显示", systemImage: "folder")
+                    Label(L10n.Common.showInFinder, systemImage: "folder")
                 }
             case .color, .code, .plain:
                 EmptyView()
@@ -522,7 +522,7 @@ struct ClipboardHistoryView: View {
         Button(role: .destructive) {
             deleteItem(item)
         } label: {
-            Label("删除", systemImage: "trash")
+            Label(L10n.Common.delete, systemImage: "trash")
         }
     }
 
@@ -532,10 +532,10 @@ struct ClipboardHistoryView: View {
     private func emptyStateView(theme: ClipboardGlassTheme) -> some View {
         let hasQuery = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let otherMatches = selectedKind != nil && history.totalMatchCount > 0
-        let title = if searchFailed { "搜索失败" }
-            else if hasQuery { "无匹配记录" }
-            else if let selectedKind, otherMatches { "暂无\(selectedKind.displayName)记录" }
-            else { "暂无剪贴板记录" }
+        let title = if searchFailed { L10n.Clipboard.searchFailed }
+            else if hasQuery { L10n.Clipboard.noMatches }
+            else if let selectedKind, otherMatches { L10n.Clipboard.emptyState(for: selectedKind) }
+            else { L10n.Clipboard.emptyHistory }
 
         VStack(spacing: 12) {
             Image(systemName: hasQuery ? "magnifyingglass" : selectedKind?.systemImage ?? "clipboard")
@@ -546,15 +546,15 @@ struct ClipboardHistoryView: View {
                 .font(ClipboardType.body(.medium))
                 .foregroundStyle(theme.secondaryText)
             if searchFailed {
-                MinimalButton(title: "重试", theme: theme) {
+                MinimalButton(title: L10n.Common.retry, theme: theme) {
                     refreshFilteredItems(resetSelection: true)
                 }
             } else if otherMatches {
-                MinimalButton(title: "查看全部 \(history.totalMatchCount) 条", style: .subtle, theme: theme) {
+                MinimalButton(title: L10n.Clipboard.showAll(history.totalMatchCount), style: .subtle, theme: theme) {
                     setSelectedKind(nil)
                 }
             } else if hasQuery {
-                MinimalButton(title: "清除搜索", style: .subtle, theme: theme, action: clearSearch)
+                MinimalButton(title: L10n.Clipboard.clearSearch, style: .subtle, theme: theme, action: clearSearch)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -567,14 +567,14 @@ struct ClipboardHistoryView: View {
             onDismiss()
             coordinator.openSettings(tab: .permissions)
         } label: {
-            Label("授权粘贴…", systemImage: "lock.open")
+            Label(L10n.Clipboard.allowPaste, systemImage: "lock.open")
         }
     }
 
     private func optionsMenu(theme: ClipboardGlassTheme) -> some View {
         MinimalMenuButton(
             systemImage: "ellipsis.circle",
-            accessibilityTitle: "更多选项",
+            accessibilityTitle: L10n.Clipboard.moreOptions,
             size: 26,
             iconSize: 14,
             theme: theme
@@ -582,13 +582,13 @@ struct ClipboardHistoryView: View {
             Button {
                 coordinator.startRegionCapture(afterMenuDismissal: true)
             } label: {
-                Label("局部截屏", systemImage: "viewfinder")
+                Label(L10n.Clipboard.captureArea, systemImage: "viewfinder")
             }
 
             Button {
                 showShortcuts()
             } label: {
-                Label("键盘快捷键", systemImage: "keyboard")
+                Label(L10n.Common.keyboardShortcuts, systemImage: "keyboard")
             }
 
             Divider()
@@ -596,7 +596,7 @@ struct ClipboardHistoryView: View {
             Menu {
                 ForEach(ClipboardReturnAction.allCases) { action in
                     let title = action == .paste && !coordinator.permissions.accessibility
-                        ? "\(action.title)（需授权）" : action.title
+                        ? L10n.Clipboard.requiresPermission(action.title) : action.title
                     Button {
                         coordinator.settings.clipboardReturnAction = action
                     } label: {
@@ -612,7 +612,7 @@ struct ClipboardHistoryView: View {
                     authorizePasteButton
                 }
             } label: {
-                Label("默认操作", systemImage: "return")
+                Label(L10n.Common.defaultAction, systemImage: "return")
             }
 
             Menu {
@@ -628,14 +628,14 @@ struct ClipboardHistoryView: View {
                     }
                 }
             } label: {
-                Label("弹出位置", systemImage: "macwindow")
+                Label(L10n.Common.panelPlacement, systemImage: "macwindow")
             }
 
             Button {
                 onDismiss()
                 coordinator.openSettings()
             } label: {
-                Label("设置…", systemImage: "gearshape")
+                Label(L10n.Common.settings, systemImage: "gearshape")
             }
         }
     }
@@ -653,7 +653,7 @@ struct ClipboardHistoryView: View {
                     .lineLimit(1)
                 Button(action: undoDeletion) {
                     HStack(spacing: 6) {
-                        Text("撤销").font(ClipboardType.callout(.medium))
+                        Text(L10n.Clipboard.undo).font(ClipboardType.callout(.medium))
                         if !panelState.isSearchFocused {
                             KeycapLabel(key: "⌘Z", theme: theme)
                         }
@@ -670,11 +670,11 @@ struct ClipboardHistoryView: View {
                     .foregroundStyle(theme.secondaryText)
                     .lineLimit(1)
             } else if item != nil, !searchFailed, !hasStaleResults {
-                keyHint("↑↓", label: "选择", theme: theme)
+                keyHint("↑↓", label: L10n.Clipboard.select, theme: theme)
                 Button(action: openQuickLook) {
                     HStack(spacing: 5) {
                         Image(systemName: "eye")
-                        Text("预览")
+                        Text(L10n.Clipboard.preview)
                         KeycapLabel(key: editingQuery ? "⌘Y" : "Space", theme: theme)
                     }
                     .font(ClipboardType.caption())
@@ -684,7 +684,7 @@ struct ClipboardHistoryView: View {
                 }
                 .buttonStyle(.plain)
             } else if !searchQuery.isEmpty {
-                keyHint("Esc", label: "清除搜索", theme: theme)
+                keyHint("Esc", label: L10n.Clipboard.clearSearch, theme: theme)
             }
 
             Spacer(minLength: 8)
@@ -692,7 +692,7 @@ struct ClipboardHistoryView: View {
             if let item, !searchFailed {
                 HStack(spacing: 8) {
                     MinimalButton(
-                        title: "贴到屏幕", systemImage: ClipboardGlyph.pinToScreen, theme: theme
+                        title: L10n.Common.pinToScreen, systemImage: ClipboardGlyph.pinToScreen, theme: theme
                     ) { pinToScreen(item) }
                     ClipboardSubmitButton(item: item, coordinator: coordinator, theme: theme)
                 }
@@ -903,7 +903,7 @@ struct ClipboardHistoryView: View {
                 guard panelState.isPresented, panelState.presentationToken == presentation else { return }
                 guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines),
                       let url = ClipboardDetailPane.openableURL(from: raw) else {
-                    showInlineToast("无法读取完整链接")
+                    showInlineToast(L10n.Clipboard.cannotReadLink)
                     return
                 }
                 NSWorkspace.shared.open(url)
@@ -1075,7 +1075,7 @@ struct ClipboardHistoryView: View {
     ) -> ClipboardRowModel {
         let query = history.query
         let slot = history.locations[item.id].flatMap { $0.display < 9 ? $0.display + 1 : nil }
-        let relativeTime = Self.formatRelativeTime(
+        let relativeTime = L10n.historyTime(
             item.updatedAt,
             relativeTo: referenceDate,
             startOfToday: history.startOfToday,
@@ -1092,7 +1092,7 @@ struct ClipboardHistoryView: View {
         ) {
             let snippet = query.isEmpty ? nil : searchMatchSnippet(for: item, query: query)
             let title = snippet?.text ?? rowDisplayTitle(for: item)
-            let subtitle = rowSubtitle(for: item, relativeTime: relativeTime)
+            let subtitle = L10n.Clipboard.sourceTime(item.sourceAppName, time: relativeTime)
             let appMatches = ClipboardSearchHighlighter.matchRanges(of: query, in: item.sourceAppName ?? "")
             let needsMatch = !query.isEmpty && snippet == nil && appMatches.isEmpty &&
                 (item.isTextContentTruncated || item.isOCRTextTruncated)
@@ -1178,77 +1178,33 @@ struct ClipboardHistoryView: View {
         return nil
     }
 
-    private func rowSubtitle(for item: ClipboardItem, relativeTime: String) -> String {
-        var parts: [String] = []
-        if let app = item.sourceAppName, !app.isEmpty {
-            parts.append(app)
-        }
-        parts.append(relativeTime)
-        return parts.joined(separator: "　")
-    }
-
     private func makeAccessibilitySummary(
         item: ClipboardItem,
         title: String,
         relativeTime: String
     ) -> String {
-        var parts: [String] = [item.kind.displayName]
+        let source: String
         if let app = item.sourceAppName, !app.isEmpty {
-            parts.append("来自 \(app)")
+            source = L10n.Clipboard.kindFrom(item.kind.displayName, app: app)
+        } else {
+            source = item.kind.displayName
         }
-        parts.append(relativeTime)
-        if item.isPinned {
-            parts.append("已置顶")
-        }
-        parts.append(title)
-        return parts.joined(separator: "，")
+        return item.isPinned
+            ? L10n.Clipboard.pinnedRowSummary(source, time: relativeTime, title: title)
+            : L10n.Clipboard.rowSummary(source, time: relativeTime, title: title)
     }
-
-    private static let shortTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let shortDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter
-    }()
 
     private static func formatRelativeTime(_ date: Date, relativeTo now: Date) -> String {
         let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: now)
         let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)
             ?? startOfToday.addingTimeInterval(-86_400)
-        return formatRelativeTime(
+        return L10n.historyTime(
             date,
             relativeTo: now,
             startOfToday: startOfToday,
             startOfYesterday: startOfYesterday
         )
-    }
-
-    private static func formatRelativeTime(
-        _ date: Date,
-        relativeTo now: Date,
-        startOfToday: Date,
-        startOfYesterday: Date
-    ) -> String {
-        let delta = max(0, now.timeIntervalSince(date))
-        if delta < 60 {
-            return "刚刚"
-        }
-        if delta < 3600 {
-            return "\(Int(delta / 60)) 分钟前"
-        }
-        if date >= startOfToday {
-            return shortTimeFormatter.string(from: date)
-        }
-        if date >= startOfYesterday {
-            return "昨天 \(shortTimeFormatter.string(from: date))"
-        }
-        return shortDateFormatter.string(from: date)
     }
 }
 

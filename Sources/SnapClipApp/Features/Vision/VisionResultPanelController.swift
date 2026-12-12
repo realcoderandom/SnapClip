@@ -16,6 +16,7 @@ public final class VisionResultPanelController: NSObject, NSWindowDelegate {
         )
         super.init()
         panel.delegate = self
+        panel.title = L10n.Vision.title
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 370, height: 280)
         panel.animationBehavior = .none
@@ -28,7 +29,7 @@ public final class VisionResultPanelController: NSObject, NSWindowDelegate {
             onCopy: { [weak self, weak coordinator] text in
                 guard let coordinator, coordinator.copyTextToClipboard(text) else { return false }
                 self?.hide()
-                coordinator.showHUD("已复制到剪贴板", systemImage: "doc.on.doc.fill")
+                coordinator.showHUD(L10n.Common.copiedToClipboard, systemImage: "doc.on.doc.fill")
                 return true
             },
             onPin: { [weak self, weak coordinator] text in

@@ -93,8 +93,8 @@ private struct MenuDetailView: View {
 
     private func heading(for preview: ClipboardItem.MenuPreview) -> String {
         if item.kind == .image { return preview.summary }
-        if preview.isCode { return "代码" }
-        if preview.color != nil { return "颜色" }
+        if preview.isCode { return L10n.Common.code }
+        if preview.color != nil { return L10n.Common.color }
         return item.kind.displayName
     }
 
@@ -111,7 +111,7 @@ private struct MenuDetailView: View {
                 if let source = item.sourceAppName {
                     Text(verbatim: source).lineLimit(1)
                 }
-                Text(item.updatedAt, format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
+                Text(item.updatedAt, format: L10n.shortDateTime)
                     .monospacedDigit().fixedSize()
             }
             .font(.system(size: 11))
@@ -141,7 +141,7 @@ private struct MenuDetailView: View {
                     .lineLimit(10)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("预览不可用").foregroundStyle(.secondary)
+                Text(L10n.Menu.previewUnavailable).foregroundStyle(.secondary)
             }
         }
         .padding(14)

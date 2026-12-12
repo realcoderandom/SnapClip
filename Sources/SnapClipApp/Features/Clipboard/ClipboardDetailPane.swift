@@ -81,9 +81,9 @@ struct ClipboardTextPreviewNotice: View {
 
     var body: some View {
         if preview?.excerpt != nil {
-            MinimalButton(title: "展开全文", style: .secondary, compact: true, theme: theme, action: onExpand)
+            MinimalButton(title: L10n.Clipboard.expandText, style: .secondary, compact: true, theme: theme, action: onExpand)
         } else if preview?.fullText == nil {
-            Text(preview == nil ? "加载中…" : "无法加载全文")
+            Text(preview == nil ? L10n.Common.loading : L10n.Clipboard.textUnavailable)
                 .font(ClipboardType.caption())
                 .foregroundStyle(theme.secondaryText)
         }
@@ -188,7 +188,7 @@ struct ClipboardDetailPane: View {
 
             MinimalIconButton(
                 systemImage: item.isPinned ? ClipboardGlyph.pinToTopActive : ClipboardGlyph.pinToTop,
-                accessibilityTitle: item.isPinned ? "取消置顶 (⌘P)" : "置顶 (⌘P)",
+                accessibilityTitle: item.isPinned ? L10n.Clipboard.unpinShortcut : L10n.Clipboard.pinShortcut,
                 activeColor: item.isPinned ? theme.pinTint : nil,
                 theme: theme
             ) {
@@ -196,7 +196,7 @@ struct ClipboardDetailPane: View {
             }
             MinimalIconButton(
                 systemImage: "trash",
-                accessibilityTitle: "删除记录",
+                accessibilityTitle: L10n.Clipboard.deleteItem,
                 destructiveOnHover: true,
                 theme: theme,
                 action: onDelete
@@ -224,11 +224,11 @@ struct ClipboardDetailPane: View {
     private var headerLabel: String {
         if item.kind == .image || item.kind == .link { return item.kind.displayName }
         switch trait {
-        case .color: return "颜色"
-        case .email: return "邮箱"
-        case .phone: return "电话"
-        case .filePath: return "路径"
-        case .code: return "代码"
+        case .color: return L10n.Common.color
+        case .email: return L10n.Clipboard.email
+        case .phone: return L10n.Clipboard.phone
+        case .filePath: return L10n.Clipboard.path
+        case .code: return L10n.Common.code
         case .plain: return item.kind.displayName
         }
     }
@@ -247,9 +247,9 @@ struct ClipboardDetailPane: View {
             let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
             guard count > 0 else { return nil }
             if let lines = currentPreview?.lines {
-                return "\(lines) 行　\(count) 字"
+                return L10n.Clipboard.textSize(lines: lines, characters: count)
             }
-            return "\(count) 字"
+            return L10n.Clipboard.characterCount(count)
         }
     }
 
@@ -299,7 +299,7 @@ struct ClipboardDetailPane: View {
         if state == .recognizing {
             HStack(spacing: 7) {
                 ProgressView().controlSize(.small)
-                Text("识别中…")
+                Text(L10n.Clipboard.recognizing)
                     .font(ClipboardType.callout())
                     .foregroundStyle(theme.secondaryText)
             }
@@ -307,9 +307,9 @@ struct ClipboardDetailPane: View {
             retryRecognition(message)
         } else if !item.hasVisionMetadata {
             if state == .empty {
-                retryRecognition("未检测到文字或二维码")
+                retryRecognition(L10n.Clipboard.noResults)
             } else {
-                MinimalButton(title: "提取文字", systemImage: "text.viewfinder", theme: theme) {
+                MinimalButton(title: L10n.Clipboard.extractText, systemImage: "text.viewfinder", theme: theme) {
                     coordinator.recognizeClipboardItemInline(item)
                 }
             }
@@ -319,14 +319,14 @@ struct ClipboardDetailPane: View {
             VStack(alignment: .leading, spacing: 8) {
                 Rectangle().fill(theme.hairline).frame(height: 0.5)
                 HStack(spacing: 6) {
-                    Label("识别文字", systemImage: "text.viewfinder")
+                    Label(L10n.Clipboard.recognizedText, systemImage: "text.viewfinder")
                         .font(ClipboardType.callout(.medium))
                         .foregroundStyle(theme.secondaryText)
                     Spacer()
                     Button {
                         coordinator.copyRecognizedText(item, onResult: onShowToast)
                     } label: {
-                        Label("复制文字", systemImage: "doc.on.doc")
+                        Label(L10n.Clipboard.copyText, systemImage: "doc.on.doc")
                             .font(ClipboardType.callout(.medium))
                             .foregroundStyle(Color.accentColor)
                     }
@@ -341,7 +341,7 @@ struct ClipboardDetailPane: View {
             VStack(alignment: .leading, spacing: 8) {
                 Rectangle().fill(theme.hairline).frame(height: 0.5)
                 HStack(spacing: 6) {
-                    Label("二维码", systemImage: "qrcode")
+                    Label(L10n.Clipboard.qrCodes, systemImage: "qrcode")
                         .font(ClipboardType.callout(.medium))
                         .foregroundStyle(theme.secondaryText)
                     Spacer()
@@ -355,13 +355,13 @@ struct ClipboardDetailPane: View {
                         DetailText(text: code, query: query, anchor: !ocrMatch && index == matchingCode)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if let url = Self.openableURL(from: code) {
-                            MinimalButton(title: "打开", compact: true, theme: theme) {
+                            MinimalButton(title: L10n.Clipboard.open, compact: true, theme: theme) {
                                 NSWorkspace.shared.open(url)
                             }
                         }
-                        MinimalButton(title: "复制", compact: true, theme: theme) {
+                        MinimalButton(title: L10n.Common.copy, compact: true, theme: theme) {
                             coordinator.copyTextToClipboard(code)
-                            onShowToast("已复制二维码内容")
+                            onShowToast(L10n.Clipboard.copiedQR)
                         }
                     }
                 }
@@ -376,7 +376,7 @@ struct ClipboardDetailPane: View {
                 .foregroundStyle(theme.secondaryText)
                 .lineLimit(2)
             Spacer()
-            MinimalButton(title: "重新识别", compact: true, theme: theme) {
+            MinimalButton(title: L10n.Clipboard.rescan, compact: true, theme: theme) {
                 coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
             }
             .fixedSize()
@@ -386,7 +386,7 @@ struct ClipboardDetailPane: View {
     private func visionOverflowMenu(isRecognizing: Bool) -> some View {
         MinimalMenuButton(
             systemImage: "ellipsis",
-            accessibilityTitle: "更多识别操作",
+            accessibilityTitle: L10n.Clipboard.recognitionOptions,
             size: 24,
             iconSize: 11,
             theme: theme
@@ -395,27 +395,27 @@ struct ClipboardDetailPane: View {
                 Button {
                     Task { @MainActor in
                         guard let text = await coordinator.store.loadOCRText(for: item) else {
-                            onShowToast("无法读取识别文字")
+                            onShowToast(L10n.Clipboard.textUnreadable)
                             return
                         }
                         coordinator.pinTextToScreen(text)
-                        onShowToast("已贴到屏幕")
+                        onShowToast(L10n.Common.pinnedToScreen)
                     }
                 } label: {
-                    Label("将文字贴到屏幕", systemImage: ClipboardGlyph.pinToScreen)
+                    Label(L10n.Clipboard.pinText, systemImage: ClipboardGlyph.pinToScreen)
                 }
             }
 
             Button {
                 coordinator.presentCachedVisionResult(for: item)
             } label: {
-                Label("编辑识别结果", systemImage: "square.and.pencil")
+                Label(L10n.Clipboard.editResults, systemImage: "square.and.pencil")
             }
 
             Button {
                 coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
             } label: {
-                Label("重新识别", systemImage: "arrow.clockwise")
+                Label(L10n.Clipboard.rescan, systemImage: "arrow.clockwise")
             }
             .disabled(isRecognizing)
 
@@ -423,9 +423,9 @@ struct ClipboardDetailPane: View {
 
             Button(role: .destructive) {
                 coordinator.clearVisionMetadata(for: item)
-                onShowToast("已清除识别结果")
+                onShowToast(L10n.Clipboard.resultsCleared)
             } label: {
-                Label("清除识别结果", systemImage: "trash")
+                Label(L10n.Clipboard.clearResults, systemImage: "trash")
             }
             .disabled(isRecognizing)
         }
@@ -484,10 +484,10 @@ struct ClipboardDetailPane: View {
             Spacer(minLength: 0)
 
             MinimalIconButton(
-                systemImage: "doc.on.doc", accessibilityTitle: "复制 \(label) 色值", size: 26, theme: theme
+                systemImage: "doc.on.doc", accessibilityTitle: L10n.Clipboard.copyColor(label), size: 26, theme: theme
             ) {
                 coordinator.copyTextToClipboard(value)
-                onShowToast("已复制 \(label) 色值")
+                onShowToast(L10n.Clipboard.copiedColor(label))
             }
         }
     }
@@ -496,7 +496,7 @@ struct ClipboardDetailPane: View {
     private var contextSpecificAction: some View {
         if item.kind == .link {
             if let url = linkURL {
-                MinimalButton(title: "打开链接", systemImage: "arrow.up.right", style: .secondary, theme: theme) {
+                MinimalButton(title: L10n.Common.openLink, systemImage: "arrow.up.right", style: .secondary, theme: theme) {
                     NSWorkspace.shared.open(url)
                 }
             }
@@ -505,19 +505,19 @@ struct ClipboardDetailPane: View {
             case .email(let email):
                 let addr = email.lowercased().hasPrefix("mailto:") ? email : "mailto:\(email)"
                 if let url = URL(string: addr) {
-                    MinimalButton(title: "发邮件", systemImage: "envelope", style: .secondary, theme: theme) {
+                    MinimalButton(title: L10n.Clipboard.emailAction, systemImage: "envelope", style: .secondary, theme: theme) {
                         NSWorkspace.shared.open(url)
                     }
                 }
             case .phone(let phone):
                 let digits = phone.filter { $0.isNumber || $0 == "+" }
                 if let url = URL(string: "tel:\(digits)") {
-                    MinimalButton(title: "拨号", systemImage: "phone", style: .secondary, theme: theme) {
+                    MinimalButton(title: L10n.Clipboard.callAction, systemImage: "phone", style: .secondary, theme: theme) {
                         NSWorkspace.shared.open(url)
                     }
                 }
             case .filePath:
-                MinimalButton(title: "在访达中显示", systemImage: "folder", style: .secondary, theme: theme) {
+                MinimalButton(title: L10n.Common.showInFinder, systemImage: "folder", style: .secondary, theme: theme) {
                     coordinator.revealClipboardItemInFinder(item)
                 }
             case .color, .code, .plain:
@@ -650,7 +650,7 @@ struct ClipboardPreviewImageView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 10, weight: .medium))
-                            Text("预览")
+                            Text(L10n.Clipboard.preview)
                                 .font(ClipboardType.micro(.medium))
                         }
                         .foregroundStyle(.white)
@@ -670,7 +670,7 @@ struct ClipboardPreviewImageView: View {
                     if isHovered != hovering { isHovered = hovering }
                 }
                 .onTapGesture(perform: onTapExpand)
-                .accessibilityLabel("预览图片")
+                .accessibilityLabel(L10n.Clipboard.previewImage)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { onTapExpand() }
             } else {

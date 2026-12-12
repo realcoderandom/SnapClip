@@ -12,10 +12,10 @@ struct VisionResultView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Label("识别文字与条码", systemImage: "text.viewfinder")
+                Label(L10n.Vision.title, systemImage: "text.viewfinder")
                     .font(.system(size: 13.5, weight: .semibold))
                 if case .result(let result) = session.state {
-                    Text(result.processingTimeMs > 0 ? String(format: "%.0f ms", result.processingTimeMs) : "已缓存")
+                    Text(result.processingTimeMs > 0 ? L10n.Vision.duration(result.processingTimeMs) : L10n.Vision.cached)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -28,8 +28,8 @@ struct VisionResultView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("关闭识别结果")
-                .help("关闭 (Esc)")
+                .accessibilityLabel(L10n.Vision.close)
+                .help(L10n.Vision.closeHelp)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -55,8 +55,8 @@ struct VisionResultView: View {
         case .loading:
             VStack(spacing: 12) {
                 ProgressView().controlSize(.small)
-                Text("正在本机识别文字与条码…").foregroundStyle(.secondary)
-                Button("取消", action: onDismiss)
+                Text(L10n.Vision.recognizing).foregroundStyle(.secondary)
+                Button(L10n.Common.cancel, action: onDismiss)
             }
         case .failure(let message):
             VStack(spacing: 12) {
@@ -65,8 +65,8 @@ struct VisionResultView: View {
                     .foregroundStyle(.orange)
                 Text(message).multilineTextAlignment(.center)
                 HStack {
-                    Button("重新框选", action: onRecapture)
-                    Button("重试", action: session.retry)
+                    Button(L10n.Capture.reselect, action: onRecapture)
+                    Button(L10n.Common.retry, action: session.retry)
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -76,8 +76,8 @@ struct VisionResultView: View {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.title)
                         .foregroundStyle(.secondary)
-                    Text("未检测到文字或条码")
-                    Button("重新框选", action: onRecapture)
+                    Text(L10n.Vision.empty)
+                    Button(L10n.Capture.reselect, action: onRecapture)
                         .buttonStyle(.borderedProminent)
                 }
             } else {
@@ -101,9 +101,9 @@ private struct VisionOutputView: View {
         let codesOnly = !hasText || showCodes
         VStack(alignment: .leading, spacing: 12) {
             if hasText && !result.barcodes.isEmpty {
-                Picker("结果类型", selection: $showCodes) {
-                    Text("文字").tag(false)
-                    Text("条码 (\(result.barcodes.count))").tag(true)
+                Picker(L10n.Vision.resultType, selection: $showCodes) {
+                    Text(L10n.Vision.text).tag(false)
+                    Text(L10n.Vision.barcodes(result.barcodes.count)).tag(true)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -118,7 +118,7 @@ private struct VisionOutputView: View {
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityLabel("可编辑的识别文字")
+                    .accessibilityLabel(L10n.Vision.editableText)
             }
 
             if let feedback {
@@ -130,15 +130,15 @@ private struct VisionOutputView: View {
                 Button {
                     copy(payload(showCodes: codesOnly))
                 } label: {
-                    Label(codesOnly ? (result.barcodes.count > 1 ? "复制全部条码" : "复制条码") : "复制文本",
-                          systemImage: "doc.on.doc")
+                    let copyCodes = result.barcodes.count > 1 ? L10n.Vision.copyAllBarcodes : L10n.Vision.copyBarcode
+                    Label(codesOnly ? copyCodes : L10n.Vision.copyText, systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
                 Button {
                     onPin(payload(showCodes: codesOnly))
                 } label: {
-                    Label("贴到屏幕", systemImage: "pin")
+                    Label(L10n.Common.pinToScreen, systemImage: "pin")
                 }
                 .buttonStyle(.bordered)
             }
@@ -154,14 +154,14 @@ private struct VisionOutputView: View {
                         if barcode.url != nil || result.barcodes.count > 1 {
                             HStack {
                                 if let url = barcode.url {
-                                    Button("打开链接") {
+                                    Button(L10n.Common.openLink) {
                                         if !NSWorkspace.shared.open(url) {
-                                            feedback = "无法打开链接，请复制后重试"
+                                            feedback = L10n.Vision.openFailed
                                         }
                                     }
                                 }
                                 if result.barcodes.count > 1 {
-                                    Button("复制此条") { copy(barcode.payload) }
+                                    Button(L10n.Vision.copyItem) { copy(barcode.payload) }
                                 }
                             }
                             .controlSize(.small)
@@ -185,6 +185,6 @@ private struct VisionOutputView: View {
     }
 
     private func copy(_ value: String) {
-        if !onCopy(value) { feedback = "无法写入剪贴板，请重试" }
+        if !onCopy(value) { feedback = L10n.Vision.copyFailed }
     }
 }

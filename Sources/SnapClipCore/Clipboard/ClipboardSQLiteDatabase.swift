@@ -8,14 +8,15 @@ public enum ClipboardDatabaseError: Error, LocalizedError, Sendable {
     case prepareFailed(message: String)
     case executionFailed(message: String)
 
+    // Keep the original SQLite diagnostic in the associated value, out of the UI.
     public var errorDescription: String? {
         switch self {
-        case .openFailed(let message):
-            return "无法打开 SQLite 数据库：\(message)"
-        case .prepareFailed(let message):
-            return "无法编译 SQL 语句：\(message)"
-        case .executionFailed(let message):
-            return "执行 SQL 语句失败：\(message)"
+        case .openFailed:
+            return L10n.text("error.databaseOpen", "无法打开历史数据库。")
+        case .prepareFailed:
+            return L10n.text("error.databasePrepare", "无法准备历史数据查询。")
+        case .executionFailed:
+            return L10n.text("error.databaseExecute", "无法执行历史数据库操作。")
         }
     }
 }

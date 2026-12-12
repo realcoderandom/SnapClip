@@ -118,39 +118,40 @@ struct PinContentView: View {
             }
         }
         .coordinateSpace(name: "pinRoot")
-        .help(PinWindowGeometry.fitsInlineControls(state.currentSize) ? "" : "拖动移动贴图，单击打开快捷菜单，右键查看更多操作")
+        .help(PinWindowGeometry.fitsInlineControls(state.currentSize) ? "" : L10n.Pin.compactHelp)
         .onPreferenceChange(PinToolbarFrameKey.self) { rect in
             onToolbarFrameChanged(showToolbar ? rect : nil)
         }
         .contextMenu {
-            Button("复制 (⌘C)") { onCopy() }
+            Button(L10n.Pin.copy) { onCopy() }
             if isImagePin {
-                Button("保存为 PNG… (⌘S)") { onSave() }
-                Button("端侧识别 (OCR / 二维码)") { onOCR() }
+                Button(L10n.Pin.savePNG) { onSave() }
+                Button(L10n.Pin.recognize) { onOCR() }
                 Divider()
-                Button("放大 (⌘+)") { onZoomIn() }
-                Button("缩小 (⌘-)") { onZoomOut() }
-                Button(state.isScaled ? "重置为 100% (当前 \(state.zoomPercentageText))" : "重置缩放 (100%)") {
+                Button(L10n.Pin.zoomIn) { onZoomIn() }
+                Button(L10n.Pin.zoomOut) { onZoomOut() }
+                Button(state.isScaled ? L10n.Pin.resetZoomFrom(state.zoomPercentageText) : L10n.Pin.resetZoom) {
                     onResetSize()
                 }
             } else {
                 Divider()
-                Button("重置默认尺寸") { onResetSize() }
+                Button(L10n.Pin.resetSize) { onResetSize() }
             }
             Divider()
-            Menu("透明度") {
-                opacityMenuButton(label: "100%", value: 1.0)
-                opacityMenuButton(label: "85%", value: 0.85)
-                opacityMenuButton(label: "65%", value: 0.65)
-                opacityMenuButton(label: "45%", value: 0.45)
+            Menu(L10n.Pin.opacity) {
+                opacityMenuButton(value: 1.0)
+                opacityMenuButton(value: 0.85)
+                opacityMenuButton(value: 0.65)
+                opacityMenuButton(value: 0.45)
             }
             Divider()
-            Button("关闭贴图 (Esc)") { onClose() }
+            Button(L10n.Pin.closeHelp) { onClose() }
         }
     }
 
     @ViewBuilder
-    private func opacityMenuButton(label: String, value: CGFloat) -> some View {
+    private func opacityMenuButton(value: CGFloat) -> some View {
+        let label = L10n.Pin.percentage(value)
         let isSelected = abs(state.opacity - value) < 0.02
         Button {
             onSetOpacity(value)
@@ -181,7 +182,7 @@ struct PinContentView: View {
 
         case .text(let text):
             ScrollView {
-                Text(text)
+                Text(verbatim: text)
                     .font(.system(size: 13))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,7 +235,8 @@ struct PinContentView: View {
                         .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("点击重置为 100% (⌘0 或双击图片)")
+                .accessibilityLabel(L10n.Pin.resetZoomFrom(state.zoomPercentageText))
+                .help(L10n.Pin.resetZoomHelp)
             }
 
             Button(action: onCopy) {
@@ -244,7 +246,8 @@ struct PinContentView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("复制 (⌘C)")
+            .accessibilityLabel(state.justCopied ? L10n.Common.copied : L10n.Common.copy)
+            .help(L10n.Pin.copy)
 
             if isImagePin && !compact {
                 Button(action: onOCR) {
@@ -253,7 +256,8 @@ struct PinContentView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("OCR / 二维码识别")
+                .accessibilityLabel(L10n.Common.recognize)
+                .help(L10n.Pin.recognizeHelp)
             }
 
             Button(action: onClose) {
@@ -262,7 +266,8 @@ struct PinContentView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("关闭贴图 (Esc)")
+            .accessibilityLabel(L10n.Pin.close)
+            .help(L10n.Pin.closeHelp)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, compact ? 4 : 6)

@@ -28,15 +28,15 @@ public enum ScreenCaptureError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "未授予屏幕录制权限，请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许 SnapClip。"
+            return L10n.text("error.permissionDenied", "未授予屏幕录制权限，请在「系统设置 → 隐私与安全性 → 屏幕录制」中允许 SnapClip。")
         case .displayNotFound:
-            return "未找到目标显示器。"
+            return L10n.text("error.displayNotFound", "未找到目标显示器。")
         case .captureFailed:
-            return "截屏失败。"
+            return L10n.text("error.captureFailed", "截屏失败。")
         case .invalidSelection:
-            return "所选区域过小，无法截取。"
+            return L10n.text("error.invalidSelection", "所选区域过小，无法截取。")
         case .redactionFailed:
-            return "打码处理失败，已停止导出。请重试。"
+            return L10n.text("error.redactionFailed", "打码处理失败，已停止导出。请重试。")
         }
     }
 }

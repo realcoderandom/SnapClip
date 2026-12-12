@@ -27,7 +27,7 @@ struct MenuSummaryTests {
         #expect(item("https://example.org/a%20b", kind: .link).menuPreview.summary == "example.org/a b")
         #expect(item("https://example.org/a?q=part", kind: .link, truncated: true).menuPreview.summary == "example.org/a")
         #expect(item("https://example.org/part", kind: .link, truncated: true).menuPreview.summary == "example.org/…")
-        #expect(item("https://username", kind: .link, truncated: true).menuPreview.summary == "链接")
+        #expect(item("https://username", kind: .link, truncated: true).menuPreview.summary == ClipboardContentKind.link.displayName)
     }
 
     @Test("Colors, contacts and paths can be shown using just the stored text")
@@ -58,10 +58,10 @@ struct MenuSummaryTests {
             kind: .image, imageFileName: "private.png", imageWidth: 1440, imageHeight: 900,
             contentHash: "image", ocrText: "private text", detectedQRCodes: ["private link"]
         )
-        #expect(image.menuPreview.summary == "图片 1440 × 900")
+        #expect(image.menuPreview.summary == "\(image.kind.displayName) 1440 × 900")
         #expect(image.menuPreview.symbolName == "photo")
         image.imageWidth = nil
-        #expect(image.menuPreview.summary == "图片")
+        #expect(image.menuPreview.summary == image.kind.displayName)
         #expect(image.menuDetailText("private text", truncated: false).isEmpty)
     }
 
@@ -84,8 +84,8 @@ struct MenuSummaryTests {
         #expect(entry.menuDetailText(text, truncated: false) == safe)
         #expect(entry.menuDetailText(text, truncated: true) == safe)
         #expect(entry.menuDetailText("https://example.org/a/b", truncated: true) == "https://example.org/a/b…")
-        #expect(entry.menuDetailText("https://username", truncated: true) == "链接")
-        #expect(entry.menuDetailText("https://user:password@", truncated: false) == "链接")
-        #expect(entry.menuDetailText("malformed?token=secret", truncated: false) == "链接")
+        #expect(entry.menuDetailText("https://username", truncated: true) == entry.kind.displayName)
+        #expect(entry.menuDetailText("https://user:password@", truncated: false) == entry.kind.displayName)
+        #expect(entry.menuDetailText("malformed?token=secret", truncated: false) == entry.kind.displayName)
     }
 }

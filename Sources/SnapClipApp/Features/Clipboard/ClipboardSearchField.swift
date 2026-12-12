@@ -1,4 +1,5 @@
 import AppKit
+import SnapClipCore
 import SwiftUI
 
 /// Keep a real field editor so typing from the list can transfer the same key event,
@@ -10,8 +11,8 @@ struct ClipboardSearchField: NSViewRepresentable {
         let field = Field()
         field.state = state
         field.delegate = field
-        field.placeholderString = "搜索剪贴板"
-        field.setAccessibilityLabel("搜索剪贴板历史")
+        field.placeholderString = L10n.Clipboard.searchPlaceholder
+        field.setAccessibilityLabel(L10n.Clipboard.searchLabel)
         field.font = .systemFont(ofSize: ClipboardType.searchSize)
         field.isBordered = false
         field.focusRingType = .none

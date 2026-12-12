@@ -6,10 +6,10 @@ import SwiftUI
 extension ClipboardRowSection {
     var title: String {
         switch self {
-        case .pinned: return "已置顶"
-        case .today: return "今天"
-        case .yesterday: return "昨天"
-        case .earlier: return "更早"
+        case .pinned: return L10n.Clipboard.pinned
+        case .today: return L10n.Clipboard.today
+        case .yesterday: return L10n.Clipboard.yesterday
+        case .earlier: return L10n.Clipboard.earlier
         }
     }
 }
@@ -213,7 +213,7 @@ struct ClipboardRowView: View, Equatable {
         .accessibilityLabel(row.accessibilitySummary)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { onSelect() }
-        .accessibilityAction(named: Text("删除记录")) { onDelete() }
+        .accessibilityAction(named: Text(L10n.Clipboard.deleteItem)) { onDelete() }
     }
 
     // MARK: - Leading Visual
@@ -301,7 +301,7 @@ struct ClipboardRowView: View, Equatable {
         if isHovered {
             MinimalIconButton(
                 systemImage: "trash",
-                accessibilityTitle: "删除记录",
+                accessibilityTitle: L10n.Clipboard.deleteItem,
                 destructiveOnHover: true,
                 size: 25,
                 iconSize: 11,
@@ -309,7 +309,7 @@ struct ClipboardRowView: View, Equatable {
                 action: onDelete
             )
         } else if let slot = row.quickSlotIndex {
-            Text("⌘\(slot)")
+            Text(verbatim: "⌘\(slot)")
                 .font(ClipboardType.caption(.medium))
                 .monospacedDigit()
                 .foregroundStyle(isSelected ? theme.secondaryText : theme.tertiaryText)

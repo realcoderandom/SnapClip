@@ -27,7 +27,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let image = Self.makeStatusBarTemplateIcon()
         button.image = image
-        button.toolTip = "SnapClip — 剪贴板、截屏、贴图和端侧识别"
+        button.toolTip = L10n.Menu.toolTip
     }
 
     /// The small monochrome S leaves a clear gap at each capture corner.
@@ -150,13 +150,16 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         func addHotKeyItem(_ hotKey: HotKeyAction, _ action: Selector, count: Int? = nil) {
             var title = hotKey.title
-            if let count { title += " (\(count))" }
+            if let count {
+                let number = count.formatted(.number.locale(L10n.locale))
+                title += " (\(number))"
+            }
             let hint = coordinator.hotKeyManager.activeBinding(for: hotKey)?.displayLabel
             add(title, action, symbol: hotKey.symbolName, hint: hint)
         }
 
         if isCapturing {
-            menu.addItem(withTitle: "正在截屏…", action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(withTitle: L10n.Menu.capturing, action: nil, keyEquivalent: "").isEnabled = false
         } else {
             let historyCount = store.revision < 0 ? nil : store.items.count
             addHotKeyItem(.toggleClipboard, #selector(openClipboard), count: historyCount)
@@ -166,25 +169,27 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             if access.offersSettings, !access.isChecking {
                 access.refresh(granted: PermissionsManager.preflightScreenRecording())
                 if access.offersSettings {
-                    add("打开录屏权限设置…", #selector(openScreenRecordingSettings), symbol: "lock")
+                    add(L10n.Menu.openScreenRecording, #selector(openScreenRecordingSettings), symbol: "lock")
                 }
             }
 
             let pinCount = coordinator.pinManager.activePinCount
             if pinCount > 0 {
-                add(pinCount == 1 ? "关闭贴图" : "关闭所有贴图", #selector(closeAllPins), symbol: "xmark.rectangle")
+                add(pinCount == 1 ? L10n.Pin.close : L10n.Menu.closeAllPins, #selector(closeAllPins), symbol: "xmark.rectangle")
             }
 
             if !recent.isEmpty {
                 menu.addItem(.separator())
-                menu.addItem(.sectionHeader(title: "最近复制"))
+                menu.addItem(.sectionHeader(title: L10n.Menu.recent))
                 let now = Date()
                 for item in recent {
                     let preview = item.menuPreview
                     let row = add(preview.summary, #selector(copyRecent(_:)), symbol: preview.symbolName)
-                    let age = StatusMenuLabel.age(of: item.updatedAt, relativeTo: now)
+                    let age = L10n.menuAge(item.updatedAt, relativeTo: now)
                     StatusMenuLabel(title: preview.summary, detail: age, itemID: item.id).apply(to: row)
-                    row.setAccessibilityLabel("复制\(item.kind.displayName)，\(preview.summary)，\(age)")
+                    row.setAccessibilityLabel(L10n.Menu.copyItem(
+                        kind: item.kind.displayName, summary: preview.summary, age: age
+                    ))
                     if let color = preview.color {
                         row.image = StatusMenuLabel.swatch(color)
                     } else if item.kind == .image {
@@ -196,9 +201,9 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
         if !isCapturing {
-            add("偏好设置…", #selector(openSettings), symbol: "gearshape", hint: "⌘,")
+            add(L10n.Menu.preferences, #selector(openSettings), symbol: "gearshape", hint: "⌘,")
         }
-        add("退出 SnapClip", #selector(quitApp), symbol: "power", hint: "⌘Q")
+        add(L10n.Menu.quit, #selector(quitApp), symbol: "power", hint: "⌘Q")
     }
 
     private func loadThumbnail(for item: ClipboardItem, into row: NSMenuItem) {
@@ -223,7 +228,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func copyRecent(_ sender: NSMenuItem) {
         guard let id = (sender.representedObject as? StatusMenuLabel)?.itemID else { return }
         guard let item = coordinator.store.items.first(where: { $0.id == id }) else {
-            coordinator.showHUD("记录已不可用", systemImage: "exclamationmark.circle")
+            coordinator.showHUD(L10n.Menu.itemUnavailable, systemImage: "exclamationmark.circle")
             return
         }
         coordinator.copyClipboardItem(item)

@@ -31,16 +31,16 @@ struct SettingsView: View {
             // A clear keeps its images on disk until the undo period ends.
             viewModel.refreshDiskUsage(store: coordinator.store, debounce: true)
         }
-        .alert("清空 \(confirmedItems.count) 条未置顶记录？", isPresented: $showClearConfirmation) {
-            Button("清空", role: .destructive) {
+        .alert(L10n.Settings.confirmClear(confirmedItems.count), isPresented: $showClearConfirmation) {
+            Button(L10n.Settings.clear, role: .destructive) {
                 coordinator.clearUnpinnedClipboardItems(among: confirmedItems)
                 confirmedItems = []
             }
-            Button("取消", role: .cancel) { confirmedItems = [] }
+            Button(L10n.Common.cancel, role: .cancel) { confirmedItems = [] }
         }
-        .alert("恢复全部默认快捷键？", isPresented: $showResetConfirmation) {
-            Button("恢复默认") { viewModel.resetAllHotKeys(coordinator: coordinator) }
-            Button("取消", role: .cancel) {}
+        .alert(L10n.Settings.confirmReset, isPresented: $showResetConfirmation) {
+            Button(L10n.Settings.reset) { viewModel.resetAllHotKeys(coordinator: coordinator) }
+            Button(L10n.Common.cancel, role: .cancel) {}
         }
     }
 
@@ -51,7 +51,7 @@ struct SettingsView: View {
         @Bindable var settings = coordinator.settings
         SettingsGroup {
             SettingsRow {
-                SettingsToggle(title: "登录时启动", isOn: Binding(
+                SettingsToggle(title: L10n.Settings.launchAtLogin, isOn: Binding(
                     get: { viewModel.launchAtLogin },
                     set: { enabled in
                         launchFailed = !LaunchAtLoginManager.setEnabled(enabled)
@@ -59,23 +59,23 @@ struct SettingsView: View {
                     }
                 ))
                 .disabled(!LaunchAtLoginManager.isAvailable)
-                .alert("无法更改登录启动项", isPresented: $launchFailed) {
-                    Button("打开登录项设置") { LaunchAtLoginManager.openSettings() }
-                    Button("取消", role: .cancel) {}
+                .alert(L10n.Settings.loginChangeFailed, isPresented: $launchFailed) {
+                    Button(L10n.Settings.openLoginSettings) { LaunchAtLoginManager.openSettings() }
+                    Button(L10n.Common.cancel, role: .cancel) {}
                 }
             }
         }
 
-        SettingsGroup(title: "剪贴板面板") {
+        SettingsGroup(title: L10n.Settings.clipboardPanel) {
             SettingsRow(height: 54) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("默认操作")
+                    Text(L10n.Common.defaultAction)
                     if settings.clipboardReturnAction == .paste && !coordinator.permissions.accessibility {
                         HStack(spacing: 8) {
-                            Text("当前仅复制").foregroundStyle(.secondary)
+                            Text(L10n.Settings.copyOnlyForNow).foregroundStyle(.secondary)
                             Button(action: authorizePaste) {
                                 HStack(spacing: 2) {
-                                    Text("授权辅助功能")
+                                    Text(L10n.Settings.enableAccessibility)
                                     Image(systemName: "arrow.up.right").imageScale(.small)
                                 }
                             }
@@ -85,68 +85,74 @@ struct SettingsView: View {
                     }
                 }
                 Spacer()
-                Picker("默认操作", selection: $settings.clipboardReturnAction) {
+                Picker(L10n.Common.defaultAction, selection: $settings.clipboardReturnAction) {
                     ForEach(ClipboardReturnAction.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 172, alignment: .trailing)
+                .frame(width: 208, alignment: .trailing)
             }
             Divider()
             SettingsRow {
-                Text("弹出位置")
+                Text(L10n.Common.panelPlacement)
                 Spacer()
-                Picker("弹出位置", selection: $settings.clipboardPanelPlacement) {
+                Picker(L10n.Common.panelPlacement, selection: $settings.clipboardPanelPlacement) {
                     ForEach(ClipboardPanelPlacement.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 172, alignment: .trailing)
+                .frame(width: 208, alignment: .trailing)
             }
             Divider()
             SettingsRow {
-                Text("面板大小")
+                Text(L10n.Settings.panelSize)
                 Spacer()
                 if let size = settings.clipboardPanelSize {
-                    Text("\(Int(size.width)) × \(Int(size.height))")
+                    Text(verbatim: "\(Int(size.width)) × \(Int(size.height))")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Button("恢复默认") { settings.clipboardPanelSize = nil }
+                    Button(L10n.Settings.reset) { settings.clipboardPanelSize = nil }
                 } else {
-                    Text("自动").foregroundStyle(.secondary)
+                    Text(L10n.Settings.automatic).foregroundStyle(.secondary)
                 }
             }
         }
 
-        SettingsGroup(title: "历史记录") {
+        SettingsGroup(title: L10n.Settings.history) {
             SettingsRow {
-                Text("菜单栏显示最近记录")
+                Text(L10n.Settings.recentInMenu)
                 Spacer()
-                Picker("菜单栏显示最近记录", selection: $settings.menuRecentCount) {
+                Picker(L10n.Settings.recentInMenu, selection: $settings.menuRecentCount) {
                     ForEach(AppSettings.menuRecentCountOptions, id: \.self) { count in
-                        Text(count == 0 ? "关闭" : "\(count) 条").tag(count)
+                        if count == 0 {
+                            Text(L10n.Settings.off).tag(count)
+                        } else {
+                            Text(L10n.Settings.recentCount(count))
+                                .accessibilityLabel(L10n.Settings.itemCount(count))
+                                .tag(count)
+                        }
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 208, alignment: .trailing)
-                .help("关闭后，菜单仍会显示历史总数和快捷键。")
+                .help(L10n.Settings.recentHelp)
             }
             Divider()
             SettingsRow {
-                SettingsToggle(title: "自动识别新图片", isOn: Binding(
+                SettingsToggle(title: L10n.Settings.recognizeImages, isOn: Binding(
                     get: { settings.clipboardImageOCRMode == .automaticBackground },
                     set: { coordinator.setClipboardImageOCRMode($0 ? .automaticBackground : .manual) }
                 ))
             }
             Divider()
             SettingsRow {
-                SettingsToggle(title: "跳过应用标记的敏感内容", isOn: $settings.ignoreConcealedPasteboard)
-                    .help("也会跳过标记为临时或自动生成的内容")
+                SettingsToggle(title: L10n.Settings.skipSensitive, isOn: $settings.ignoreConcealedPasteboard)
+                    .help(L10n.Settings.skipSensitiveHelp)
             }
             Divider()
             SettingsRow {
-                Text("未置顶记录上限")
+                Text(L10n.Settings.limit)
                 Spacer()
                 HistoryLimitControl(settings: settings, store: coordinator.store)
             }
@@ -161,8 +167,8 @@ struct SettingsView: View {
         let canUndo = coordinator.pendingDeletion?.isClear == true
         return SettingsRow(height: 58) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("未置顶 \(unpinned) 条　置顶 \(pinned) 条")
-                Text(viewModel.diskUsageBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                Text(L10n.Settings.storageSummary(unpinned: unpinned, pinned: pinned))
+                Text(viewModel.diskUsageBytes.map { $0.formatted(.byteCount(style: .file).locale(L10n.locale)) } ?? "—")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -171,11 +177,11 @@ struct SettingsView: View {
             Button {
                 NSWorkspace.shared.open(coordinator.store.storageDirectoryURL)
             } label: {
-                Label("在访达中显示", systemImage: "folder")
+                Label(L10n.Common.showInFinder, systemImage: "folder")
             }
             .labelStyle(.iconOnly)
-            .help("在访达中显示")
-            Button(canUndo ? "撤销清空" : "清空未置顶…") {
+            .help(L10n.Common.showInFinder)
+            Button(canUndo ? L10n.Settings.undoClear : L10n.Settings.clearUnpinned) {
                 if canUndo {
                     coordinator.undoLastClipboardDeletion()
                 } else {
@@ -193,9 +199,9 @@ struct SettingsView: View {
     private var hotKeysTab: some View {
         VStack(spacing: 6) {
             HStack {
-                Text("全局快捷键").settingsHeading()
+                Text(L10n.Settings.globalShortcuts).settingsHeading()
                 Spacer()
-                Button("全部恢复默认") {
+                Button(L10n.Settings.resetAll) {
                     viewModel.cancelRecording(coordinator: coordinator)
                     showResetConfirmation = true
                 }
@@ -213,15 +219,15 @@ struct SettingsView: View {
             }
         }
 
-        SettingsGroup(title: "截屏时") {
+        SettingsGroup(title: L10n.Settings.duringCapture) {
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
-                captureShortcut("单击 / 拖动", "选中高亮区域或自行框选")
-                captureShortcut("按住 ⌥", "悬停时选整窗，框选或调整大小时暂停吸附")
-                captureShortcut("↵", "选中高亮区域，已有选区时复制")
-                captureShortcut("⌘Z", "撤销标注、取消拖动或在重新框选前恢复原选区")
-                captureShortcut("Esc", "取消当前操作、退出工具、返回框选或退出截屏")
-                captureShortcut("1 / 2 / 3 / 4", "矩形、箭头、画笔、打码")
-                captureShortcut("S / P / O", "保存、贴图、识别文字与二维码")
+                captureShortcut(L10n.Settings.clickOrDrag, L10n.Settings.selectRegion)
+                captureShortcut(L10n.Settings.holdOption, L10n.Settings.selectWindow)
+                captureShortcut("↵", L10n.Settings.confirmSelection)
+                captureShortcut("⌘Z", L10n.Settings.undo)
+                captureShortcut("Esc", L10n.Settings.escape)
+                captureShortcut("1 / 2 / 3 / 4", L10n.Settings.annotationTools)
+                captureShortcut("S / P / O", L10n.Settings.captureActions)
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +237,10 @@ struct SettingsView: View {
     private func captureShortcut(_ keys: String, _ action: String) -> some View {
         GridRow {
             Text(keys).font(.callout.weight(.medium)).fixedSize()
-            Text(action).font(.callout).foregroundStyle(.secondary)
+            Text(action)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }
@@ -240,7 +249,8 @@ struct SettingsView: View {
         let isRecording = viewModel.recordingAction == action
         let failed = coordinator.hotKeyManager.failedActions.contains(action)
         let notice = viewModel.conflictNotice
-        let error = notice?.action == action ? notice?.message : (failed && !isRecording ? "快捷键不可用" : nil)
+        let error = notice?.action == action
+            ? notice?.message : (failed && !isRecording ? L10n.Settings.unavailable : nil)
         return SettingsRow(height: 54) {
             Image(systemName: action.symbolName)
                 .foregroundStyle(.secondary)
@@ -275,17 +285,22 @@ struct SettingsView: View {
         let access = coordinator.screenAccess
         let openSettings = access.offersSettings
         let description = openSettings && coordinator.screenSettingsUnavailable
-            ? "系统设置 → 隐私与安全性 → 录屏与系统录音" : "屏幕录制"
+            ? L10n.Settings.recordingSettingsPath : L10n.Settings.screenRecording
         return SettingsGroup {
-            permissionRow("截屏", permission: description, symbol: "viewfinder",
-                          granted: access.isGranted, actionTitle: openSettings ? "打开系统设置" : "申请权限",
-                          opensSettings: openSettings) {
+            permissionRow(
+                HotKeyAction.captureRegion.title, permission: description, symbol: "viewfinder",
+                granted: access.isGranted,
+                actionTitle: openSettings ? L10n.Settings.openSystemSettings : L10n.Settings.requestPermission,
+                opensSettings: openSettings
+            ) {
                 coordinator.resolveScreenAccess(openSettings ? .openSettings : .authorize)
             }
             .disabled(access.isChecking)
             Divider()
-            permissionRow("直接粘贴", permission: "辅助功能", symbol: "doc.on.clipboard",
-                          granted: coordinator.permissions.accessibility, action: authorizePaste)
+            permissionRow(
+                ClipboardReturnAction.paste.title, permission: L10n.Settings.accessibility, symbol: "doc.on.clipboard",
+                granted: coordinator.permissions.accessibility, action: authorizePaste
+            )
         }
     }
 
@@ -296,7 +311,7 @@ struct SettingsView: View {
 
     private func permissionRow(
         _ feature: String, permission: String, symbol: String, granted: Bool,
-        actionTitle: String = "前往授权", opensSettings: Bool = true,
+        actionTitle: String = L10n.Settings.grantAccess, opensSettings: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         SettingsRow(height: 60) {
@@ -307,13 +322,16 @@ struct SettingsView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(feature)
-                Text(permission).font(.callout).foregroundStyle(.secondary)
+                Text(permission)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if granted {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark.circle").foregroundStyle(.green)
-                    Text("已授权").foregroundStyle(.secondary)
+                    Text(L10n.Settings.granted).foregroundStyle(.secondary)
                 }
                 .font(.callout)
                 .accessibilityElement(children: .combine)
@@ -324,7 +342,8 @@ struct SettingsView: View {
                         if opensSettings { Image(systemName: "arrow.up.right").imageScale(.small) }
                     }
                 }
-                .accessibilityLabel("\(feature)，\(actionTitle)")
+                .fixedSize()
+                .accessibilityLabel(L10n.Settings.permissionAction(feature, actionTitle))
             }
         }
     }
@@ -351,25 +370,25 @@ private struct HistoryLimitControl: View {
                     propose(preset)
                 } label: {
                     if preset == settings.maxHistoryCount {
-                        Label("\(preset) 条", systemImage: "checkmark")
+                        Label(L10n.Settings.itemCount(preset), systemImage: "checkmark")
                     } else {
-                        Text("\(preset) 条")
+                        Text(L10n.Settings.itemCount(preset))
                     }
                 }
             }
             Divider()
-            Button("自定…") {
+            Button(L10n.Settings.custom) {
                 draft = String(settings.maxHistoryCount)
                 removalCount = 0
                 invalid = false
                 showEditor = true
             }
         } label: {
-            Text("\(settings.maxHistoryCount) 条").monospacedDigit()
+            Text(L10n.Settings.itemCount(settings.maxHistoryCount)).monospacedDigit()
         }
-        .frame(width: 108, alignment: .trailing)
-        .accessibilityLabel("未置顶记录上限")
-        .accessibilityValue("\(settings.maxHistoryCount) 条")
+        .frame(width: 132, alignment: .trailing)
+        .accessibilityLabel(L10n.Settings.limit)
+        .accessibilityValue(L10n.Settings.itemCount(settings.maxHistoryCount))
         .disabled(applying || store.revision < 0)
         .sheet(isPresented: $showEditor) {
             editor
@@ -379,31 +398,33 @@ private struct HistoryLimitControl: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             if removalCount > 0 {
-                Text("将上限改为 \(draft) 条？").font(.headline)
-                Text("将删除最早的 \(removalCount) 条未置顶记录。")
+                Text(L10n.Settings.confirmLimit(draft)).font(.headline)
+                Text(L10n.Settings.confirmDeletion(removalCount))
             } else {
-                Text("未置顶记录上限").font(.headline)
+                Text(L10n.Settings.limit).font(.headline)
                 HStack {
-                    TextField("记录上限", text: $draft)
+                    TextField(L10n.Settings.limitField, text: $draft)
                         .labelsHidden()
                         .focused($inputFocused)
                         .onSubmit { submitDraft() }
                         .onChange(of: draft) { _, _ in invalid = false }
                         .disabled(applying)
-                    Text("条")
+                    Text(L10n.Settings.unit)
                 }
                 if invalid {
-                    Text("请输入 10 到 10,000 之间的整数").foregroundStyle(.red).font(.callout)
+                    Text(L10n.Settings.invalidLimit(AppSettings.maxHistoryCountRange))
+                        .foregroundStyle(.red)
+                        .font(.callout)
                 }
             }
             HStack {
                 Spacer()
-                Button("取消") { showEditor = false }
+                Button(L10n.Common.cancel) { showEditor = false }
                     .keyboardShortcut(.cancelAction)
                 if removalCount > 0 {
-                    Button("删除并更改", role: .destructive) { submitDraft() }
+                    Button(L10n.Settings.deleteAndChange, role: .destructive) { submitDraft() }
                 } else {
-                    Button("确定") { submitDraft() }
+                    Button(L10n.Settings.ok) { submitDraft() }
                         .keyboardShortcut(.defaultAction)
                 }
             }

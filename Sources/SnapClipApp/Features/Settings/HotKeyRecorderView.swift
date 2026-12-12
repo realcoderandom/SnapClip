@@ -20,7 +20,7 @@ struct HotKeyRecorderControl: View {
                     if isRecording {
                         let held = HotKeyBinding.modifierTokens(forCocoaModifiers: modifiers)
                         ForEach(held, id: \.self) { keyCap($0) }
-                        Text(held.isEmpty ? "按下快捷键" : "…")
+                        Text(held.isEmpty ? L10n.Settings.pressShortcut : "…")
                             .font(.callout)
                             .foregroundStyle(Color.accentColor)
                     } else if let binding {
@@ -28,7 +28,7 @@ struct HotKeyRecorderControl: View {
                             keyCap(token)
                         }
                     } else {
-                        Text("未设置").font(.callout).foregroundStyle(.secondary)
+                        Text(L10n.Settings.notSet).font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -38,27 +38,28 @@ struct HotKeyRecorderControl: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(action.title)快捷键")
-            .accessibilityValue(isRecording ? "按下快捷键" : binding?.displayLabel ?? "未设置")
+            .accessibilityLabel(L10n.Settings.shortcutLabel(action.title))
+            .accessibilityValue(isRecording ? L10n.Settings.pressShortcut : binding?.displayLabel ?? L10n.Settings.notSet)
 
             if isRecording {
                 Button(action: onToggleRecording) {
                     Image(systemName: "xmark").frame(width: 24, height: 26)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel("取消录制")
-                .help("取消录制 (Esc)")
+                .accessibilityLabel(L10n.Settings.cancelRecording)
+                .help(L10n.Settings.cancelRecordingHelp)
             } else {
                 Menu {
-                    Button("清除快捷键", action: onClear).disabled(binding == nil)
-                    Button("恢复为 \(action.defaultBinding.displayLabel)", action: onReset).disabled(!isCustom)
+                    Button(L10n.Settings.clearShortcut, action: onClear).disabled(binding == nil)
+                    Button(L10n.Settings.resetShortcut(action.defaultBinding.displayLabel), action: onReset)
+                        .disabled(!isCustom)
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 24, height: 26)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .accessibilityLabel("\(action.title)的选项")
+                .accessibilityLabel(L10n.Settings.shortcutOptions(action.title))
             }
         }
     }

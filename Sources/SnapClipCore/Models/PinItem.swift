@@ -18,7 +18,7 @@ public struct PinItem: Identifiable, Sendable {
         id: UUID = UUID(),
         content: PinContent,
         createdAt: Date = Date(),
-        title: String = "贴图",
+        title: String = L10n.text("model.pin", "贴图"),
         initialScreenRect: CGRect? = nil
     ) {
         self.id = id

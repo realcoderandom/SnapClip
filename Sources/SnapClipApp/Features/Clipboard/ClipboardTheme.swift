@@ -257,7 +257,7 @@ struct FilterTabButton: View {
                 Text(title)
                     .font(ClipboardType.callout(isSelected ? .medium : .regular))
                 if let count {
-                    Text("\(count)")
+                    Text(count, format: .number.locale(L10n.locale))
                         .font(ClipboardType.micro(.regular))
                         .monospacedDigit()
                         .foregroundStyle(count == 0 ? theme.tertiaryText.opacity(0.7) : theme.tertiaryText)
@@ -287,7 +287,7 @@ struct FilterTabButton: View {
         .onHover { hovering in
             if isHovered != hovering { isHovered = hovering }
         }
-        .accessibilityLabel(count.map { "\(title)，\($0) 项" } ?? title)
+        .accessibilityLabel(count.map { L10n.Clipboard.filterSummary(title, count: $0) } ?? title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
@@ -390,7 +390,7 @@ struct ClipboardSubmitButton: View {
     var body: some View {
         let action = coordinator.effectiveClipboardReturnAction
         MinimalButton(
-            title: action.shortLabel + (item.kind == .image ? "图片" : ""),
+            title: L10n.Clipboard.submit(action, kind: item.kind),
             keyHint: "↵",
             style: .primary,
             minimumWidth: 96,

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A small, non-interactive HUD that briefly confirms an action ("已粘贴", "已复制"…)
+/// A small, non-interactive HUD that briefly confirms an action
 /// after the clipboard panel has been dismissed.
 @MainActor
 final class StatusHUDController {

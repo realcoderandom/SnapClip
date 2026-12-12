@@ -5,11 +5,13 @@ public enum ClipboardContentKind: String, Codable, Hashable, Sendable, CaseItera
     case link
     case image
 
-    public var displayName: String {
+    public var displayName: String { displayName(using: .current) }
+
+    func displayName(using strings: L10n) -> String {
         switch self {
-        case .text: return "文本"
-        case .link: return "链接"
-        case .image: return "图片"
+        case .text: return strings.string("kind.text", "文本")
+        case .link: return strings.string("kind.link", "链接")
+        case .image: return strings.string("kind.image", "图片")
         }
     }
 
@@ -149,23 +151,23 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         hasOCRText || hasQRCodes
     }
 
-    public var previewTitle: String {
+    public var previewTitle: String { previewTitle(using: .current) }
+
+    func previewTitle(using strings: L10n) -> String {
         switch kind {
         case .text, .link:
-            guard let textContent, !textContent.isEmpty else { return "空文本" }
-            let trimmedStart = textContent.drop(while: { $0.isWhitespace || $0.isNewline })
-            guard !trimmedStart.isEmpty else { return "空文本" }
+            let trimmedStart = (textContent ?? "").drop(while: { $0.isWhitespace || $0.isNewline })
             let snippet = String(trimmedStart.prefix(240))
             let singleLine = snippet
                 .replacingOccurrences(of: "\n", with: " ")
                 .replacingOccurrences(of: "\r", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return singleLine.isEmpty ? "空文本" : String(singleLine.prefix(120))
+            return singleLine.isEmpty ? strings.string("model.emptyText", "空文本") : String(singleLine.prefix(120))
         case .image:
             if let w = imageWidth, let h = imageHeight {
-                return "图片 (\(w) × \(h))"
+                return strings.string("model.imageTitle", "图片 (\(String(w)) × \(String(h)))")
             }
-            return "图片"
+            return kind.displayName(using: strings)
         }
     }
 
@@ -204,12 +206,15 @@ extension ClipboardItem {
     }
 
     /// Built only from the resident history prefix. Copying uses the original item.
-    public var menuPreview: MenuPreview {
+    public var menuPreview: MenuPreview { menuPreview(using: .current) }
+
+    func menuPreview(using strings: L10n) -> MenuPreview {
         if kind == .image {
             guard let width = imageWidth, let height = imageHeight, width > 0, height > 0 else {
-                return MenuPreview(summary: kind.displayName, symbolName: kind.systemImage)
+                return MenuPreview(summary: kind.displayName(using: strings), symbolName: kind.systemImage)
             }
-            return MenuPreview(summary: "图片 \(width) × \(height)", symbolName: kind.systemImage)
+            let summary = strings.string("model.imageSummary", "图片 \(String(width)) × \(String(height))")
+            return MenuPreview(summary: summary, symbolName: kind.systemImage)
         }
 
         let original = textContent ?? ""
@@ -217,10 +222,13 @@ extension ClipboardItem {
         let truncated = isTextContentTruncated || prefix.endIndex < original.endIndex
         let text = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
         if kind == .link {
-            return MenuPreview(summary: Self.menuLink(text, truncated: truncated), symbolName: kind.systemImage)
+            return MenuPreview(summary: Self.menuLink(text, truncated: truncated, using: strings), symbolName: kind.systemImage)
         }
         guard !text.isEmpty else {
-            return MenuPreview(summary: truncated ? "文本…" : "空文本", symbolName: "text.alignleft")
+            let summary = truncated
+                ? strings.string("model.truncatedText", "文本…")
+                : strings.string("model.emptyText", "空文本")
+            return MenuPreview(summary: summary, symbolName: "text.alignleft")
         }
 
         // A prefix alone can't establish that an entire item is a contact, path or color.
@@ -254,13 +262,17 @@ extension ClipboardItem {
 
     /// Preserve the layout of the expanded store preview. Never use OCR or a raw link as fallback.
     public func menuDetailText(_ preview: String, truncated: Bool) -> String {
+        menuDetailText(preview, truncated: truncated, using: .current)
+    }
+
+    func menuDetailText(_ preview: String, truncated: Bool, using strings: L10n) -> String {
         guard kind != .image else { return "" }
         var detail = preview
         var incomplete = truncated
         if kind == .link {
             let text = preview.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let link = Self.previewLink(text, truncated: truncated),
-                  let safeLink = link.url.string else { return kind.displayName }
+                  let safeLink = link.url.string else { return kind.displayName(using: strings) }
             incomplete = link.incomplete
             detail = safeLink
         }
@@ -283,9 +295,9 @@ extension ClipboardItem {
         return (url, incomplete)
     }
 
-    private static func menuLink(_ text: String, truncated: Bool) -> String {
+    private static func menuLink(_ text: String, truncated: Bool, using strings: L10n) -> String {
         guard let link = previewLink(text, truncated: truncated), let host = link.url.host else {
-            return ClipboardContentKind.link.displayName
+            return ClipboardContentKind.link.displayName(using: strings)
         }
         if link.incomplete { return host + "/…" }
         let parts = link.url.path.split(separator: "/")
