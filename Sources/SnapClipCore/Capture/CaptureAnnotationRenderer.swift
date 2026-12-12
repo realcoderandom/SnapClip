@@ -9,12 +9,17 @@ public enum CaptureAnnotationRenderer {
     public static let defaultBlockPoints: CGFloat = 9
     public static let defaultBlurRadiusPoints: CGFloat = 11
 
-    // CIContext is documented thread-safe; reusing avoids expensive Metal/shader re-init per blur.
-    private static let gpuCIContext = CIContext(options: [.cacheIntermediates: false])
-    private static let softwareCIContext = CIContext(options: [
-        .useSoftwareRenderer: true,
-        .cacheIntermediates: false
-    ])
+    // CIContext supports concurrent renders, but the macOS 15 SDK lacks its Sendable
+    // annotation. Only the immutable contexts are shared. Filters stay local to each render.
+    private struct SharedContext: @unchecked Sendable {
+        let context: CIContext
+
+        static let gpu = SharedContext(context: CIContext(options: [.cacheIntermediates: false]))
+        static let software = SharedContext(context: CIContext(options: [
+            .useSoftwareRenderer: true,
+            .cacheIntermediates: false
+        ]))
+    }
 
     private struct RedactEffectRegion {
         let image: CGImage
@@ -528,10 +533,10 @@ public enum CaptureAnnotationRenderer {
             filter.setValue(radius, forKey: kCIInputRadiusKey)
             guard let output = filter.outputImage?.cropped(to: extent) else { return nil }
 
-            if let image = gpuCIContext.createCGImage(output, from: extent) {
+            if let image = SharedContext.gpu.context.createCGImage(output, from: extent) {
                 return image
             }
-            return softwareCIContext.createCGImage(output, from: extent)
+            return SharedContext.software.context.createCGImage(output, from: extent)
         }
     }
 
