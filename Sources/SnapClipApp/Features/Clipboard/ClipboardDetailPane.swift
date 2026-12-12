@@ -170,9 +170,6 @@ struct ClipboardDetailPane: View {
                 .foregroundStyle(theme.secondaryText)
 
             if let detailSpec = itemSpecSummary {
-                Text("·")
-                    .font(ClipboardType.caption())
-                    .foregroundStyle(theme.tertiaryText)
                 Text(detailSpec)
                     .font(ClipboardType.caption())
                     .monospacedDigit()
@@ -250,7 +247,7 @@ struct ClipboardDetailPane: View {
             let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
             guard count > 0 else { return nil }
             if let lines = currentPreview?.lines {
-                return "\(lines) 行 · \(count) 字"
+                return "\(lines) 行　\(count) 字"
             }
             return "\(count) 字"
         }

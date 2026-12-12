@@ -101,15 +101,13 @@ public struct ScreenCaptureService: Sendable {
         try await captureDisplaySnapshot(displayID: displayID, scaleFactor: scaleFactor).image
     }
 
+    /// The caller handles authorization before preparing the UI for capture.
+    /// ScreenCaptureKit can still decline access at the point of capture.
     public func captureDisplaySnapshot(
         displayID: CGDirectDisplayID,
         scaleFactor: CGFloat,
         excludingWindowIDs: Set<CGWindowID> = []
     ) async throws -> DisplayCaptureSnapshot {
-        try Task.checkCancellation()
-        guard Self.hasCaptureAccess(preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess) else {
-            throw ScreenCaptureError.permissionDenied
-        }
         try Task.checkCancellation()
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
@@ -144,10 +142,6 @@ public struct ScreenCaptureService: Sendable {
             displayFrame: displayFrame,
             windows: orderedWindows
         )
-    }
-
-    static func hasCaptureAccess(preflight: () -> Bool, request: () -> Bool) -> Bool {
-        preflight() || request() || preflight()
     }
 
     /// Detects visible application windows intersecting `displayFrame` (Quartz global top-left coordinates),
@@ -242,10 +236,16 @@ public struct ScreenCaptureService: Sendable {
         let scaleY = height / viewSize.height
         guard scaleX.isFinite, scaleY.isFinite else { return nil }
 
-        let left = max(0, floor(rect.minX * scaleX))
-        let top = max(0, floor(rect.minY * scaleY))
-        let right = min(width, ceil(rect.maxX * scaleX))
-        let bottom = min(height, ceil(rect.maxY * scaleY))
+        // A snapped boundary can land a few ulps either side of its exact
+        // pixel after conversion through points. Keep real fractions intact.
+        func edge(_ value: CGFloat, _ rounding: FloatingPointRoundingRule) -> CGFloat {
+            let integer = value.rounded()
+            return abs(value - integer) <= 4 * value.ulp ? integer : value.rounded(rounding)
+        }
+        let left = max(0, edge(rect.minX * scaleX, .down))
+        let top = max(0, edge(rect.minY * scaleY, .down))
+        let right = min(width, edge(rect.maxX * scaleX, .up))
+        let bottom = min(height, edge(rect.maxY * scaleY, .up))
         guard right > left, bottom > top else { return nil }
         return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }

@@ -63,6 +63,39 @@ public enum CaptureSelectionHitTarget: Equatable, Sendable {
 public enum CaptureSelectionGeometry {
     public static let minimumSelectionSide: CGFloat = 6
 
+    /// Reserve the restore hint only while reselecting. Its position stays fixed
+    /// as the highlighted window or region changes underneath it.
+    public static func restoreHintFrame(in screen: CGSize) -> CGRect {
+        CGRect(x: screen.width / 2 - 62, y: 26, width: 124, height: 40)
+    }
+
+    public static func sizeBadgeFrame(
+        for rect: CGRect, in screen: CGSize, toolbar: CGRect?, restoring: Bool
+    ) -> CGRect {
+        let width = min(280, max(120, screen.width - 16))
+        let x = max(8, min(screen.width - width - 8, rect.minX))
+        let top = rect.minY >= 30 ? rect.minY - 26 : min(screen.height - 28, rect.minY + 8)
+        var badge = CGRect(x: x, y: top, width: width, height: 22)
+        if restoring {
+            let hint = restoreHintFrame(in: screen)
+            if badge.intersects(hint) {
+                let below = rect.maxY + 8
+                let y = below + badge.height <= screen.height ? below : rect.minY + 8
+                badge.origin.y = max(hint.maxY, y)
+            }
+        } else if let toolbar, toolbar.intersects(badge) {
+            if toolbar.minY > 32 {
+                badge.origin.y = toolbar.minY - 26
+            } else if toolbar.maxY <= rect.minY, rect.maxY + 30 <= screen.height {
+                badge.origin.y = rect.maxY + 8
+            } else {
+                // Clear both the toolbar and the top resize handles.
+                badge.origin.y = min(screen.height - 28, max(rect.minY + 8, toolbar.maxY + 6))
+            }
+        }
+        return badge
+    }
+
     public static func clampPoint(_ point: CGPoint, to bounds: CGSize) -> CGPoint {
         CGPoint(
             x: max(0, min(bounds.width, point.x)),

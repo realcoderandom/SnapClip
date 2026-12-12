@@ -3,7 +3,7 @@ import CoreGraphics
 import SnapClipCore
 import SwiftUI
 
-private struct CaptureToolbarSizeKey: PreferenceKey {
+struct CaptureToolbarSizeKey: PreferenceKey {
     static let defaultValue: CGSize = .zero
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         let next = nextValue()
@@ -13,7 +13,7 @@ private struct CaptureToolbarSizeKey: PreferenceKey {
     }
 }
 
-private extension CaptureAnnotationColor {
+extension CaptureAnnotationColor {
     var swiftUIColor: Color {
         let c = rgba
         return Color(.sRGB, red: c.red, green: c.green, blue: c.blue, opacity: c.alpha)
@@ -30,28 +30,35 @@ struct CaptureOverlayView: View {
     let onToolbarHoverChanged: (Bool) -> Void
     let onInteractionCursorChanged: (CaptureOverlayCursor?) -> Void
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
     @GestureState private var pointerDown = false
     @State private var alternateCorner = false
-    @State private var measuredToolbarSize = CGSize(width: 550, height: 38)
+    @State private var measuredToolbarSize = CGSize(width: 388, height: 38)
+    @State private var didShowWindowHint = false
+    @State private var hintedRegion: Region?
+
+    private struct Region: Equatable {
+        let windowID: CGWindowID
+        let rect: CGRect
+    }
+
+    private var hintCandidate: Region? {
+        guard !didShowWindowHint || hintedRegion != nil,
+              state.dragMode == nil, !state.canRestoreSelection, state.isPreviewingRegion,
+              let window = state.hoveredWindow, let activeRect else { return nil }
+        return Region(windowID: window.id, rect: activeRect)
+    }
 
     private var activeRect: CGRect? {
         state.activeRect
     }
 
-    private var hudLabel: String? {
-        guard let rect = activeRect, let pixels = ScreenCaptureService.pixelRect(
-            displayImage: snapshot.image, selectionRectInView: rect, viewSize: screenSize
-        ) else { return nil }
-        let dims = "\(Int(pixels.width)) × \(Int(pixels.height)) px"
-        if !state.isDraggingSelection, let label = state.finalizedLabel, !label.isEmpty {
-            return "\(dims) · \(label)"
-        }
-        if state.isPreviewingWindow, let window = state.hoveredWindow {
-            return "\(dims) · \(window.ownerName)"
-        }
-        return dims
+    private var windowLabel: String? {
+        guard !state.isDraggingSelection else { return nil }
+        return state.isPreviewingWindow ? state.hoveredWindow?.ownerName : state.finalizedLabel
+    }
+
+    private var restoringSelection: Bool {
+        state.finalizedRect == nil && state.canRestoreSelection && state.dragMode == nil
     }
 
     private var toolbarLayout: CaptureSelectionGeometry.ToolbarLayout? {
@@ -62,6 +69,7 @@ struct CaptureOverlayView: View {
     }
 
     var body: some View {
+        let candidate = hintCandidate
         ZStack(alignment: .topLeading) {
             if let clipRect = state.finalizedRect, !state.isDraggingSelection {
                 // Crop outside the drawing closures so changing the crop never rebuilds old paths.
@@ -100,6 +108,12 @@ struct CaptureOverlayView: View {
 
             // Selection / Window highlight frame + resize handles + dimensions HUD
             if let rect = activeRect, rect.width > 1, rect.height > 1 {
+                if let x = state.snapGuides.x {
+                    snapGuide(from: CGPoint(x: x, y: 0), to: CGPoint(x: x, y: screenSize.height))
+                }
+                if let y = state.snapGuides.y {
+                    snapGuide(from: CGPoint(x: 0, y: y), to: CGPoint(x: screenSize.width, y: y))
+                }
                 selectionFrameOverlay(
                     rect: rect,
                     isWindowPreview: state.isPreviewingWindow,
@@ -107,36 +121,44 @@ struct CaptureOverlayView: View {
                 )
                 .allowsHitTesting(false)
 
-                if let hudLabel, state.dragMode != .annotating {
-                    hudBadge(text: hudLabel, for: rect)
+                if state.dragMode != .annotating, let pixels = ScreenCaptureService.pixelRect(
+                    displayImage: snapshot.image, selectionRectInView: rect, viewSize: screenSize
+                ) {
+                    hudBadge(pixels: pixels.size, for: rect, showWindowHint: candidate != nil && hintedRegion == candidate)
                         .allowsHitTesting(false)
                 }
             }
 
-            // Hint pill while picking window or before dragging
-            if state.finalizedRect == nil && !state.isDraggingSelection {
-                Text(state.canRestoreSelection ? "拖动重新框选 · ⌘Z 恢复原选区 · Esc 退出" : state.hoveredWindow != nil
-                     ? "单击锁定窗口 · 拖动框选 · 锁定后按回车复制 · Esc 退出"
-                     : "拖动框选 · 移到窗口上单击锁定 · Esc 退出")
-                    .font(.system(size: 12.5, weight: .medium))
+            if restoringSelection {
+                let frame = CaptureSelectionGeometry.restoreHintFrame(in: screenSize)
+                Text("⌘Z 恢复原选区")
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(.black.opacity(0.75))
-                    .clipShape(Capsule())
-                    .position(x: screenSize.width / 2, y: 46)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.75), in: Capsule())
+                    .position(x: frame.midX, y: frame.midY)
                     .allowsHitTesting(false)
             }
 
             if let layout = toolbarLayout {
-                toolbarStack(layout: layout)
-                    .onHover(perform: onToolbarHoverChanged)
-                    .onDisappear { onToolbarHoverChanged(false) }
-                    .allowsHitTesting(state.dragMode == nil)
-                    .modifier(CaptureToolbarVisibility(state: state, layout: layout, mainHeight: measuredToolbarSize.height))
-                    .frame(width: layout.frame.width, height: layout.frame.height,
-                           alignment: layout.optionsAbove ? .bottomLeading : .topLeading)
-                    .position(x: layout.frame.midX, y: layout.frame.midY)
+                CaptureToolbar(
+                    state: state, previews: previews, screenWidth: screenSize.width,
+                    layout: layout, alternateCorner: $alternateCorner,
+                    onAction: onAction, onCancel: onCancel,
+                    refreshCursor: { onInteractionCursorChanged(nil) }
+                )
+                .onPreferenceChange(CaptureToolbarSizeKey.self) { size in
+                    guard size.width > 0, size.height > 0, size != measuredToolbarSize else { return }
+                    measuredToolbarSize = size
+                }
+                .onHover(perform: onToolbarHoverChanged)
+                .onDisappear { onToolbarHoverChanged(false) }
+                .allowsHitTesting(state.dragMode == nil)
+                .modifier(CaptureToolbarVisibility(state: state, layout: layout, mainHeight: measuredToolbarSize.height))
+                .frame(width: layout.frame.width, height: layout.frame.height,
+                       alignment: layout.optionsAbove ? .bottomTrailing : .topTrailing)
+                .position(x: layout.frame.midX, y: layout.frame.midY)
             }
 
             if state.finalizedRect != nil {
@@ -148,6 +170,19 @@ struct CaptureOverlayView: View {
         .frame(width: screenSize.width, height: screenSize.height, alignment: .topLeading)
         .ignoresSafeArea(.all)
         .allowsHitTesting(!state.isExporting)
+        // Key by the target, not pointer events. Passing over a card never consumes the hint.
+        .task(id: candidate) {
+            hintedRegion = nil
+            guard let candidate, !didShowWindowHint else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, hintCandidate == candidate else { return }
+                hintedRegion = candidate
+                didShowWindowHint = true
+                try await Task.sleep(for: .milliseconds(1500))
+                if !Task.isCancelled { hintedRegion = nil }
+            } catch { return }
+        }
         .onChange(of: state.dragMode == .annotating) { _, drawing in
             previews.setDrawing(drawing)
         }
@@ -178,8 +213,7 @@ struct CaptureOverlayView: View {
     }
 
     private func handleDragEnded(_ value: DragGesture.Value) {
-        let window = state.dragMode == .pending ? snapshot.topWindow(at: value.location) : nil
-        let action = state.endDrag(location: value.location, in: screenSize, window: window)
+        let action = state.endDrag(location: value.location, in: screenSize)
         onInteractionCursorChanged(nil)
         if let action {
             onAction(action)
@@ -189,6 +223,16 @@ struct CaptureOverlayView: View {
     }
 
     // MARK: - Subviews
+
+    private func snapGuide(from start: CGPoint, to end: CGPoint) -> some View {
+        Path { path in
+            path.move(to: start)
+            path.addLine(to: end)
+        }
+        .stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 
     @ViewBuilder
     private func selectionFrameOverlay(
@@ -235,355 +279,36 @@ struct CaptureOverlayView: View {
         .offset(x: rect.minX, y: rect.minY)
     }
 
-    private func hudBadge(text: String, for rect: CGRect) -> some View {
-        let maxBadgeWidth: CGFloat = min(280, max(120, screenSize.width - 16))
-        let xPos = max(8, min(screenSize.width - maxBadgeWidth - 8, rect.minX))
-        let top = rect.minY >= 30 ? rect.minY - 26 : min(screenSize.height - 28, rect.minY + 8)
-        let badge = CGRect(x: xPos, y: top, width: maxBadgeWidth, height: 22)
-        let yPos: CGFloat
-        if let toolbar = toolbarLayout?.frame, toolbar.intersects(badge) {
-            yPos = toolbar.minY > 32 ? toolbar.minY - 26 : toolbar.maxY + 6
-        } else {
-            yPos = top
-        }
-
-        return Text(text)
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.black.opacity(0.78))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .frame(maxWidth: maxBadgeWidth, alignment: .leading)
-            .offset(x: xPos, y: yPos)
-    }
-
-    private func toolbarStack(layout: CaptureSelectionGeometry.ToolbarLayout) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if layout.optionsAbove, let tool = state.activeTool {
-                annotationOptionsBar(for: tool)
-            }
-
-            captureToolbar(inside: layout.inside)
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: CaptureToolbarSizeKey.self, value: proxy.size)
-                    }
-                }
-                .onPreferenceChange(CaptureToolbarSizeKey.self) { size in
-                    guard size.width > 0, size.height > 0, size != measuredToolbarSize else { return }
-                    measuredToolbarSize = size
-                }
-
-            if !layout.optionsAbove, let tool = state.activeTool {
-                annotationOptionsBar(for: tool)
-            }
-        }
-        .fixedSize()
-    }
-
-    private var toolbarBackground: AnyShapeStyle {
-        if reduceTransparency || contrast == .increased { return AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) }
-        return AnyShapeStyle(.ultraThickMaterial)
-    }
-
-    private func captureToolbar(inside: Bool) -> some View {
-        let narrow = screenSize.width < 460
-        return HStack(spacing: narrow ? 3 : 5) {
-            // Annotation tools
-            toolIconButton(
-                tool: .rectangle,
-                systemImage: "rectangle",
-                help: "矩形框标注 (1)"
-            )
-            toolIconButton(
-                tool: .arrow,
-                systemImage: "arrow.up.right",
-                help: "箭头标注 (2)"
-            )
-            toolIconButton(
-                tool: .freehand,
-                systemImage: "pencil",
-                help: "自由画笔标注 (3)"
-            )
-            toolIconButton(
-                tool: .redact,
-                systemImage: "checkerboard.rectangle",
-                help: "马赛克 / 高斯模糊 (4)"
-            )
-
-            Button {
-                _ = state.undoLastAnnotation()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(state.annotations.isEmpty ? Color.secondary.opacity(0.45) : Color.primary)
-                    .frame(width: 26, height: 26)
-                    .background(Color.primary.opacity(state.annotations.isEmpty ? 0.0 : 0.06))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(state.annotations.isEmpty)
-            .accessibilityLabel("撤销标注")
-            .help("撤销标注 (⌘Z)")
-
-            Divider()
-                .frame(height: 16)
-                .padding(.horizontal, 1)
-
-            if inside {
-                Button { alternateCorner.toggle() } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right.square")
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("移动工具栏")
-                .help(alternateCorner ? "移动工具栏到右下角" : "移动工具栏到左上角")
-            }
-            Button(action: onCancel) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("放弃并退出截屏")
-            .help("放弃当前截屏并退出")
-
-            if narrow {
-                Menu {
-                    Button("重新框选", action: reselect)
-                    Button("保存为 PNG (S)") { onAction(.save) }
-                    Button("识别文字与二维码 (O)") { onAction(.ocr) }
-                    Button("贴图到桌面 (P)") { onAction(.pin) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 24, height: 24)
-                .accessibilityLabel("更多截屏操作")
-            } else {
-                Button(action: reselect) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("重新框选")
-                .help("重新框选，按 ⌘Z 可恢复")
-
-                Divider().frame(height: 16)
-                toolbarButton(title: "保存", systemImage: "square.and.arrow.down", help: "保存为 PNG (S)") {
-                    onAction(.save)
-                }
-                toolbarButton(title: "OCR", systemImage: "text.viewfinder", help: "本地识别文字与二维码 (O)") {
-                    onAction(.ocr)
-                }
-                toolbarButton(title: "贴图", systemImage: "pin", help: "贴图到桌面 (P)") {
-                    onAction(.pin)
-                }
-            }
-            toolbarButton(title: "复制", systemImage: "doc.on.doc", prominent: true, help: "复制到剪贴板 (↵)") {
-                onAction(.copy)
-            }
-        }
-        .fixedSize()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(toolbarBackground)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.primary.opacity(contrast == .increased ? 0.65 : 0.18), lineWidth: 1)
+    private func hudBadge(pixels: CGSize, for rect: CGRect, showWindowHint: Bool) -> some View {
+        let badge = CaptureSelectionGeometry.sizeBadgeFrame(
+            for: rect, in: screenSize, toolbar: toolbarLayout?.frame, restoring: restoringSelection
         )
-        .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
-    }
 
-    private func reselect() {
-        state.beginReselection()
-        onInteractionCursorChanged(nil)
-    }
-
-    private func annotationOptionsBar(for tool: CaptureAnnotationTool) -> some View {
-        HStack(spacing: 8) {
-            if tool == .redact {
-                // Mosaic / Gaussian Blur switcher
-                HStack(spacing: 4) {
-                    ForEach(CaptureBlurMode.allCases, id: \.self) { mode in
-                        let isSelected = state.selectedBlurMode == mode
-                        Button {
-                            state.selectedBlurMode = mode
-                            previews.ensure(mode)
-                        } label: {
-                            Text(mode.displayName)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(isSelected ? Color.accentColor : Color.primary.opacity(0.08))
-                                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                                .clipShape(Capsule())
-                                .overlay {
-                                    if isSelected { Capsule().strokeBorder(Color.primary.opacity(0.6)) }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .help("仅对新笔画使用" + mode.displayName)
-                    }
-                }
-
-                Divider()
-                    .frame(height: 14)
-
-                strokeSizePicker(isBrush: true)
-            } else {
-                strokeSizePicker(isBrush: false)
-
-                Divider()
-                    .frame(height: 14)
-
-                // 5 basic colors: Red / Yellow / Blue / Green / White
-                HStack(spacing: 6) {
-                    ForEach(CaptureAnnotationColor.allCases, id: \.self) { color in
-                        let isSelected = state.selectedColor == color
-                        Button {
-                            state.selectedColor = color
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(color.swiftUIColor)
-                                    .frame(width: 16, height: 16)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(
-                                                color == .white ? Color.black.opacity(0.28) : Color.white.opacity(0.45),
-                                                lineWidth: 1
-                                            )
-                                    )
-
-                                if isSelected {
-                                    Circle()
-                                        .stroke(Color.accentColor, lineWidth: 2)
-                                        .frame(width: 22, height: 22)
-                                }
-                            }
-                            .frame(width: 22, height: 22)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(color.displayName)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .help(color.displayName)
-                    }
-                }
+        return HStack(spacing: 10) {
+            Text(verbatim: "\(Int(pixels.width)) × \(Int(pixels.height)) px")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .fixedSize()
+            if showWindowHint {
+                Text("⌥ 选整窗")
+                    .font(.system(size: 11, weight: .medium))
+                    .fixedSize()
+                    .accessibilityLabel("按住 Option 选取整个窗口")
+            }
+            if let windowLabel, !windowLabel.isEmpty {
+                Text(windowLabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.82))
             }
         }
-        .fixedSize()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(toolbarBackground)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.primary.opacity(contrast == .increased ? 0.65 : 0.18), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.26), radius: 10, y: 3)
-    }
-
-    private func strokeSizePicker(isBrush: Bool) -> some View {
-        HStack(spacing: 4) {
-            ForEach(CaptureStrokeSize.allCases, id: \.self) { size in
-                let isSelected = (isBrush ? state.selectedBrushSize : state.selectedStrokeSize) == size
-                let width = isBrush ? size.redactBrushWidth : size.strokeWidth
-                let label = (isBrush ? "笔刷直径 " : "线宽 ") + width.formatted() + " pt"
-                let dotSize: CGFloat = {
-                    switch (size, isBrush) {
-                    case (.small, false): return 5
-                    case (.medium, false): return 8
-                    case (.large, false): return 11
-                    case (.small, true): return 6
-                    case (.medium, true): return 9.5
-                    case (.large, true): return 13
-                    }
-                }()
-
-                Button {
-                    if isBrush {
-                        state.selectedBrushSize = size
-                        onInteractionCursorChanged(nil)
-                    } else {
-                        state.selectedStrokeSize = size
-                    }
-                } label: {
-                    Circle()
-                        .fill(isSelected ? Color.white : Color.primary.opacity(0.75))
-                        .frame(width: dotSize, height: dotSize)
-                        .frame(width: 22, height: 22)
-                        .background(isSelected ? Color.accentColor : Color.primary.opacity(0.08))
-                        .clipShape(Circle())
-                        .overlay { if isSelected { Circle().strokeBorder(Color.primary.opacity(0.6)) } }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(label)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .help(label)
-            }
-        }
-    }
-
-    private func toolIconButton(
-        tool: CaptureAnnotationTool,
-        systemImage: String,
-        help: String
-    ) -> some View {
-        let isActive = state.activeTool == tool
-        return Button {
-            state.toggleTool(tool)
-            if state.activeTool == .redact {
-                previews.ensure(state.selectedBlurMode)
-            }
-            onInteractionCursorChanged(nil)
-        } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(isActive ? Color.white : Color.primary)
-                .frame(width: 26, height: 26)
-                .background(isActive ? Color.accentColor : Color.primary.opacity(0.08))
-                .clipShape(Circle())
-                .overlay { if isActive { Circle().strokeBorder(Color.primary.opacity(0.6)) } }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(help)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-        .help(help)
-    }
-
-    private func toolbarButton(
-        title: String,
-        systemImage: String,
-        prominent: Bool = false,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Group {
-                if screenSize.width < 600 {
-                    Image(systemName: systemImage).frame(width: 16)
-                } else {
-                    Label(title, systemImage: systemImage)
-                }
-            }
-                .font(.system(size: 12, weight: .medium))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
-                .background(prominent ? Color.accentColor : Color.primary.opacity(0.08))
-                .foregroundStyle(prominent ? Color.white : Color.primary)
-                .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .help(help)
+        .foregroundStyle(.white)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(.black.opacity(0.78))
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .frame(maxWidth: badge.width, alignment: .leading)
+        .offset(x: badge.minX, y: badge.minY)
     }
 }
 
@@ -620,67 +345,80 @@ private struct CaptureToolbarVisibility: ViewModifier {
     }
 }
 
+enum CaptureProgressPhase { case hidden, spinner, detail }
+
+/// Mounted only during an operation. Each operation owns its delay and cancels it on removal.
+struct CaptureProgress<Content: View>: View {
+    @ViewBuilder let content: (CaptureProgressPhase) -> Content
+    @State private var phase: CaptureProgressPhase = .hidden
+
+    var body: some View {
+        // The task needs a stable host even when the first phase has no content.
+        ZStack { content(phase) }
+            .task {
+                let start = ContinuousClock.now
+                do {
+                    try await Task.sleep(until: start + .milliseconds(300), clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                    phase = .spinner
+                    try await Task.sleep(until: start + .seconds(1), clock: .continuous)
+                    if !Task.isCancelled { phase = .detail }
+                } catch { return }
+            }
+    }
+}
+
 private struct CaptureFeedback: View {
     let state: CaptureSelectionState
     let previews: CapturePreviewCache
-    private enum Work: Equatable {
-        case export(CaptureAction)
-        case preview(CaptureBlurMode)
 
-        var label: String {
-            switch self {
-            case .export(.copy): "正在复制 · Esc 取消"
-            case .export(.save): "正在准备保存 · Esc 取消"
-            case .export(.pin): "正在生成贴图 · Esc 取消"
-            case .export(.ocr): "正在准备识别 · Esc 取消"
-            case .preview(let mode): "正在准备" + mode.displayName + "预览"
-            }
+    private func label(for action: CaptureAction) -> String {
+        switch action {
+        case .copy: "复制中…"
+        case .save: "准备保存…"
+        case .pin: "生成贴图…"
+        case .ocr: "准备识别…"
         }
     }
 
-    @State private var visibleWork: Work?
-
-    private var pending: Work? {
-        if let action = state.exportingAction { return .export(action) }
-        guard state.activeTool == .redact else { return nil }
-        let mode = state.selectedBlurMode
-        guard !previews.failed(mode), previews.image(for: mode) == nil else { return nil }
-        return .preview(mode)
-    }
-
     var body: some View {
-        let work = pending
-        let failed = CaptureBlurMode.allCases.first { previews.failed($0) }
-        // Keep a stable host even while empty. A task attached to conditional
-        // Group children cannot start the timer before those children appear.
-        ZStack {
-            Group {
-                if let feedback = state.feedback {
-                    Text(feedback).lineLimit(2)
-                } else if let work, work == visibleWork {
+        if let feedback = state.feedback {
+            Text(feedback)
+                .lineLimit(2)
+                .modifier(CaptureFeedbackStyle())
+                .allowsHitTesting(false)
+        } else if let action = state.exportingAction {
+            CaptureProgress { phase in
+                if phase != .hidden {
                     HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(work.label)
+                        ProgressView().controlSize(.small).accessibilityLabel(label(for: action))
+                        if phase == .detail {
+                            Text(label(for: action))
+                            Text("Esc 取消").foregroundStyle(.secondary)
+                        }
                     }
-                } else if work == nil, !state.isManipulatingSelection, let failed {
-                    HStack {
-                        Text(failed.displayName + "预览失败，暂以实色覆盖")
-                        Button("重试") { previews.ensure(failed) }
-                    }
+                    .modifier(CaptureFeedbackStyle())
                 }
             }
+            .id(action)
+            .allowsHitTesting(false)
+        } else if let failed = state.failedPreview(in: previews) {
+            HStack {
+                Text(failed.displayName + "预览失败，暂以实色覆盖")
+                Button("重试") { previews.ensure(failed) }
+            }
+            .modifier(CaptureFeedbackStyle())
+        }
+    }
+}
+
+private struct CaptureFeedbackStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
             .font(.system(size: 12, weight: .medium))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(.regularMaterial, in: Capsule())
-        }
-        .allowsHitTesting(failed != nil && state.feedback == nil && work == nil)
-        .task(id: work) {
-            visibleWork = nil
-            guard let work else { return }
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            if !Task.isCancelled { visibleWork = work }
-        }
     }
 }
 

@@ -1,56 +1,145 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>SnapClip</title>
   <defs>
-    <filter id="iconShadow" x="-15%" y="-12%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.18"/>
-      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0F172A" flood-opacity="0.12"/>
+    <filter id="lift" x="-12%" y="-12%" width="124%" height="124%">
+      <feDropShadow dy="18" stdDeviation="17" flood-color="#07153B" flood-opacity=".23"/>
     </filter>
-    <filter id="inkShadow" x="-15%" y="-15%" width="135%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.16"/>
+    <filter id="relief" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dy="15" stdDeviation="18" flood-color="#001057" flood-opacity=".50"/>
     </filter>
-    <linearGradient id="bgA1" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="60%" stop-color="#F4F6F9"/>
-      <stop offset="100%" stop-color="#E6E9F0"/>
+
+    <!-- Continuous corners and rim reflections -->
+    <path id="tile" d="M 394 100 H 630
+      C 723 100 772 100 816 122 C 853 140 884 171 902 208 C 924 252 924 301 924 394
+      V 630 C 924 723 924 772 902 816 C 884 853 853 884 816 902 C 772 924 723 924 630 924
+      H 394 C 301 924 252 924 208 902 C 171 884 140 853 122 816 C 100 772 100 723 100 630
+      V 394 C 100 301 100 252 122 208 C 140 171 171 140 208 122 C 252 100 301 100 394 100 Z"/>
+    <clipPath id="mask"><use xlink:href="#tile"/></clipPath>
+    <linearGradient id="blue" x2=".4" y2=".93">
+      <stop offset="0" stop-color="#268AFF"/>
+      <stop offset=".29" stop-color="#0439FF"/>
+      <stop offset=".64" stop-color="#0023D1"/>
+      <stop offset="1" stop-color="#01189E"/>
     </linearGradient>
-    <linearGradient id="inkA1" x1="280" y1="260" x2="740" y2="760" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#27272A"/>
-      <stop offset="100%" stop-color="#09090B"/>
+    <radialGradient id="light" cx=".14" cy=".05" r=".44">
+      <stop offset="0" stop-color="#D7FFFF"/>
+      <stop offset=".24" stop-color="#5ACBFF" stop-opacity=".82"/>
+      <stop offset=".55" stop-color="#339CFF" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#3478FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="reflection" cx=".89" cy=".935" r=".47">
+      <stop offset="0" stop-color="#A4FAFF"/>
+      <stop offset=".18" stop-color="#1A9FFF"/>
+      <stop offset=".53" stop-color="#0B53FF" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#0A33FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2=".3" y2="1">
+      <stop offset="0" stop-color="#FCFFFF" stop-opacity=".98"/>
+      <stop offset=".24" stop-color="#B3EFFF" stop-opacity=".25"/>
+      <stop offset=".6" stop-color="#93BFFF" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#9ADFFF" stop-opacity=".74"/>
     </linearGradient>
-    <linearGradient id="rimA1" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.55"/>
+    <linearGradient id="bevel" x1="0" y1="0" x2=".64" y2=".94">
+      <stop offset="0" stop-color="#1863FF" stop-opacity=".60"/>
+      <stop offset=".35" stop-color="#042DBD" stop-opacity=".54"/>
+      <stop offset=".70" stop-color="#082BC1" stop-opacity=".20"/>
+      <stop offset="1" stop-color="#042FF5" stop-opacity=".62"/>
     </linearGradient>
-    <clipPath id="squircleClipA1">
-      <rect x="100" y="100" width="824" height="824" rx="185" ry="185"/>
-    </clipPath>
+    <radialGradient id="glint" cx=".13" cy=".11" r=".56">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset=".5" stop-color="#A3F6FF" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#7DD7FF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Paper faces, from the shadowed underside up to the front edge -->
+    <linearGradient id="paper" gradientUnits="userSpaceOnUse" x1="427" y1="266" x2="555" y2="431">
+      <stop offset="0" stop-color="#D6DFF8"/>
+      <stop offset=".32" stop-color="#F0F5FF"/>
+      <stop offset=".62" stop-color="#FFFFFF"/>
+      <stop offset=".88" stop-color="#D5E0FC"/>
+      <stop offset="1" stop-color="#A2BAF0"/>
+    </linearGradient>
+    <linearGradient id="underside" gradientUnits="userSpaceOnUse" x1="534" y1="442" x2="707" y2="368">
+      <stop offset="0" stop-color="#041C71"/>
+      <stop offset=".39" stop-color="#2243C3"/>
+      <stop offset=".77" stop-color="#6586E6"/>
+      <stop offset="1" stop-color="#A5C1FF"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="516" y1="580" x2="438" y2="768">
+      <stop offset="0" stop-color="#536EB5"/>
+      <stop offset=".25" stop-color="#9BB2E9"/>
+      <stop offset=".64" stop-color="#D5E2FF"/>
+      <stop offset="1" stop-color="#F4F8FF"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="322" y1="458" x2="702" y2="566">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset=".13" stop-color="#F7FAFF"/>
+      <stop offset=".43" stop-color="#D4E0FF"/>
+      <stop offset=".84" stop-color="#FDFEFF"/>
+      <stop offset="1" stop-color="#ADBFFF"/>
+    </linearGradient>
+    <linearGradient id="ridge" gradientUnits="userSpaceOnUse" x1="365" x2="704">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset=".16" stop-color="#FFFFFF"/>
+      <stop offset=".86" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1="0" y1="0" x2=".34" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset=".66" stop-color="#FBFDFF"/>
+      <stop offset="1" stop-color="#E4EBFF"/>
+    </linearGradient>
+    <path id="curl" d="M 364 329 L 548 244 C 576 231 595 235 615 250
+      C 638 267 667 293 685 311 C 697 323 701 335 701 353
+      C 698 326 674 327 626 348 L 443 430 L 344 388 Q 330 345 364 329 Z"/>
+    <path id="tail" d="M 660 695 L 476 780 C 448 793 429 789 409 774 L 338 715
+      C 311 692 315 650 352 634 L 498 571 L 680 636 Q 694 679 660 695 Z"/>
+    <path id="back" d="M 493 379 L 644 304 L 684 311 Q 701 327 701 353
+      C 701 394 690 413 654 429 L 557 473 L 425 417 Z"/>
+    <path id="middle" d="M 364 329 C 334 343 344 363 392 383 L 645 488
+      C 692 508 704 524 704 562 C 704 640 696 678 660 695
+      C 690 681 680 661 632 641 L 379 536
+      C 332 516 320 500 320 462 C 320 384 328 346 364 329 Z"/>
+    <path id="corner" d="M 686 234 H 746 C 774 234 790 250 790 278 V 338"/>
+
+    <!-- Keep the negative space open at 16 and 32 pixels. -->
+    <g id="compact">
+      <g fill="none" stroke="white" stroke-width="64" stroke-linecap="round">
+        <path d="M 716 224 H 752 Q 800 224 800 272 V 308 M 308 800 H 272 Q 224 800 224 752 V 716"/>
+      </g>
+      <path fill="white" d="M 634 336 Q 671 321 643 292 L 607 257 Q 583 232 541 250 L 360 331
+        C 316 351 308 379 308 420 C 308 469 323 492 358 508 L 581 606 Q 600 615 581 623
+        L 390 688 Q 353 703 381 732 L 417 767 Q 441 792 483 774 L 664 693
+        C 708 673 716 645 716 604 C 716 555 701 532 666 516 L 443 418 Q 424 409 443 401 Z"/>
+    </g>
   </defs>
 
-  <g filter="url(#iconShadow)">
-    <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#bgA1)"/>
+  <g filter="url(#lift)">
+    <use xlink:href="#tile" fill="url(#blue)"/>
+    <use xlink:href="#tile" fill="url(#light)"/>
+    <use xlink:href="#tile" fill="url(#reflection)"/>
+    <g clip-path="url(#mask)" fill="none">
+      <use xlink:href="#tile" stroke="url(#bevel)" stroke-width="48" stroke-opacity=".24"/>
+      <use xlink:href="#tile" stroke="url(#bevel)" stroke-width="40" stroke-opacity=".5"/>
+      <use xlink:href="#tile" stroke="url(#bevel)" stroke-width="30" stroke-opacity=".44"/>
+      <use xlink:href="#tile" stroke="url(#edge)" stroke-width="9"/>
+      <use xlink:href="#tile" transform="translate(25.6 25.6) scale(.95)" stroke="url(#glint)" stroke-width="4"/>
+      <use xlink:href="#tile" transform="translate(998.4 998.4) scale(-.95)" stroke="url(#glint)" stroke-opacity=".5" stroke-width="3"/>
+    </g>
   </g>
 
-  <g clip-path="url(#squircleClipA1)">
-    <!-- Subtle machined inner hairline groove -->
-    <rect x="164" y="164" width="696" height="696" rx="134" ry="134" fill="none" stroke="#CBD5E1" stroke-opacity="0.45" stroke-width="3.5"/>
-
-    <!-- Soft pure-white card plane inside the frame -->
-    <rect x="278" y="278" width="468" height="468" rx="74" ry="74" fill="#FFFFFF" fill-opacity="0.92"/>
-
-    <!-- Sculpted charcoal open-corner frame + top-right snap L-bracket -->
-    <g filter="url(#inkShadow)" fill="none" stroke="url(#inkA1)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M 526 278 H 356 Q 278 278 278 356 V 668 Q 278 746 356 746 H 668 Q 746 746 746 668 V 498"/>
-      <path d="M 624 278 H 696 Q 746 278 746 328 V 400"/>
+  <g filter="url(#relief)" data-compact="compact">
+    <g fill="none" stroke="url(#porcelain)" stroke-width="46" stroke-linecap="round">
+      <use xlink:href="#corner"/>
+      <use xlink:href="#corner" transform="rotate(180 512 512)"/>
     </g>
-
-    <!-- Subtle focus dot tucked inside the snap corner -->
-    <circle cx="656" cy="368" r="24" fill="#18181B" fill-opacity="0.22"/>
-
-    <!-- Two-line balanced snippet bars -->
-    <rect x="382" y="458" width="260" height="54" rx="27" ry="27" fill="url(#inkA1)"/>
-    <rect x="382" y="548" width="174" height="46" rx="23" ry="23" fill="#71717A" fill-opacity="0.48"/>
-
-    <!-- Specular inner bevel rim -->
-    <rect x="103" y="103" width="818" height="818" rx="182" ry="182" fill="none" stroke="url(#rimA1)" stroke-width="6"/>
+    <g transform="translate(20.48 20.48) scale(.96)">
+      <use xlink:href="#back" fill="url(#underside)"/>
+      <use xlink:href="#curl" fill="url(#paper)"/>
+      <use xlink:href="#tail" fill="url(#fold)"/>
+      <use xlink:href="#middle" fill="url(#ribbon)"/>
+      <path d="M 364 329 C 334 343 344 363 392 383 L 645 488 C 692 508 704 524 704 562"
+            fill="none" stroke="url(#ridge)" stroke-width="3"/>
+    </g>
   </g>
 </svg>

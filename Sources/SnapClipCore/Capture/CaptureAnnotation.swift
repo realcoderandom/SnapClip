@@ -17,7 +17,7 @@ public enum CaptureBlurMode: String, CaseIterable, Equatable, Sendable {
     public var displayName: String {
         switch self {
         case .pixelate:
-            return "像素化"
+            return "马赛克"
         case .gaussian:
             return "高斯模糊"
         }

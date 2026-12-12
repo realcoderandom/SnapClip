@@ -7,6 +7,10 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private unowned let coordinator: AppCoordinator
     private let menu: NSMenu
+    private var tracking = false
+    private weak var highlightedRow: NSMenuItem?
+    private var thumbnailTasks: [Task<Void, Never>] = []
+    private let detailPreview = StatusMenuPreview()
 
     public init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -23,72 +27,47 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let image = Self.makeStatusBarTemplateIcon()
         button.image = image
-        button.toolTip = "SnapClip — 剪贴板 · 截屏 · 贴图 · 端侧识别"
+        button.toolTip = "SnapClip — 剪贴板、截屏、贴图和端侧识别"
     }
 
-    /// Vector template icon matching SnapClip Minimalist A1 ("Monolith Cut · Tactile Depth").
-    /// Drawn in 18×18pt flipped coordinates so macOS renders crisp monochrome glyphs on Light/Dark menu bars.
+    /// The small monochrome S leaves a clear gap at each capture corner.
     private static func makeStatusBarTemplateIcon() -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { _ in
-            NSColor.labelColor.setStroke()
+            let corners = NSBezierPath()
+            corners.lineWidth = 1.85
+            corners.lineCapStyle = .round
 
-            // Main open-corner rounded frame + top-right snap L-bracket
-            let frame = NSBezierPath()
-            frame.lineWidth = 1.65
-            frame.lineCapStyle = .round
-            frame.lineJoinStyle = .round
+            let ribbon = NSBezierPath()
+            ribbon.move(to: NSPoint(x: 11.75, y: 4.35))
 
-            // Open-corner rounded rectangle: M 9.6 2.6 H 4.8 C 3.6 2.6 2.6 3.6 2.6 4.8 V 13.2 ... V 8.4
-            frame.move(to: NSPoint(x: 9.6, y: 2.6))
-            frame.line(to: NSPoint(x: 4.8, y: 2.6))
-            frame.curve(
-                to: NSPoint(x: 2.6, y: 4.8),
-                controlPoint1: NSPoint(x: 3.6, y: 2.6),
-                controlPoint2: NSPoint(x: 2.6, y: 3.6)
-            )
-            frame.line(to: NSPoint(x: 2.6, y: 13.2))
-            frame.curve(
-                to: NSPoint(x: 4.8, y: 15.4),
-                controlPoint1: NSPoint(x: 2.6, y: 14.4),
-                controlPoint2: NSPoint(x: 3.6, y: 15.4)
-            )
-            frame.line(to: NSPoint(x: 13.2, y: 15.4))
-            frame.curve(
-                to: NSPoint(x: 15.4, y: 13.2),
-                controlPoint1: NSPoint(x: 14.4, y: 15.4),
-                controlPoint2: NSPoint(x: 15.4, y: 14.4)
-            )
-            frame.line(to: NSPoint(x: 15.4, y: 8.4))
+            // A half turn repeats the same bend and corner at the opposite end.
+            for rotated in [false, true] {
+                func point(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                    rotated ? NSPoint(x: size.width - x, y: size.height - y) : NSPoint(x: x, y: y)
+                }
 
-            // Top-right snap L-bracket: M 12.2 2.6 H 14.2 C 14.9 2.6 15.4 3.1 15.4 3.8 V 5.8
-            frame.move(to: NSPoint(x: 12.2, y: 2.6))
-            frame.line(to: NSPoint(x: 14.2, y: 2.6))
-            frame.curve(
-                to: NSPoint(x: 15.4, y: 3.8),
-                controlPoint1: NSPoint(x: 14.9, y: 2.6),
-                controlPoint2: NSPoint(x: 15.4, y: 3.1)
-            )
-            frame.line(to: NSPoint(x: 15.4, y: 5.8))
-            frame.stroke()
+                corners.move(to: point(13.8, 2))
+                corners.line(to: point(14.6, 2))
+                corners.curve(to: point(16, 3.4), controlPoint1: point(15.5, 2), controlPoint2: point(16, 2.5))
+                corners.line(to: point(16, 4.2))
 
-            // Primary snippet bar
-            let primaryBar = NSBezierPath()
-            primaryBar.lineWidth = 1.7
-            primaryBar.lineCapStyle = .round
-            primaryBar.move(to: NSPoint(x: 6.0, y: 7.8))
-            primaryBar.line(to: NSPoint(x: 11.8, y: 7.8))
-            primaryBar.stroke()
+                ribbon.curve(to: point(12, 3.5), controlPoint1: point(12.15, 4.18), controlPoint2: point(12.24, 3.83))
+                ribbon.line(to: point(11.2, 2.7))
+                ribbon.curve(to: point(9.7, 2.45), controlPoint1: point(10.73, 2.25), controlPoint2: point(10.28, 2.2))
+                ribbon.line(to: point(4.9, 4.35))
+                ribbon.curve(to: point(4, 6.4), controlPoint1: point(4.16, 4.67), controlPoint2: point(4, 5.07))
+                ribbon.curve(to: point(4.95, 8.4), controlPoint1: point(4, 7.6), controlPoint2: point(4.2, 8.08))
+                ribbon.line(to: point(11.3, 11.2))
+                ribbon.curve(to: point(11.3, 11.6), controlPoint1: point(11.52, 11.31), controlPoint2: point(11.52, 11.5))
+                ribbon.line(to: point(6.25, 13.65))
+            }
+            ribbon.close()
 
-            // Secondary subtle snippet bar
-            NSColor.labelColor.withAlphaComponent(0.62).setStroke()
-            let secondaryBar = NSBezierPath()
-            secondaryBar.lineWidth = 1.6
-            secondaryBar.lineCapStyle = .round
-            secondaryBar.move(to: NSPoint(x: 6.0, y: 10.8))
-            secondaryBar.line(to: NSPoint(x: 9.6, y: 10.8))
-            secondaryBar.stroke()
-
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+            ribbon.fill()
+            corners.stroke()
             return true
         }
         image.isTemplate = true
@@ -97,90 +76,157 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     public func menuWillOpen(_ menu: NSMenu) {
+        tracking = true
         // A global capture shortcut can also arrive while this menu is tracking.
-        coordinator.dismissStatusMenuForCapture = { [weak menu] in menu?.cancelTrackingWithoutAnimation() }
+        coordinator.dismissStatusMenuForCapture = { [weak menu, weak detailPreview] in
+            detailPreview?.hide()
+            menu?.cancelTrackingWithoutAnimation()
+        }
     }
 
     public func menuDidClose(_ menu: NSMenu) {
+        tracking = false
+        detailPreview.hide()
+        cancelThumbnails()
         coordinator.dismissStatusMenuForCapture = nil
     }
 
+    public func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        guard highlightedRow !== item else { return }
+        detailPreview.hide()
+        let previous = highlightedRow
+        highlightedRow = item
+        if let label = previous?.representedObject as? StatusMenuLabel {
+            previous?.attributedTitle = label.normal
+        }
+        if let item, let label = item.representedObject as? StatusMenuLabel {
+            item.attributedTitle = label.highlighted
+            if tracking, let id = label.itemID {
+                detailPreview.schedule(for: item, id: id, store: coordinator.store)
+            }
+        }
+    }
+
+    // All hints share one trailing column. Resolve local shortcuts here so AppKit
+    // doesn't reserve an additional key-equivalent column beside every preview.
+    public func menuHasKeyEquivalent(
+        _ menu: NSMenu, for event: NSEvent,
+        target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>
+    ) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "," where !coordinator.isCapturing: action.pointee = #selector(openSettings)
+        case "q": action.pointee = #selector(quitApp)
+        default: return false
+        }
+        target.pointee = self
+        return true
+    }
+
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        // Keep the list under the pointer stable until the next opening.
+        guard !tracking else { return }
+        cancelThumbnails()
+        highlightedRow = nil
         menu.removeAllItems()
 
-        let header = NSMenuItem(title: "SnapClip", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        menu.addItem(.separator())
+        let isCapturing = coordinator.isCapturing
+        let store = coordinator.store
+        let recent = isCapturing ? [] : store.recentItems(limit: coordinator.settings.menuRecentCount)
 
-        if coordinator.isCapturing {
-            menu.addItem(NSMenuItem(title: "正在截屏…", action: nil, keyEquivalent: ""))
-            menu.addItem(.separator())
-            addQuitItem()
+        @discardableResult
+        func add(_ title: String, _ action: Selector, symbol: String, hint: String? = nil) -> NSMenuItem {
+            let row = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            row.target = self
+            row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { row.preferredImageVisibility = .visible }
+            #endif
+            if let hint, !hint.isEmpty {
+                StatusMenuLabel(title: title, detail: hint, compact: recent.isEmpty).apply(to: row)
+            }
+            return row
+        }
+
+        func addHotKeyItem(_ hotKey: HotKeyAction, _ action: Selector, count: Int? = nil) {
+            var title = hotKey.title
+            if let count { title += " (\(count))" }
+            let hint = coordinator.hotKeyManager.activeBinding(for: hotKey)?.displayLabel
+            add(title, action, symbol: hotKey.symbolName, hint: hint)
+        }
+
+        if isCapturing {
+            menu.addItem(withTitle: "正在截屏…", action: nil, keyEquivalent: "").isEnabled = false
+        } else {
+            let historyCount = store.revision < 0 ? nil : store.items.count
+            addHotKeyItem(.toggleClipboard, #selector(openClipboard), count: historyCount)
+            addHotKeyItem(.captureRegion, #selector(startCapture))
+
+            let access = coordinator.screenAccess
+            if access.offersSettings, !access.isChecking {
+                access.refresh(granted: PermissionsManager.preflightScreenRecording())
+                if access.offersSettings {
+                    add("打开录屏权限设置…", #selector(openScreenRecordingSettings), symbol: "lock")
+                }
+            }
+
+            let pinCount = coordinator.pinManager.activePinCount
+            if pinCount > 0 {
+                add(pinCount == 1 ? "关闭贴图" : "关闭所有贴图", #selector(closeAllPins), symbol: "xmark.rectangle")
+            }
+
+            if !recent.isEmpty {
+                menu.addItem(.separator())
+                menu.addItem(.sectionHeader(title: "最近复制"))
+                let now = Date()
+                for item in recent {
+                    let preview = item.menuPreview
+                    let row = add(preview.summary, #selector(copyRecent(_:)), symbol: preview.symbolName)
+                    let age = StatusMenuLabel.age(of: item.updatedAt, relativeTo: now)
+                    StatusMenuLabel(title: preview.summary, detail: age, itemID: item.id).apply(to: row)
+                    row.setAccessibilityLabel("复制\(item.kind.displayName)，\(preview.summary)，\(age)")
+                    if let color = preview.color {
+                        row.image = StatusMenuLabel.swatch(color)
+                    } else if item.kind == .image {
+                        loadThumbnail(for: item, into: row)
+                    }
+                }
+            }
+        }
+
+        menu.addItem(.separator())
+        if !isCapturing {
+            add("偏好设置…", #selector(openSettings), symbol: "gearshape", hint: "⌘,")
+        }
+        add("退出 SnapClip", #selector(quitApp), symbol: "power", hint: "⌘Q")
+    }
+
+    private func loadThumbnail(for item: ClipboardItem, into row: NSMenuItem) {
+        guard let fileName = item.imageFileName, let url = coordinator.store.imageURL(for: item) else { return }
+        let cache = ClipboardImageCache.shared
+        let request = ClipboardImageCache.Request(fileName: fileName, size: .thumbnail)
+        if let image = cache.placeholder(for: request) {
+            row.image = StatusMenuLabel.thumbnail(image)
             return
         }
-
-        menu.addItem(makeItem(
-            title: "剪贴板历史  (\(coordinator.store.items.count))",
-            shortcutHint: coordinator.hotKeyManager.activeBinding(for: .toggleClipboard)?.displayLabel,
-            action: #selector(openClipboard)
-        ))
-        menu.addItem(makeItem(
-            title: "截屏（窗口 / 区域）",
-            shortcutHint: coordinator.hotKeyManager.activeBinding(for: .captureRegion)?.displayLabel,
-            action: #selector(startCapture)
-        ))
-        menu.addItem(makeItem(
-            title: HotKeyAction.pinLatestClipboard.title,
-            shortcutHint: coordinator.hotKeyManager.activeBinding(for: .pinLatestClipboard)?.displayLabel,
-            action: #selector(pinLatest)
-        ))
-
-        menu.addItem(.separator())
-
-        let activePins = coordinator.pinManager.activePinCount
-        let closePinsItem = NSMenuItem(
-            title: "关闭所有贴图 (\(activePins))",
-            action: activePins > 0 ? #selector(closeAllPins) : nil,
-            keyEquivalent: ""
-        )
-        closePinsItem.target = self
-        closePinsItem.isEnabled = activePins > 0
-        menu.addItem(closePinsItem)
-
-        menu.addItem(.separator())
-
-        let settingsItem = NSMenuItem(
-            title: "偏好设置…",
-            action: #selector(openSettings),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
-        addQuitItem()
+        thumbnailTasks.append(Task { [weak row] in
+            guard let image = await cache.image(for: request, url: url), !Task.isCancelled else { return }
+            row?.image = StatusMenuLabel.thumbnail(image)
+        })
     }
 
-    private func addQuitItem() {
-        let quitItem = NSMenuItem(
-            title: "退出 SnapClip",
-            action: #selector(quitApp),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        menu.addItem(quitItem)
+    private func cancelThumbnails() {
+        for task in thumbnailTasks { task.cancel() }
+        thumbnailTasks.removeAll()
     }
 
-    private func makeItem(title: String, shortcutHint: String?, action: Selector) -> NSMenuItem {
-        let fullTitle: String
-        if let shortcutHint, !shortcutHint.isEmpty {
-            fullTitle = "\(title)    \(shortcutHint)"
-        } else {
-            fullTitle = title
+    @objc private func copyRecent(_ sender: NSMenuItem) {
+        guard let id = (sender.representedObject as? StatusMenuLabel)?.itemID else { return }
+        guard let item = coordinator.store.items.first(where: { $0.id == id }) else {
+            coordinator.showHUD("记录已不可用", systemImage: "exclamationmark.circle")
+            return
         }
-        let item = NSMenuItem(title: fullTitle, action: action, keyEquivalent: "")
-        item.target = self
-        return item
+        coordinator.copyClipboardItem(item)
     }
 
     @objc private func openClipboard() {
@@ -191,8 +237,8 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         coordinator.startRegionCapture(afterMenuDismissal: true)
     }
 
-    @objc private func pinLatest() {
-        coordinator.pinLatestClipboardItem()
+    @objc private func openScreenRecordingSettings() {
+        coordinator.resolveScreenAccess(.openSettings)
     }
 
     @objc private func closeAllPins() {

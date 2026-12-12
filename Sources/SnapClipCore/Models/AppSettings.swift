@@ -309,9 +309,26 @@ public final class AppSettings {
     private let defaults: UserDefaults
 
     public static let maxHistoryCountRange: ClosedRange<Int> = 10...10_000
+    public static let menuRecentCountOptions = [0, 3, 5, 8]
 
     public static func clampMaxHistoryCount(_ value: Int) -> Int {
         min(max(value, maxHistoryCountRange.lowerBound), maxHistoryCountRange.upperBound)
+    }
+
+    private static func validatedMenuRecentCount(_ value: Int?) -> Int {
+        guard let value, menuRecentCountOptions.contains(value) else { return 5 }
+        return value
+    }
+
+    private var storedMenuRecentCount: Int
+
+    /// Zero hides the recent section without changing history retention.
+    public var menuRecentCount: Int {
+        get { storedMenuRecentCount }
+        set {
+            storedMenuRecentCount = Self.validatedMenuRecentCount(newValue)
+            defaults.set(storedMenuRecentCount, forKey: Keys.menuRecentCount)
+        }
     }
 
     public var maxHistoryCount: Int {
@@ -362,6 +379,7 @@ public final class AppSettings {
 
     private enum Keys {
         static let maxHistoryCount = "snapclip.maxHistoryCount"
+        static let menuRecentCount = "snapclip.menuRecentCount"
         static let clipboardImageOCRMode = "snapclip.clipboardImageOCRMode"
         static let ignoreConcealedPasteboard = "snapclip.ignoreConcealedPasteboard"
         static let pollingIntervalSeconds = "snapclip.pollingIntervalSeconds"
@@ -375,6 +393,7 @@ public final class AppSettings {
         self.defaults = defaults
         let storedMax = defaults.integer(forKey: Keys.maxHistoryCount)
         self.maxHistoryCount = storedMax > 0 ? Self.clampMaxHistoryCount(storedMax) : 300
+        self.storedMenuRecentCount = Self.validatedMenuRecentCount(defaults.object(forKey: Keys.menuRecentCount) as? Int)
 
         if let rawMode = defaults.string(forKey: Keys.clipboardImageOCRMode),
            let parsedMode = ClipboardImageOCRMode(rawValue: rawMode) {

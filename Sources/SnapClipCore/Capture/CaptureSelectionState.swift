@@ -20,8 +20,17 @@ public enum CaptureSelectionDragMode: Equatable {
 @MainActor
 @Observable
 public final class CaptureSelectionState {
-    public var hoveredWindow: CapturedWindowInfo?
+    @ObservationIgnored private var hover: CaptureHoverSession?
+    private var hoverTarget: CaptureHoverTarget?
+    public var hoveredWindow: CapturedWindowInfo? {
+        get { hoverTarget?.window }
+        set { hoverTarget = newValue.map { CaptureHoverTarget(window: $0, rect: $0.frameInDisplay) } }
+    }
+    public var isPreviewingRegion: Bool {
+        isPreviewingWindow && hoverTarget?.rect != hoveredWindow?.frameInDisplay
+    }
     public private(set) var dragMode: CaptureSelectionDragMode?
+    public private(set) var snapGuides = CaptureSnapGuides()
     public private(set) var finalizedRect: CGRect?
     public private(set) var finalizedLabel: String?
     public private(set) var activeTool: CaptureAnnotationTool?
@@ -63,8 +72,50 @@ public final class CaptureSelectionState {
     @ObservationIgnored private var activeStroke: CaptureStrokeBuilder?
     @ObservationIgnored private var pendingAction: CaptureAction?
     @ObservationIgnored private var nextTool: CaptureAnnotationTool?
+    private let snapper: CaptureEdgeSnapper?
+    @ObservationIgnored private var bypassSnapping = false
+    @ObservationIgnored private var lastCropSample: (point: CGPoint, bounds: CGSize)?
 
-    public init() {}
+    public init(snapImage: CGImage? = nil) {
+        snapper = snapImage.map(CaptureEdgeSnapper.init)
+    }
+
+    public convenience init(snapshot: DisplayCaptureSnapshot, viewSize: CGSize) {
+        self.init(snapImage: snapshot.image)
+        hover = CaptureHoverSession(snapshot: snapshot, viewSize: viewSize) { [weak self] target in
+            guard let self, self.canHover, self.hoverTarget != target else { return }
+            self.hoverTarget = target
+        }
+    }
+
+    private var canHover: Bool { finalizedRect == nil && dragMode == nil && !isExporting }
+
+    public func updateHover(at point: CGPoint) {
+        guard canHover else { return }
+        hover?.move(to: point, wholeWindow: bypassSnapping)
+    }
+
+    public func stopHover() {
+        hover?.stop()
+        if dragMode == nil { hoverTarget = nil }
+    }
+
+    public func lockHover(at point: CGPoint) {
+        guard canHover, let target = hover?.target(at: point, wholeWindow: bypassSnapping) else { return }
+        replaceSelection(with: target.rect, label: target.window.ownerName)
+    }
+
+    public func setSnappingBypassed(_ bypass: Bool) {
+        guard bypass != bypassSnapping else { return }
+        bypassSnapping = bypass
+        if canHover, let point = hover?.point {
+            hover?.stop()
+            updateHover(at: point)
+        }
+        if let sample = lastCropSample {
+            updateDrag(location: sample.point, in: sample.bounds, final: false)
+        }
+    }
 
     public var isDraggingSelection: Bool {
         if case .creating = dragMode { return true }
@@ -90,7 +141,7 @@ public final class CaptureSelectionState {
 
     public var activeRect: CGRect? {
         if case .creating(let candidate) = dragMode { return candidate }
-        return finalizedRect ?? hoveredWindow?.frameInDisplay
+        return finalizedRect ?? hoverTarget?.rect
     }
 
     public var isPreviewingWindow: Bool {
@@ -98,6 +149,16 @@ public final class CaptureSelectionState {
     }
 
     public var canRestoreSelection: Bool { previousSelection != nil }
+
+    /// A failed effect matters while selected or while its strokes are visible,
+    /// even if the user has since switched to another tool.
+    public func failedPreview(in previews: CapturePreviewCache) -> CaptureBlurMode? {
+        guard finalizedRect != nil, !isManipulatingSelection, !isExporting, feedback == nil else { return nil }
+        if activeTool == .redact, previews.failed(selectedBlurMode) { return selectedBlurMode }
+        return CaptureBlurMode.allCases.first { mode in
+            previews.failed(mode) && annotations.contains { $0.redactMode == mode }
+        }
+    }
 
     public func toggleTool(_ tool: CaptureAnnotationTool) {
         guard !isExporting, finalizedRect != nil else { return }
@@ -116,6 +177,7 @@ public final class CaptureSelectionState {
     }
 
     private func replaceSelection(with rect: CGRect, label: String?) {
+        hover?.stop()
         finalizedRect = rect
         finalizedLabel = label
         activeTool = nil
@@ -133,6 +195,7 @@ public final class CaptureSelectionState {
     public func beginReselection() {
         guard !isExporting, dragMode == nil, let selection else { return }
         previousSelection = selection
+        hoverTarget = nil
         finalizedRect = nil
         finalizedLabel = nil
         activeTool = nil
@@ -181,6 +244,7 @@ public final class CaptureSelectionState {
     }
 
     private func restore(_ selection: Selection) {
+        hover?.stop()
         finalizedRect = selection.rect
         finalizedLabel = selection.label
         activeTool = selection.tool
@@ -199,6 +263,11 @@ public final class CaptureSelectionState {
     }
 
     private func resetDrag() {
+        if lastCropSample != nil {
+            lastCropSample = nil
+            snapGuides = CaptureSnapGuides()
+            snapper?.reset()
+        }
         dragMode = nil
         original = nil
         activeStroke = nil
@@ -220,7 +289,16 @@ public final class CaptureSelectionState {
         feedback = nil
         start = point
         original = selection
-        guard let rect = finalizedRect else { dragMode = .pending; return }
+        guard let rect = finalizedRect else {
+            // Resolve once at mouse-down, before the pointer can cross a
+            // boundary or a late pixel result can change the click target.
+            if let hover {
+                hoverTarget = hover.target(at: point, wholeWindow: bypassSnapping)
+                hover.stop()
+            }
+            dragMode = .pending
+            return
+        }
         if let tool = activeTool {
             guard canBeginAnnotation(at: point) else {
                 dragMode = .ignoredUntilRelease
@@ -256,14 +334,19 @@ public final class CaptureSelectionState {
         switch dragMode {
         case .pending, .creating:
             if isDraggingSelection || max(abs(delta.width), abs(delta.height)) >= 5 {
-                dragMode = .creating(CGRect(origin: start, size: delta).standardized)
+                let corner: CaptureResizeHandle = delta.width < 0
+                    ? (delta.height < 0 ? .topLeft : .bottomLeft)
+                    : (delta.height < 0 ? .topRight : .bottomRight)
+                let raw = CGRect(origin: start, size: delta).standardized
+                dragMode = .creating(snap(raw, handle: corner, pointer: current, in: bounds))
             }
         case .moving, .resizing:
             guard let original else { return }
             if case .resizing(let handle) = dragMode {
-                finalizedRect = CaptureSelectionGeometry.resizedRect(
+                let raw = CaptureSelectionGeometry.resizedRect(
                     from: original.rect, handle: handle, startPointer: start, currentPointer: current, within: bounds
                 )
+                finalizedRect = snap(raw, handle: handle, pointer: current, in: bounds, original: original.rect)
             } else {
                 finalizedRect = CaptureSelectionGeometry.movedRect(from: original.rect, translation: delta, within: bounds)
             }
@@ -273,6 +356,23 @@ public final class CaptureSelectionState {
             updateDraft(at: location, in: rect, final: final)
         case .ignoredUntilRelease, .none: break
         }
+    }
+
+    private func snap(
+        _ raw: CGRect, handle: CaptureResizeHandle, pointer: CGPoint, in bounds: CGSize, original: CGRect? = nil
+    ) -> CGRect {
+        guard let snapper else { return raw }
+        lastCropSample = (pointer, bounds)
+        var guides = snapGuides
+        let result: CGRect
+        if bypassSnapping {
+            guides = CaptureSnapGuides()
+            result = raw
+        } else {
+            result = snapper.snap(raw, handle: handle, pointer: pointer, original: original, in: bounds, guides: &guides)
+        }
+        if guides != snapGuides { snapGuides = guides }
+        return result
     }
 
     @discardableResult
@@ -301,9 +401,11 @@ public final class CaptureSelectionState {
                 self.previousSelection = nil
             }
         case .pending:
-            if finalizedRect == nil, let window {
-                hoveredWindow = window
-                replaceSelection(with: window.frameInDisplay, label: window.ownerName)
+            if finalizedRect == nil {
+                if hover == nil, let window { hoveredWindow = window }
+                if let target = hoverTarget {
+                    replaceSelection(with: target.rect, label: target.window.ownerName)
+                }
             }
         case .ignoredUntilRelease, .none: break
         }

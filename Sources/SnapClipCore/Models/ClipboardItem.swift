@@ -194,3 +194,103 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         return false
     }
 }
+
+extension ClipboardItem {
+    public struct MenuPreview {
+        public let summary: String
+        public let symbolName: String
+        public var color: ClipboardColorValue? = nil
+        public var isCode = false
+    }
+
+    /// Built only from the resident history prefix. Copying uses the original item.
+    public var menuPreview: MenuPreview {
+        if kind == .image {
+            guard let width = imageWidth, let height = imageHeight, width > 0, height > 0 else {
+                return MenuPreview(summary: kind.displayName, symbolName: kind.systemImage)
+            }
+            return MenuPreview(summary: "图片 \(width) × \(height)", symbolName: kind.systemImage)
+        }
+
+        let original = textContent ?? ""
+        let prefix = original.prefix(512)
+        let truncated = isTextContentTruncated || prefix.endIndex < original.endIndex
+        let text = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == .link {
+            return MenuPreview(summary: Self.menuLink(text, truncated: truncated), symbolName: kind.systemImage)
+        }
+        guard !text.isEmpty else {
+            return MenuPreview(summary: truncated ? "文本…" : "空文本", symbolName: "text.alignleft")
+        }
+
+        // A prefix alone can't establish that an entire item is a contact, path or color.
+        let trait: ClipboardTextTrait = truncated
+            ? (ClipboardTextInspector.looksLikeCode(text) ? .code : .plain)
+            : ClipboardTextInspector.fastTrait(for: text)
+        switch trait {
+        case .color(let value):
+            return MenuPreview(summary: ClipboardSearchHighlighter.collapseWhitespace(text), symbolName: "paintpalette", color: value)
+        case .email: return MenuPreview(summary: text, symbolName: "envelope")
+        case .phone: return MenuPreview(summary: ClipboardSearchHighlighter.collapseWhitespace(text), symbolName: "phone")
+        case .plain, .code, .filePath: break
+        }
+
+        if !truncated, trait == .plain, let path = ClipboardTextInspector.candidateFilePath(for: text) {
+            let parts = path.split(separator: "/")
+            let short = parts.count > 2 ? "…/" + parts.suffix(2).joined(separator: "/") : path
+            return MenuPreview(summary: ClipboardSearchHighlighter.collapseWhitespace(short), symbolName: "folder")
+        }
+
+        // The shared code heuristic needs multiple lines. Also recognize a single declaration.
+        let declaration = (text.hasPrefix("let ") || text.hasPrefix("var ") || text.hasPrefix("const "))
+            && text.contains("=")
+        let code = trait == .code || declaration
+        let sample = code ? text.prefix(while: { !$0.isNewline }) : text[...]
+        let line = ClipboardSearchHighlighter.collapseWhitespace(String(sample))
+        let more = truncated || sample.endIndex < text.endIndex || line.count > 120
+        let summary = String(line.prefix(120)) + (more ? "…" : "")
+        return MenuPreview(summary: summary, symbolName: code ? "chevron.left.forwardslash.chevron.right" : "text.alignleft", isCode: code)
+    }
+
+    /// Preserve the layout of the expanded store preview. Never use OCR or a raw link as fallback.
+    public func menuDetailText(_ preview: String, truncated: Bool) -> String {
+        guard kind != .image else { return "" }
+        var detail = preview
+        var incomplete = truncated
+        if kind == .link {
+            let text = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let link = Self.previewLink(text, truncated: truncated),
+                  let safeLink = link.url.string else { return kind.displayName }
+            incomplete = link.incomplete
+            detail = safeLink
+        }
+        let prefix = detail.prefix(1_000)
+        return String(prefix) + (incomplete || prefix.endIndex < detail.endIndex ? "…" : "")
+    }
+
+    private static func previewLink(_ text: String, truncated: Bool) -> (url: URLComponents, incomplete: Bool)? {
+        guard var url = URLComponents(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty,
+              !host.contains(where: { $0.isWhitespace || "/@?#\\".contains($0) }) else { return nil }
+        // Without an authority delimiter, a truncated username can look like a host.
+        let incomplete = truncated && url.query == nil && url.fragment == nil
+        guard !incomplete || !url.path.isEmpty else { return nil }
+        url.user = nil
+        url.password = nil
+        url.query = nil
+        url.fragment = nil
+        return (url, incomplete)
+    }
+
+    private static func menuLink(_ text: String, truncated: Bool) -> String {
+        guard let link = previewLink(text, truncated: truncated), let host = link.url.host else {
+            return ClipboardContentKind.link.displayName
+        }
+        if link.incomplete { return host + "/…" }
+        let parts = link.url.path.split(separator: "/")
+        guard let last = parts.last else { return host }
+        let path = parts.count > 1 ? "/…/" : "/"
+        return ClipboardSearchHighlighter.collapseWhitespace(host + path + String(last))
+    }
+}

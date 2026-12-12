@@ -6,6 +6,36 @@ import Testing
 struct CaptureSelectionGeometryTests {
     private let screen = CGSize(width: 1440, height: 900)
 
+    @Test("A top-edge size badge clears the restore hint, including on a narrow display",
+          arguments: [CGSize(width: 360, height: 430), CGSize(width: 1440, height: 900)])
+    func restoreBadgeAvoidance(size: CGSize) {
+        let hint = CaptureSelectionGeometry.restoreHintFrame(in: size)
+        for top in [CGFloat(12), 64, 86] {
+            for height in [CGFloat(60), size.height - top] {
+                let rect = CGRect(x: size.width / 2 - 50, y: top, width: 100, height: height)
+                let normal = CaptureSelectionGeometry.sizeBadgeFrame(for: rect, in: size, toolbar: nil, restoring: false)
+                #expect(normal.intersects(hint))
+                let moved = CaptureSelectionGeometry.sizeBadgeFrame(for: rect, in: size, toolbar: nil, restoring: true)
+                #expect(!moved.intersects(hint))
+                #expect(CGRect(origin: .zero, size: size).contains(moved))
+                if height == 60 { #expect(moved.minY > rect.maxY) }
+            }
+        }
+    }
+
+    @Test("The badge stays above an unobstructed selection and avoids a toolbar above the crop")
+    func badgePlacement() {
+        let rect = CGRect(x: 300, y: 200, width: 400, height: 680)
+        let toolbar = CaptureSelectionGeometry.toolbarLayout(
+            for: rect, mainSize: CGSize(width: 375, height: 38), in: screen
+        ).frame
+        let original = CaptureSelectionGeometry.sizeBadgeFrame(for: rect, in: screen, toolbar: nil, restoring: true)
+        #expect(original.minX == rect.minX && original.minY == rect.minY - 26)
+        #expect(original.intersects(toolbar))
+        let moved = CaptureSelectionGeometry.sizeBadgeFrame(for: rect, in: screen, toolbar: toolbar, restoring: false)
+        #expect(moved.maxY < toolbar.minY)
+    }
+
     @Test("Small selections retain a move area and eight distinct resize anchors", arguments: [
         CGSize(width: 6, height: 6), CGSize(width: 8, height: 8),
         CGSize(width: 300, height: 8), CGSize(width: 8, height: 300)

@@ -1184,7 +1184,7 @@ struct ClipboardHistoryView: View {
             parts.append(app)
         }
         parts.append(relativeTime)
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: "　")
     }
 
     private func makeAccessibilitySummary(

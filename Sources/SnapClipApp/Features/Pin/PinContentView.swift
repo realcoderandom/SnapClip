@@ -278,7 +278,7 @@ struct PinContentView: View {
     private var zoomBadgeOverlay: some View {
         let showDimensions = state.currentSize.width >= 165
         let badgeText: String = if isImagePin {
-            showDimensions ? "\(state.zoomPercentageText) · \(state.sizeText)" : state.zoomPercentageText
+            showDimensions ? "\(state.zoomPercentageText)　\(state.sizeText)" : state.zoomPercentageText
         } else {
             state.sizeText
         }

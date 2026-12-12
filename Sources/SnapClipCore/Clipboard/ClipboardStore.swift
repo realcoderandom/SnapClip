@@ -152,6 +152,28 @@ public final class ClipboardStore {
 
     // MARK: - Nonblocking desktop operations
 
+    /// Merge the two newest-first sections of the published snapshot, keeping store order on ties.
+    public func recentItems(limit: Int) -> [ClipboardItem] {
+        guard limit > 0, snapshot.revision >= 0 else { return [] }
+        let items = snapshot.items
+        let split = snapshot.pinnedCount
+        let count = min(limit, items.count)
+        var pinned = 0
+        var unpinned = split
+        var recent: [ClipboardItem] = []
+        recent.reserveCapacity(count)
+        while recent.count < count {
+            if pinned < split && (unpinned == items.count || items[pinned].updatedAt >= items[unpinned].updatedAt) {
+                recent.append(items[pinned])
+                pinned += 1
+            } else {
+                recent.append(items[unpinned])
+                unpinned += 1
+            }
+        }
+        return recent
+    }
+
     public func enqueueText(_ text: String, sourceAppName: String? = nil, sourceAppBundleID: String? = nil) {
         enqueue { storage in
             storage.addText(text, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)

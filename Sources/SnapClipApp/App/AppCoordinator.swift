@@ -43,13 +43,19 @@ public final class AppCoordinator {
     var pendingRemovalCount: Int { deletions.pendingRemovalCount }
     /// Bumped when text is copied without closing the panel (e.g. OCR text, QR payload).
     public private(set) var clipboardFeedbackToken: Int = 0
-    private(set) var permissions = PermissionStatus(screenRecording: false, accessibility: false)
+    let screenAccess = ScreenRecordingAccess()
+    private(set) var screenSettingsUnavailable = false
+    private var accessibilityGranted = false
+    var permissions: PermissionStatus {
+        PermissionStatus(screenRecording: screenAccess.isGranted, accessibility: accessibilityGranted)
+    }
     private let deletions: ClipboardDeletionSession
 
     @ObservationIgnored private var clipboardTransfer: Task<Void, Never>?
     private var clipboardPanelController: ClipboardPanelController?
     private var captureOverlayController: CaptureOverlayController?
     @ObservationIgnored private var captureSession: CaptureDisplaySession?
+    @ObservationIgnored private var screenAccessTask: Task<Void, Never>?
     @ObservationIgnored var dismissStatusMenuForCapture: (@MainActor () -> Void)?
     @ObservationIgnored private var isStopping = false
     var isCapturing: Bool { captureSession != nil }
@@ -125,14 +131,13 @@ public final class AppCoordinator {
 
     func refreshPermissions() {
         let latest = PermissionsManager.currentStatus()
-        if latest != permissions { permissions = latest }
+        screenAccess.refresh(granted: latest.screenRecording)
+        if latest.accessibility != accessibilityGranted { accessibilityGranted = latest.accessibility }
     }
 
     func refreshPastePermission() {
         let canPaste = PasteService.shared.canSynthesizePaste
-        if canPaste != permissions.accessibility {
-            permissions = PermissionStatus(screenRecording: permissions.screenRecording, accessibility: canPaste)
-        }
+        if canPaste != accessibilityGranted { accessibilityGranted = canPaste }
     }
 
     private var hasPasteTarget: Bool {
@@ -172,10 +177,36 @@ public final class AppCoordinator {
     }
 
     public func startRegionCapture(afterMenuDismissal: Bool = false) {
-        guard !isCapturing, !isStopping, NSApp.modalWindow == nil else { return }
+        resolveScreenAccess(.capture, afterMenuDismissal: afterMenuDismissal)
+    }
+
+    func resolveScreenAccess(_ intent: ScreenRecordingAccess.Intent, afterMenuDismissal: Bool = false) {
+        guard !isCapturing, screenAccessTask == nil, !isStopping, NSApp.modalWindow == nil else { return }
+        let tracking = dismissStatusMenuForCapture != nil
+        let menuWindows = tracking ? NSApp.windows.filter(\.isVisible).map { ($0, $0.windowNumber) } : []
+        dismissStatusMenuForCapture?()
+        screenAccessTask = Task { @MainActor [weak self, screenAccess] in
+            let action = await screenAccess.resolve(intent)
+            guard let self, !Task.isCancelled else { return }
+            self.screenAccessTask = nil
+            guard !self.isStopping, !self.isCapturing, NSApp.modalWindow == nil else { return }
+            switch action {
+            case .none: return
+            case .showHint:
+                self.showHUD("请从 SnapClip 菜单打开录屏权限设置", systemImage: "lock", duration: .seconds(2))
+            case .openSettings:
+                self.screenSettingsUnavailable = !PermissionsManager.openScreenRecordingSettings()
+                if self.screenSettingsUnavailable { self.openSettings(tab: .permissions) }
+            case .capture:
+                self.beginRegionCapture(afterMenuDismissal: afterMenuDismissal || tracking, menuWindows: menuWindows)
+            }
+        }
+    }
+
+    private func beginRegionCapture(afterMenuDismissal: Bool, menuWindows: [(NSWindow, Int)]) {
         guard let screen = Self.screenContainingMouse() ?? NSScreen.main ?? NSScreen.screens.first,
               let displayID = screen.displayID else {
-            showAlert(for: .displayNotFound)
+            handleCaptureFailure(.displayNotFound)
             return
         }
         let session = CaptureDisplaySession(
@@ -193,7 +224,7 @@ public final class AppCoordinator {
         let clipboardVisible = clipboardPanelController?.isVisible == true
         let needsRefresh = afterMenuDismissal || dismissStatusMenuForCapture != nil || clipboardVisible
             || visionPanelController?.isVisible == true || StatusHUDController.shared.isVisible
-        let visible = needsRefresh ? NSApp.windows.filter(\.isVisible).map { ($0, $0.windowNumber) } : []
+        let visible = menuWindows + (needsRefresh ? NSApp.windows.filter(\.isVisible).map { ($0, $0.windowNumber) } : [])
         dismissStatusMenuForCapture?()
         if clipboardVisible {
             clipboardPanelController?.hide(restoreFocus: false)
@@ -221,6 +252,7 @@ public final class AppCoordinator {
                     )
                 }
                 guard !Task.isCancelled, self.captureSession === session else { return }
+                self.screenAccess.recordCapture(granted: true)
                 guard let screen = session.currentScreen else { throw ScreenCaptureError.displayNotFound }
                 session.releaseStartupEscape()
                 let overlay = CaptureOverlayController(
@@ -235,13 +267,15 @@ public final class AppCoordinator {
                 guard !Task.isCancelled, self.captureSession === session else { return }
                 self.finishCaptureOverlay()
                 if !(error is CancellationError) {
-                    self.showAlert(for: ScreenCaptureError.classify(error))
+                    self.handleCaptureFailure(ScreenCaptureError.classify(error))
                 }
             }
         }
     }
 
     public func finishCaptureOverlay() {
+        screenAccessTask?.cancel()
+        screenAccessTask = nil
         captureSession?.invalidate()
         captureSession = nil
         captureOverlayController?.close()
@@ -745,23 +779,21 @@ public final class AppCoordinator {
         return panel
     }
 
-    private func showAlert(for error: ScreenCaptureError) {
+    private func handleCaptureFailure(_ error: ScreenCaptureError) {
         guard !isStopping else { return }
-        let needsPermission = error == .permissionDenied
-        if needsPermission { refreshPermissions() }
+        if error == .permissionDenied {
+            screenAccess.recordCapture(granted: false)
+            return
+        }
         let alert = NSAlert()
-        alert.messageText = needsPermission ? "截屏需要权限" : "无法截屏"
+        alert.messageText = "无法截屏"
         alert.informativeText = error.localizedDescription
         alert.alertStyle = .informational
-        alert.addButton(withTitle: needsPermission ? "打开系统设置" : "重新截屏")
+        alert.addButton(withTitle: "重新截屏")
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if needsPermission {
-            PermissionsManager.openScreenRecordingSettings()
-        } else {
-            Task { @MainActor [weak self] in self?.startRegionCapture(afterMenuDismissal: true) }
-        }
+        Task { @MainActor [weak self] in self?.startRegionCapture(afterMenuDismissal: true) }
     }
 
     private static func screenContainingMouse() -> NSScreen? {

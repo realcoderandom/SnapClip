@@ -120,6 +120,20 @@ struct SettingsView: View {
 
         SettingsGroup(title: "历史记录") {
             SettingsRow {
+                Text("菜单栏显示最近记录")
+                Spacer()
+                Picker("菜单栏显示最近记录", selection: $settings.menuRecentCount) {
+                    ForEach(AppSettings.menuRecentCountOptions, id: \.self) { count in
+                        Text(count == 0 ? "关闭" : "\(count) 条").tag(count)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 208, alignment: .trailing)
+                .help("关闭后，菜单仍会显示历史总数和快捷键。")
+            }
+            Divider()
+            SettingsRow {
                 SettingsToggle(title: "自动识别新图片", isOn: Binding(
                     get: { settings.clipboardImageOCRMode == .automaticBackground },
                     set: { coordinator.setClipboardImageOCRMode($0 ? .automaticBackground : .manual) }
@@ -147,7 +161,7 @@ struct SettingsView: View {
         let canUndo = coordinator.pendingDeletion?.isClear == true
         return SettingsRow(height: 58) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("未置顶 \(unpinned) 条 · 置顶 \(pinned) 条")
+                Text("未置顶 \(unpinned) 条　置顶 \(pinned) 条")
                 Text(viewModel.diskUsageBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -175,6 +189,7 @@ struct SettingsView: View {
 
     // MARK: - Shortcuts
 
+    @ViewBuilder
     private var hotKeysTab: some View {
         VStack(spacing: 6) {
             HStack {
@@ -197,6 +212,28 @@ struct SettingsView: View {
                 }
             }
         }
+
+        SettingsGroup(title: "截屏时") {
+            Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
+                captureShortcut("单击 / 拖动", "选中高亮区域或自行框选")
+                captureShortcut("按住 ⌥", "悬停时选整窗，框选或调整大小时暂停吸附")
+                captureShortcut("↵", "选中高亮区域，已有选区时复制")
+                captureShortcut("⌘Z", "撤销标注、取消拖动或在重新框选前恢复原选区")
+                captureShortcut("Esc", "取消当前操作、退出工具、返回框选或退出截屏")
+                captureShortcut("1 / 2 / 3 / 4", "矩形、箭头、画笔、打码")
+                captureShortcut("S / P / O", "保存、贴图、识别文字与二维码")
+            }
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func captureShortcut(_ keys: String, _ action: String) -> some View {
+        GridRow {
+            Text(keys).font(.callout.weight(.medium)).fixedSize()
+            Text(action).font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func hotKeyRow(_ action: HotKeyAction) -> some View {
@@ -235,15 +272,17 @@ struct SettingsView: View {
     // MARK: - Permissions
 
     private var permissionsTab: some View {
-        SettingsGroup {
-            permissionRow("截屏", permission: "屏幕录制", symbol: "viewfinder",
-                          granted: coordinator.permissions.screenRecording) {
-                PermissionsManager.requestScreenRecording()
-                coordinator.refreshPermissions()
-                if !coordinator.permissions.screenRecording {
-                    PermissionsManager.openScreenRecordingSettings()
-                }
+        let access = coordinator.screenAccess
+        let openSettings = access.offersSettings
+        let description = openSettings && coordinator.screenSettingsUnavailable
+            ? "系统设置 → 隐私与安全性 → 录屏与系统录音" : "屏幕录制"
+        return SettingsGroup {
+            permissionRow("截屏", permission: description, symbol: "viewfinder",
+                          granted: access.isGranted, actionTitle: openSettings ? "打开系统设置" : "申请权限",
+                          opensSettings: openSettings) {
+                coordinator.resolveScreenAccess(openSettings ? .openSettings : .authorize)
             }
+            .disabled(access.isChecking)
             Divider()
             permissionRow("直接粘贴", permission: "辅助功能", symbol: "doc.on.clipboard",
                           granted: coordinator.permissions.accessibility, action: authorizePaste)
@@ -257,6 +296,7 @@ struct SettingsView: View {
 
     private func permissionRow(
         _ feature: String, permission: String, symbol: String, granted: Bool,
+        actionTitle: String = "前往授权", opensSettings: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         SettingsRow(height: 60) {
@@ -280,11 +320,11 @@ struct SettingsView: View {
             } else {
                 Button(action: action) {
                     HStack(spacing: 4) {
-                        Text("前往授权")
-                        Image(systemName: "arrow.up.right").imageScale(.small)
+                        Text(actionTitle)
+                        if opensSettings { Image(systemName: "arrow.up.right").imageScale(.small) }
                     }
                 }
-                .accessibilityLabel("授权\(permission)")
+                .accessibilityLabel("\(feature)，\(actionTitle)")
             }
         }
     }

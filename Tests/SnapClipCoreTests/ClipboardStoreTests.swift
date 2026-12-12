@@ -14,6 +14,47 @@ struct ClipboardStoreTests {
         return dir
     }
 
+    @Test("Recent items merge pinned and unpinned records by update time without changing history order")
+    func recentItemsByUpdateTime() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipboardStore(storageDirectory: dir, usePagedSummaries: true)
+        func item(_ name: String, updated: TimeInterval, pinned: Bool = false) -> ClipboardItem {
+            ClipboardItem(
+                kind: .text, createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: updated),
+                textContent: name, contentHash: name, isPinned: pinned
+            )
+        }
+        let oldPin = item("old pin", updated: 1, pinned: true)
+        let ordinary = item("ordinary", updated: 2)
+        let tiedPin = item("tied pin", updated: 2, pinned: true)
+        let recentPin = item("recent pin", updated: 3, pinned: true)
+        let latest = item("latest", updated: 4)
+        store.restore([oldPin, ordinary, tiedPin, recentPin, latest])
+
+        #expect(store.recentItems(limit: 0).isEmpty)
+        #expect(store.recentItems(limit: -1).isEmpty)
+        #expect(store.recentItems(limit: 1) == [latest])
+        #expect(store.recentItems(limit: 3) == [latest, recentPin, tiedPin])
+        #expect(store.recentItems(limit: .max) == [latest, recentPin, tiedPin, ordinary, oldPin])
+        #expect(store.items == [recentPin, tiedPin, oldPin, latest, ordinary])
+
+        store.clearUnpinned()
+        #expect(store.recentItems(limit: 5) == [recentPin, tiedPin, oldPin])
+    }
+
+    @Test("Recent items stay empty while loading and include only available records")
+    func recentItemsWhileLoading() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipboardStore(storageDirectory: dir, loadInBackground: true)
+        #expect(store.recentItems(limit: 5).isEmpty)
+        await store.waitForPendingChanges()
+        #expect(store.recentItems(limit: 5).isEmpty)
+        let only = try #require(store.addText("one"))
+        #expect(store.recentItems(limit: 5) == [only])
+    }
+
     @Test("Deduplicates identical text and detects URLs")
     func deduplicationAndLinkDetection() throws {
         let dir = try makeTempDir()

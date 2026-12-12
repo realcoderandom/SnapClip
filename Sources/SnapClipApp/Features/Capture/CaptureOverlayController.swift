@@ -111,13 +111,7 @@ public final class CaptureOverlayController {
         self.snapshot = snapshot
         self.coordinator = coordinator
 
-        let state = CaptureSelectionState()
-        let mouseGlobal = NSEvent.mouseLocation
-        let initialMouseInView = CGPoint(
-            x: mouseGlobal.x - screen.frame.origin.x,
-            y: screen.frame.maxY - mouseGlobal.y
-        )
-        state.hoveredWindow = snapshot.topWindow(at: initialMouseInView)
+        let state = CaptureSelectionState(snapshot: snapshot, viewSize: screen.frame.size)
         self.selectionState = state
         self.previews = CapturePreviewCache(source: snapshot.image, targetSize: screen.frame.size)
 
@@ -178,9 +172,28 @@ public final class CaptureOverlayController {
         rootView.onMouseMoved = { [weak self] topLeftPoint in
             self?.handleMouseMoved(at: topLeftPoint)
         }
+        rootView.onMouseExited = { [weak state] in state?.stopHover() }
 
         panel.onKeyCommand = { [weak self] command in
             self?.handleKeyCommand(command)
+        }
+        panel.onOptionChanged = { [weak state] held in
+            state?.setSnappingBypassed(held)
+        }
+        panel.onOptionReturn = { [weak self] in
+            guard let self, self.selectionState.finalizedRect == nil,
+                  self.selectionState.dragMode == nil else { return }
+            self.handleKeyCommand(.confirm)
+        }
+        panel.observeMenuTracking { [weak self] tracking in
+            guard let self else { return }
+            if tracking {
+                self.suspendCommands()
+                self.selectionState.stopHover()
+            } else {
+                self.activateCommands()
+                self.handleInteractionCursorChanged(nil)
+            }
         }
 
         panel.onKeyStatusChanged = { [weak self] key in
@@ -190,6 +203,7 @@ public final class CaptureOverlayController {
                 self.handleInteractionCursorChanged(nil)
             } else {
                 self.suspendCommands()
+                self.selectionState.stopHover()
                 self.selectionState.cancelDrag()
                 self.rootView.setHoveringToolbar(false)
                 NSCursor.arrow.set()
@@ -205,6 +219,8 @@ public final class CaptureOverlayController {
         // Place frame strictly matching screen.frame (unconstrained above menu bar / notch)
         // and display without activating SnapClip so active apps & fullscreen Spaces never jump.
         panel.setFrame(screen.frame, display: true)
+        selectionState.setSnappingBypassed(NSEvent.modifierFlags.contains(.option))
+        selectionState.updateHover(at: mouseInDisplay)
         panel.orderFrontRegardless()
         panel.makeKey()
         rootView.applyCurrentCursor()
@@ -213,7 +229,7 @@ public final class CaptureOverlayController {
     }
 
     private func activateCommands() {
-        guard panel.isKeyWindow, panel.isVisible, hotKeySession == nil else { return }
+        guard isShown, panel.isKeyWindow, panel.isVisible, !panel.isTrackingMenu, hotKeySession == nil else { return }
         let session = CaptureHotKeySession { [weak self] command in
             self?.handleKeyCommand(command)
         }
@@ -231,6 +247,7 @@ public final class CaptureOverlayController {
         isShown = false
 
         suspendCommands()
+        selectionState.stopHover()
         previews.close()
         exportTask?.cancel()
         exportTask = nil
@@ -239,8 +256,13 @@ public final class CaptureOverlayController {
         NSCursor.arrow.set()
     }
 
+    private var mouseInDisplay: CGPoint {
+        let mouse = NSEvent.mouseLocation
+        return CGPoint(x: mouse.x - screen.frame.minX, y: screen.frame.maxY - mouse.y)
+    }
+
     private func handleMouseMoved(at topLeftPoint: CGPoint) {
-        guard !selectionState.isExporting else { return }
+        guard isShown, panel.isKeyWindow, !panel.isTrackingMenu, !selectionState.isExporting else { return }
         if let finalizedRect = selectionState.finalizedRect {
             guard !selectionState.isManipulatingSelection else { return }
             updateHoverCursor(at: topLeftPoint, in: finalizedRect)
@@ -248,13 +270,7 @@ public final class CaptureOverlayController {
         }
 
         rootView.setContentCursor(.crosshair)
-        guard !selectionState.isDraggingSelection else {
-            return
-        }
-        let matched = snapshot.topWindow(at: topLeftPoint)
-        if selectionState.hoveredWindow?.id != matched?.id {
-            selectionState.hoveredWindow = matched
-        }
+        selectionState.updateHover(at: topLeftPoint)
     }
 
     private func handleInteractionCursorChanged(_ cursor: CaptureOverlayCursor?) {
@@ -265,17 +281,8 @@ public final class CaptureOverlayController {
         }
 
         // Interaction ended: recompute cursor for the current mouse position.
-        let mouseGlobal = NSEvent.mouseLocation
-        let topLeftPoint = CGPoint(
-            x: max(0, min(screen.frame.width, mouseGlobal.x - screen.frame.origin.x)),
-            y: max(0, min(screen.frame.height, screen.frame.maxY - mouseGlobal.y))
-        )
-        if let finalizedRect = selectionState.finalizedRect {
-            updateHoverCursor(at: topLeftPoint, in: finalizedRect)
-        } else {
-            rootView.setContentCursor(.crosshair)
-            selectionState.hoveredWindow = snapshot.topWindow(at: topLeftPoint)
-        }
+        selectionState.setSnappingBypassed(NSEvent.modifierFlags.contains(.option))
+        handleMouseMoved(at: mouseInDisplay)
     }
 
     private func updateHoverCursor(at topLeftPoint: CGPoint, in rect: CGRect) {
@@ -298,7 +305,7 @@ public final class CaptureOverlayController {
     }
 
     private func handleKeyCommand(_ command: CaptureKeyCommand) {
-        guard isShown, panel.isKeyWindow, panel.isVisible else { return }
+        guard isShown, panel.isKeyWindow, panel.isVisible, !panel.isTrackingMenu else { return }
         if selectionState.isExporting {
             if case .escape = command, let exportTask {
                 exportTask.cancel()
@@ -316,9 +323,8 @@ public final class CaptureOverlayController {
             }
 
         case .confirm:
-            if selectionState.finalizedRect == nil, selectionState.dragMode == nil,
-               let window = selectionState.hoveredWindow {
-                selectionState.selectWindow(window)
+            if selectionState.finalizedRect == nil, selectionState.dragMode == nil {
+                selectionState.lockHover(at: mouseInDisplay)
                 handleInteractionCursorChanged(nil)
             } else {
                 requestAction(.copy)
@@ -388,6 +394,44 @@ public final class CaptureOverlayController {
 private final class OverlayPanel: NSPanel {
     var onKeyCommand: ((CaptureKeyCommand) -> Void)?
     var onKeyStatusChanged: ((Bool) -> Void)?
+    var onOptionChanged: ((Bool) -> Void)?
+    var onOptionReturn: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        // A modifier can predate the overlay (the capture shortcut uses Option).
+        // Also handle flagsChanged during a stationary drag, before SwiftUI commits it.
+        switch event.type {
+        case .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown:
+            if !isTrackingMenu { onOptionChanged?(event.modifierFlags.contains(.option)) }
+        default: break
+        }
+        super.sendEvent(event)
+    }
+
+    // Native menus can track without making the overlay resign key. Let the
+    // menu own Return and Escape until the matching menu finishes tracking.
+    private weak var trackingMenu: NSMenu?
+    private var onMenuTrackingChanged: ((Bool) -> Void)?
+    var isTrackingMenu: Bool { trackingMenu != nil }
+
+    func observeMenuTracking(_ changed: @escaping (Bool) -> Void) {
+        onMenuTrackingChanged = changed
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(menuBegan), name: NSMenu.didBeginTrackingNotification, object: nil)
+        center.addObserver(self, selector: #selector(menuEnded), name: NSMenu.didEndTrackingNotification, object: nil)
+    }
+
+    @objc private func menuBegan(_ notification: Notification) {
+        guard isKeyWindow, isVisible, !isTrackingMenu, let menu = notification.object as? NSMenu else { return }
+        trackingMenu = menu
+        onMenuTrackingChanged?(true)
+    }
+
+    @objc private func menuEnded(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu, menu === trackingMenu else { return }
+        trackingMenu = nil
+        onMenuTrackingChanged?(false)
+    }
 
     override func becomeKey() {
         super.becomeKey()
@@ -425,6 +469,12 @@ private final class OverlayPanel: NSPanel {
     }
 
     override func keyDown(with event: NSEvent) {
+        // Option is local to the picker. Leave global capture shortcuts unchanged.
+        if !isTrackingMenu, HotKeyBinding.carbonModifiers(from: event.modifierFlags) == UInt32(optionKey),
+           event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter {
+            if !event.isARepeat { onOptionReturn?() }
+            return
+        }
         if !dispatchShortcut(event) { super.keyDown(with: event) }
     }
 }
@@ -438,6 +488,7 @@ private final class CaptureOverlayRootView: NSView {
     private var contentCursor: CaptureOverlayCursor = .crosshair
 
     var onMouseMoved: ((CGPoint) -> Void)?
+    var onMouseExited: (() -> Void)?
 
     init(frame: NSRect, backdropImage: CGImage, backingScaleFactor: CGFloat) {
         super.init(frame: frame)
@@ -501,7 +552,7 @@ private final class CaptureOverlayRootView: NSView {
         }
         let area = NSTrackingArea(
             rect: .zero,
-            options: [.mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -516,6 +567,14 @@ private final class CaptureOverlayRootView: NSView {
             y: max(0, min(bounds.height, bounds.height - pointInView.y))
         )
         onMouseMoved?(topLeftPoint)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onMouseExited?()
     }
 
     override func cursorUpdate(with event: NSEvent) {

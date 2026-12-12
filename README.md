@@ -21,6 +21,8 @@
 ## Core Workflow
 
 1. **Clipboard History (`⌥⇧V`)**
+   - The menu bar shows the five most recent copies by default, regardless of pin status. Hover or pause on a row with the arrow keys to preview its contents, source, and copy time. Link previews omit credentials, queries, and fragments. Click or press Return to copy the full text, link, or image without pasting.
+   - Choose 3, 5, or 8 under **Preferences → General → History**. Select **Off** to hide menu summaries and previews when sharing your screen.
    - Low-overhead `NSPasteboard` monitoring that automatically ignores concealed/transient entries from password managers (such as 1Password).
    - Persistent SQLite storage with **FTS5 trigram full-text search**, content-hash deduplication, pinning/favorites, category filtering, direct paste or copy, and undoable deletion (`⌘Z`).
    - **Smart semantic recognition** for copied text: HEX/RGB color swatches, email addresses, phone numbers, local file paths (reveal in Finder), and code snippets.
@@ -29,7 +31,9 @@
 
 2. **Smart Screenshot & Annotation (`⌥⇧A`)**
    - Powered by `ScreenCaptureKit` (`SCScreenshotManager`) to freeze the active display cleanly.
-   - **Auto-detects windows under the cursor** (single-click to snap & lock) or drag for freeform selection, with live app name & pixel dimension HUD, drag-to-move, and 8-handle resizing.
+   - **Hover to select a window, pane, card, or image.** SnapClip checks visible edges in the frozen screenshot and falls back to the enclosing region or window when boundaries are unclear. Click or press Return to lock the highlighted area. Drag to draw your own selection.
+   - See the app name and pixel dimensions, then move the selection or resize it with eight handles.
+   - Dragging a new selection or resizing it snaps the moving edges to nearby image boundaries and shows dashed guides. Moving the selection and drawing annotations stay free.
    - **Built-in vector annotations & privacy redaction**:
      - Rectangle (`1`), Arrow (`2`), Freehand pen (`3`), Mosaic pixelate & Gaussian blur brush (`4`), Undo (`⌘Z`).
      - 5 high-contrast colors (Red, Yellow, Blue, Green, White) and 3 stroke/brush sizes.
@@ -58,11 +62,14 @@
 
 ### Screenshot Overlay
 
+Open **Preferences → Shortcuts** for the capture controls. Once per capture, hovering over a detected region briefly shows an Option-key hint beside its dimensions. When reselecting, press `⌘Z` to restore the previous selection and annotations before confirming a new selection.
+
 | Shortcut | Action |
 | --- | --- |
 | `1` / `2` / `3` / `4` | Toggle Rectangle / Arrow / Freehand / Mosaic & Blur tool |
+| Hold `⌥` | Hover to select the entire window, or temporarily disable edge snapping while dragging or resizing |
 | `⌘Z` | Cancel the current drag, restore the previous selection before reselecting, or undo the last stroke |
-| `↵` | Lock the hovered window or copy an existing selection |
+| `↵` | Lock the highlighted region or window, or copy an existing selection |
 | `P` | Pin selection to screen |
 | `O` | Run on-device OCR / QR recognition |
 | `S` | Save selection as PNG |
@@ -170,8 +177,7 @@ make xcode
 
 ## Permissions & Code Signing
 
-- **Screen Recording** (for capturing a window or selected area):
-  Go to **System Settings → Privacy & Security → Screen & System Audio Recording** and allow `SnapClip`.
+- **Screen Recording** allows SnapClip to capture a window or selected area. macOS handles the initial permission prompt. If access is still unavailable, open Screen Recording settings from the SnapClip menu or go to **Preferences → Permissions**. After enabling SnapClip, follow any system instructions and trigger capture again.
 - **Accessibility** (optional, for direct paste):
   Go to **System Settings → Privacy & Security → Accessibility** and allow `SnapClip`. Without it, SnapClip gracefully falls back to copying to the clipboard.
 - **Code Signing Tip**:

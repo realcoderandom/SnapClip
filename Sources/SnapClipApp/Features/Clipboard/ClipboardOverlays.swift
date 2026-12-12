@@ -103,25 +103,25 @@ struct ClipboardQuickLookOverlay: View {
         switch item.kind {
         case .image:
             if let w = item.imageWidth, let h = item.imageHeight {
-                return "图片预览 · \(w) × \(h)"
+                return "图片预览　\(w) × \(h)"
             }
             return "图片预览"
         case .link:
             return "链接预览"
         case .text:
             switch trait {
-            case .color(let c): return "颜色预览 · \(c.hexString)"
+            case .color(let c): return "颜色预览　\(c.hexString)"
             case .code: return "代码预览"
             default:
                 let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
-                return "全文预览 · \(count) 字"
+                return "全文预览　\(count) 字"
             }
         }
     }
 
     private var sourceSummary: String {
         if let app = item.sourceAppName, !app.isEmpty {
-            return "\(app) · \(relativeTime)"
+            return "\(app)　\(relativeTime)"
         }
         return relativeTime
     }

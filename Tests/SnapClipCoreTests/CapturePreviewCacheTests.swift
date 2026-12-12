@@ -142,6 +142,39 @@ struct CapturePreviewCacheTests {
         #expect(calls.modes == [.pixelate, .gaussian, .gaussian])
     }
 
+    @Test("A failed preview follows the active mode or an existing stroke, never an unused effect")
+    func failureFeedback() async throws {
+        let cache = try makeCache { mode, image, _ in mode == .pixelate ? nil : image }
+        defer { cache.close() }
+        let state = CaptureSelectionState()
+        let screen = CGSize(width: 360, height: 430)
+        state.selectWindow(CapturedWindowInfo(
+            id: 1, frameInDisplay: CGRect(origin: .zero, size: screen), ownerName: "Test"
+        ))
+        state.toggleTool(.redact)
+        cache.ensure(.pixelate)
+        try await waitFor { cache.failed(.pixelate) }
+        #expect(state.failedPreview(in: cache) == .pixelate)
+        state.selectedBlurMode = .gaussian
+        #expect(state.failedPreview(in: cache) == nil)
+        state.selectedBlurMode = .pixelate
+        let end = CGPoint(x: 150, y: 160)
+        state.dragChanged(startLocation: CGPoint(x: 60, y: 50), location: end, in: screen)
+        #expect(state.failedPreview(in: cache) == nil)
+        state.endDrag(location: end, in: screen)
+        state.selectedBlurMode = .gaussian
+        #expect(state.failedPreview(in: cache) == .pixelate)
+        state.exportingAction = .copy
+        #expect(state.failedPreview(in: cache) == nil)
+        state.exportingAction = nil
+        state.beginReselection()
+        #expect(state.failedPreview(in: cache) == nil)
+        #expect(state.undoLastAnnotation())
+        #expect(state.failedPreview(in: cache) == .pixelate)
+        #expect(state.undoLastAnnotation())
+        #expect(state.failedPreview(in: cache) == nil)
+    }
+
     @Test("Closing cancels the renderer itself and discards its result and queued requests")
     func cancellation() async throws {
         let calls = Calls()
