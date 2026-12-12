@@ -1,23 +1,8 @@
 import AppKit
 import Carbon
 import CoreGraphics
-import Observation
 import SnapClipCore
 import SwiftUI
-
-public enum CaptureAction: Sendable {
-    case copy
-    case pin
-    case ocr
-    case save
-}
-
-enum CaptureSelectionDragMode: Equatable {
-    case creating(start: CGPoint, current: CGPoint)
-    case moving(initialRect: CGRect, start: CGPoint)
-    case resizing(handle: CaptureResizeHandle, initialRect: CGRect)
-    case annotating
-}
 
 enum CaptureOverlayCursor: Equatable {
     case crosshair
@@ -25,9 +10,31 @@ enum CaptureOverlayCursor: Equatable {
     case openHand
     case closedHand
     case resize(CaptureResizeHandle)
+    case unavailable
+    case brush(CaptureStrokeSize)
 
-    var nsCursor: NSCursor {
+    @MainActor private static let brushes = Dictionary(uniqueKeysWithValues: CaptureStrokeSize.allCases.map { size in
+        let diameter = size.redactBrushWidth
+        let side = diameter + 4
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            NSColor.black.setStroke()
+            ring.lineWidth = 3
+            ring.stroke()
+            NSColor.white.setStroke()
+            ring.lineWidth = 1.5
+            ring.stroke()
+            return true
+        }
+        return (size, NSCursor(image: image, hotSpot: NSPoint(x: side / 2, y: side / 2)))
+    })
+
+    @MainActor var nsCursor: NSCursor {
         switch self {
+        case .unavailable:
+            return .operationNotAllowed
+        case .brush(let size):
+            return Self.brushes[size] ?? .crosshair
         case .crosshair:
             return .crosshair
         case .arrow:
@@ -74,137 +81,25 @@ enum CaptureOverlayCursor: Equatable {
 }
 
 @MainActor
-@Observable
-final class CaptureSelectionState {
-    var hoveredWindow: CapturedWindowInfo?
-    var pendingDragStart: CGPoint?
-    var dragMode: CaptureSelectionDragMode?
-    var finalizedRect: CGRect?
-    var finalizedLabel: String?
-
-    var activeTool: CaptureAnnotationTool?
-    var selectedColor: CaptureAnnotationColor = .red
-    var selectedStrokeSize: CaptureStrokeSize = .medium
-    var selectedBlurMode: CaptureBlurMode = .pixelate
-    var annotations: [CaptureAnnotation] = []
-    var draftAnnotation: CaptureAnnotation?
-
-    var pixelatedPreviewImage: CGImage?
-    var blurredPreviewImage: CGImage?
-
-    var isDraggingSelection: Bool {
-        if case .creating = dragMode { return true }
-        return false
+enum CaptureStartupEscape {
+    static func install(_ action: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let session = CaptureHotKeySession { _ in action() }
+        session.activate(escapeOnly: true)
+        return { session.invalidate() }
     }
-
-    var isManipulatingSelection: Bool {
-        switch dragMode {
-        case .moving, .resizing, .annotating:
-            return true
-        case .creating, .none:
-            return false
-        }
-    }
-
-    var allAnnotationsForRendering: [CaptureAnnotation] {
-        if let draftAnnotation {
-            return annotations + [draftAnnotation]
-        }
-        return annotations
-    }
-
-    var activeRect: CGRect? {
-        if let finalizedRect { return finalizedRect }
-        if case let .creating(start, current) = dragMode {
-            return CGRect(
-                x: min(start.x, current.x),
-                y: min(start.y, current.y),
-                width: abs(current.x - start.x),
-                height: abs(current.y - start.y)
-            )
-        }
-        return hoveredWindow?.frameInDisplay
-    }
-
-    var isPreviewingWindow: Bool {
-        finalizedRect == nil && dragMode == nil && hoveredWindow != nil
-    }
-
-    func toggleTool(_ tool: CaptureAnnotationTool) {
-        if activeTool == tool {
-            activeTool = nil
-        } else {
-            activeTool = tool
-        }
-        draftAnnotation = nil
-    }
-
-    @discardableResult
-    func undoLastAnnotation() -> Bool {
-        if draftAnnotation != nil {
-            draftAnnotation = nil
-            if case .annotating = dragMode {
-                dragMode = nil
-            }
-            return true
-        }
-        guard !annotations.isEmpty else { return false }
-        annotations.removeLast()
-        return true
-    }
-
-    func clearSelection() {
-        finalizedRect = nil
-        finalizedLabel = nil
-        pendingDragStart = nil
-        dragMode = nil
-        activeTool = nil
-        annotations.removeAll()
-        draftAnnotation = nil
-    }
-
-    /// Returns true if an active state was stepped back / cleared; false if overlay should dismiss.
-    func handleEscape() -> Bool {
-        if draftAnnotation != nil {
-            draftAnnotation = nil
-            if case .annotating = dragMode {
-                dragMode = nil
-            }
-            return true
-        }
-        if activeTool != nil {
-            activeTool = nil
-            return true
-        }
-        if finalizedRect != nil || dragMode != nil {
-            clearSelection()
-            return true
-        }
-        return false
-    }
-}
-
-private enum CaptureKeyCommand {
-    case escape
-    case confirm
-    case pin
-    case ocr
-    case save
-    case undo
-    case tool(CaptureAnnotationTool)
 }
 
 @MainActor
 public final class CaptureOverlayController {
-    private let screen: NSScreen
+    let screen: NSScreen
     private let snapshot: DisplayCaptureSnapshot
     private unowned let coordinator: AppCoordinator
     private let panel: OverlayPanel
     private let rootView: CaptureOverlayRootView
     private let selectionState: CaptureSelectionState
     private var hotKeySession: CaptureHotKeySession?
-    private var pixelatePreviewTask: Task<Void, Never>?
-    private var blurPreviewTask: Task<Void, Never>?
+    private let previews: CapturePreviewCache
+    private var exportTask: Task<Void, Never>?
     private var isShown = false
 
     public init(
@@ -224,6 +119,7 @@ public final class CaptureOverlayController {
         )
         state.hoveredWindow = snapshot.topWindow(at: initialMouseInView)
         self.selectionState = state
+        self.previews = CapturePreviewCache(source: snapshot.image, targetSize: screen.frame.size)
 
         let panel = OverlayPanel(
             contentRect: screen.frame,
@@ -256,8 +152,9 @@ public final class CaptureOverlayController {
             snapshot: snapshot,
             screenSize: screen.frame.size,
             state: state,
-            onAction: { [weak self] action, selectionRect in
-                self?.completeSelection(action: action, selectionRect: selectionRect)
+            previews: previews,
+            onAction: { [weak self] action in
+                self?.requestAction(action)
             },
             onCancel: { [weak coordinator] in
                 coordinator?.finishCaptureOverlay()
@@ -267,9 +164,6 @@ public final class CaptureOverlayController {
             },
             onInteractionCursorChanged: { [weak self] cursor in
                 self?.handleInteractionCursorChanged(cursor)
-            },
-            onEnsureBlurPreview: { [weak self] mode in
-                self?.ensureBlurPreviewImage(for: mode)
             }
         )
 
@@ -289,6 +183,18 @@ public final class CaptureOverlayController {
             self?.handleKeyCommand(command)
         }
 
+        panel.onKeyStatusChanged = { [weak self] key in
+            guard let self, self.isShown else { return }
+            if key {
+                self.activateCommands()
+                self.handleInteractionCursorChanged(nil)
+            } else {
+                self.suspendCommands()
+                self.selectionState.cancelDrag()
+                self.rootView.setHoveringToolbar(false)
+                NSCursor.arrow.set()
+            }
+        }
         panel.contentView = rootView
     }
 
@@ -303,6 +209,11 @@ public final class CaptureOverlayController {
         panel.makeKey()
         rootView.applyCurrentCursor()
 
+        activateCommands()
+    }
+
+    private func activateCommands() {
+        guard panel.isKeyWindow, panel.isVisible, hotKeySession == nil else { return }
         let session = CaptureHotKeySession { [weak self] command in
             self?.handleKeyCommand(command)
         }
@@ -310,24 +221,26 @@ public final class CaptureOverlayController {
         hotKeySession = session
     }
 
+    private func suspendCommands() {
+        hotKeySession?.invalidate()
+        hotKeySession = nil
+    }
+
     public func close() {
         guard isShown else { return }
         isShown = false
 
-        hotKeySession?.invalidate()
-        hotKeySession = nil
-        pixelatePreviewTask?.cancel()
-        pixelatePreviewTask = nil
-        blurPreviewTask?.cancel()
-        blurPreviewTask = nil
-        selectionState.pixelatedPreviewImage = nil
-        selectionState.blurredPreviewImage = nil
+        suspendCommands()
+        previews.close()
+        exportTask?.cancel()
+        exportTask = nil
         rootView.setHoveringToolbar(false)
         panel.orderOut(nil)
         NSCursor.arrow.set()
     }
 
     private func handleMouseMoved(at topLeftPoint: CGPoint) {
+        guard !selectionState.isExporting else { return }
         if let finalizedRect = selectionState.finalizedRect {
             guard !selectionState.isManipulatingSelection else { return }
             updateHoverCursor(at: topLeftPoint, in: finalizedRect)
@@ -346,6 +259,7 @@ public final class CaptureOverlayController {
 
     private func handleInteractionCursorChanged(_ cursor: CaptureOverlayCursor?) {
         if let cursor {
+            rootView.setHoveringToolbar(false)
             rootView.setContentCursor(cursor)
             return
         }
@@ -366,7 +280,11 @@ public final class CaptureOverlayController {
 
     private func updateHoverCursor(at topLeftPoint: CGPoint, in rect: CGRect) {
         if selectionState.activeTool != nil {
-            rootView.setContentCursor(.crosshair)
+            if !selectionState.canBeginAnnotation(at: topLeftPoint) {
+                rootView.setContentCursor(.unavailable)
+            } else {
+                rootView.setContentCursor(selectionState.activeTool == .redact ? .brush(selectionState.selectedBrushSize) : .crosshair)
+            }
             return
         }
         switch CaptureSelectionGeometry.hitTest(point: topLeftPoint, in: rect) {
@@ -379,51 +297,15 @@ public final class CaptureOverlayController {
         }
     }
 
-    private func ensureBlurPreviewImage(for mode: CaptureBlurMode) {
-        let sourceImage = snapshot.image
-        let targetSize = screen.frame.size
-
-        switch mode {
-        case .pixelate:
-            guard selectionState.pixelatedPreviewImage == nil, pixelatePreviewTask == nil else { return }
-            let blockSize = max(4, Int(CaptureAnnotationRenderer.defaultBlockPoints.rounded()))
-            pixelatePreviewTask = Task { [weak self] in
-                let image = await Task.detached(priority: .userInitiated) {
-                    autoreleasepool {
-                        CaptureAnnotationRenderer.makePixelatedImage(
-                            from: sourceImage,
-                            blockSizePixels: blockSize,
-                            targetSize: targetSize
-                        )
-                    }
-                }.value
-                guard !Task.isCancelled, let self, self.isShown else { return }
-                self.selectionState.pixelatedPreviewImage = image
-                self.pixelatePreviewTask = nil
-            }
-
-        case .gaussian:
-            guard selectionState.blurredPreviewImage == nil, blurPreviewTask == nil else { return }
-            let radius = CaptureAnnotationRenderer.defaultBlurRadiusPoints
-            blurPreviewTask = Task { [weak self] in
-                let image = await Task.detached(priority: .userInitiated) {
-                    autoreleasepool {
-                        CaptureAnnotationRenderer.makeBlurredImage(
-                            from: sourceImage,
-                            radiusPixels: radius,
-                            targetSize: targetSize
-                        )
-                    }
-                }.value
-                guard !Task.isCancelled, let self, self.isShown else { return }
-                self.selectionState.blurredPreviewImage = image
-                self.blurPreviewTask = nil
-            }
-        }
-    }
-
     private func handleKeyCommand(_ command: CaptureKeyCommand) {
-        guard isShown else { return }
+        guard isShown, panel.isKeyWindow, panel.isVisible else { return }
+        if selectionState.isExporting {
+            if case .escape = command, let exportTask {
+                exportTask.cancel()
+                resumeEditing(nil)
+            }
+            return
+        }
 
         switch command {
         case .escape:
@@ -434,62 +316,70 @@ public final class CaptureOverlayController {
             }
 
         case .confirm:
-            if let rect = selectionState.finalizedRect {
-                completeSelection(action: .copy, selectionRect: rect)
-            } else if let window = selectionState.hoveredWindow {
-                selectionState.finalizedRect = window.frameInDisplay
-                selectionState.finalizedLabel = window.ownerName
+            if selectionState.finalizedRect == nil, selectionState.dragMode == nil,
+               let window = selectionState.hoveredWindow {
+                selectionState.selectWindow(window)
                 handleInteractionCursorChanged(nil)
+            } else {
+                requestAction(.copy)
             }
-
-        case .pin:
-            if let rect = selectionState.finalizedRect {
-                completeSelection(action: .pin, selectionRect: rect)
-            }
-
-        case .ocr:
-            if let rect = selectionState.finalizedRect {
-                completeSelection(action: .ocr, selectionRect: rect)
-            }
-
-        case .save:
-            if let rect = selectionState.finalizedRect {
-                completeSelection(action: .save, selectionRect: rect)
-            }
-
+        case .pin: requestAction(.pin)
+        case .ocr: requestAction(.ocr)
+        case .save: requestAction(.save)
         case .undo:
             _ = selectionState.undoLastAnnotation()
+            handleInteractionCursorChanged(nil)
 
         case .tool(let tool):
             guard selectionState.finalizedRect != nil else { return }
             selectionState.toggleTool(tool)
             if selectionState.activeTool == .redact {
-                ensureBlurPreviewImage(for: selectionState.selectedBlurMode)
+                previews.ensure(selectionState.selectedBlurMode)
             }
             handleInteractionCursorChanged(nil)
         }
     }
 
-    private func completeSelection(action: CaptureAction, selectionRect: CGRect) {
-        guard let cropped = try? CaptureAnnotationRenderer.render(
-            displayImage: snapshot.image,
-            selectionRectInView: selectionRect,
-            viewSize: screen.frame.size,
-            annotations: selectionState.annotations
-        ) else {
-            coordinator.finishCaptureOverlay()
-            return
-        }
-
-        // Convert SwiftUI top-left rect into AppKit bottom-left screen coordinates for seamless pinning.
-        let screenRect = CGRect(
-            x: screen.frame.origin.x + selectionRect.origin.x,
-            y: screen.frame.origin.y + (screen.frame.height - selectionRect.origin.y - selectionRect.height),
-            width: selectionRect.width,
-            height: selectionRect.height
+    private func requestAction(_ action: CaptureAction) {
+        guard isShown, let selectionRect = selectionState.requestAction(action) else { return }
+        selectionState.exportingAction = action
+        selectionState.feedback = nil
+        let ticket = action == .copy ? coordinator.monitor.beginCopy() : nil
+        let request = CaptureExportRequest(
+            action: action, displayImage: snapshot.image, screenFrame: screen.frame,
+            selection: selectionRect, annotations: selectionState.annotations
         )
+        exportTask = Task { [weak self] in
+            do {
+                let output = try await request.prepare()
+                guard !Task.isCancelled, let self, self.isShown else { return }
+                self.exportTask = nil
+                if case .save = output {
+                    self.suspendCommands()
+                    self.panel.orderOut(nil)
+                    NSCursor.arrow.set()
+                }
+                self.coordinator.deliverCapture(output, from: self, ticket: ticket) { [weak self] message in
+                    self?.resumeEditing(message)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.resumeEditing(error.localizedDescription)
+            }
+        }
+    }
 
-        coordinator.handleCapturedImage(cropped, action: action, screenRect: screenRect)
+    private func resumeEditing(_ message: String?) {
+        guard isShown else { return }
+        exportTask = nil
+        selectionState.exportingAction = nil
+        selectionState.feedback = message
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+            panel.makeKey()
+            activateCommands()
+        }
+        handleInteractionCursorChanged(nil)
     }
 }
 
@@ -497,6 +387,17 @@ public final class CaptureOverlayController {
 
 private final class OverlayPanel: NSPanel {
     var onKeyCommand: ((CaptureKeyCommand) -> Void)?
+    var onKeyStatusChanged: ((Bool) -> Void)?
+
+    override func becomeKey() {
+        super.becomeKey()
+        onKeyStatusChanged?(true)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        onKeyStatusChanged?(false)
+    }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -510,38 +411,21 @@ private final class OverlayPanel: NSPanel {
         onKeyCommand?(.escape)
     }
 
-    override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z" {
-            onKeyCommand?(.undo)
-            return
-        }
+    private func dispatchShortcut(_ event: NSEvent) -> Bool {
+        guard let command = CaptureKeyCommand.match(
+            keyCode: Int(event.keyCode), modifiers: HotKeyBinding.carbonModifiers(from: event.modifierFlags)
+        ) else { return false }
+        if !event.isARepeat { onKeyCommand?(command) }
+        return true
+    }
 
-        switch event.keyCode {
-        case UInt16(kVK_Escape):
-            onKeyCommand?(.escape)
-        case UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter):
-            onKeyCommand?(.confirm)
-        default:
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "p":
-                onKeyCommand?(.pin)
-            case "o":
-                onKeyCommand?(.ocr)
-            case "s":
-                onKeyCommand?(.save)
-            case "1":
-                onKeyCommand?(.tool(.rectangle))
-            case "2":
-                onKeyCommand?(.tool(.arrow))
-            case "3":
-                onKeyCommand?(.tool(.freehand))
-            case "4":
-                onKeyCommand?(.tool(.redact))
-            default:
-                super.keyDown(with: event)
-            }
-        }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command), dispatchShortcut(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !dispatchShortcut(event) { super.keyDown(with: event) }
     }
 }
 
@@ -626,7 +510,6 @@ private final class CaptureOverlayRootView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        applyCurrentCursor()
         let pointInView = convert(event.locationInWindow, from: nil)
         let topLeftPoint = CGPoint(
             x: max(0, min(bounds.width, pointInView.x)),
@@ -667,27 +550,21 @@ private final class CaptureHotKeySession {
     }
 
     private let handles = HandleBox()
-    private let onCommand: (CaptureKeyCommand) -> Void
+    private let onCommand: @MainActor (CaptureKeyCommand) -> Void
     private var commandMap: [UInt32: CaptureKeyCommand] = [:]
-    private var nextID: UInt32 = 1
+    private var pressed: Set<UInt32> = []
+    private static var nextID: UInt32 = 1
 
-    init(onCommand: @escaping (CaptureKeyCommand) -> Void) {
+    init(onCommand: @escaping @MainActor (CaptureKeyCommand) -> Void) {
         self.onCommand = onCommand
     }
 
-    func activate() {
+    func activate(escapeOnly: Bool = false) {
         installEventHandler()
-        register(keyCode: UInt32(kVK_Escape), modifiers: 0, command: .escape)
-        register(keyCode: UInt32(kVK_Return), modifiers: 0, command: .confirm)
-        register(keyCode: UInt32(kVK_ANSI_KeypadEnter), modifiers: 0, command: .confirm)
-        register(keyCode: UInt32(kVK_ANSI_P), modifiers: 0, command: .pin)
-        register(keyCode: UInt32(kVK_ANSI_O), modifiers: 0, command: .ocr)
-        register(keyCode: UInt32(kVK_ANSI_S), modifiers: 0, command: .save)
-        register(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(cmdKey), command: .undo)
-        register(keyCode: UInt32(kVK_ANSI_1), modifiers: 0, command: .tool(.rectangle))
-        register(keyCode: UInt32(kVK_ANSI_2), modifiers: 0, command: .tool(.arrow))
-        register(keyCode: UInt32(kVK_ANSI_3), modifiers: 0, command: .tool(.freehand))
-        register(keyCode: UInt32(kVK_ANSI_4), modifiers: 0, command: .tool(.redact))
+        guard handles.eventHandlerRef != nil else { return }
+        for binding in CaptureKeyCommand.bindings where !escapeOnly || binding.command == .escape {
+            register(keyCode: UInt32(binding.keyCode), modifiers: binding.modifiers, command: binding.command)
+        }
     }
 
     func invalidate() {
@@ -696,6 +573,7 @@ private final class CaptureHotKeySession {
         }
         handles.hotKeyRefs.removeAll()
         commandMap.removeAll()
+        pressed.removeAll()
         if let handler = handles.eventHandlerRef {
             RemoveEventHandler(handler)
             handles.eventHandlerRef = nil
@@ -703,8 +581,9 @@ private final class CaptureHotKeySession {
     }
 
     private func register(keyCode: UInt32, modifiers: UInt32, command: CaptureKeyCommand) {
-        let id = nextID
-        nextID += 1
+        // An event queued by a previous overlay must never match a new session.
+        let id = Self.nextID
+        Self.nextID &+= 1
 
         var ref: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
@@ -723,10 +602,9 @@ private final class CaptureHotKeySession {
     }
 
     private func installEventHandler() {
-        var eventSpec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        let events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         let callback: EventHandlerUPP = { _, eventRef, userData -> OSStatus in
@@ -747,8 +625,9 @@ private final class CaptureHotKeySession {
 
             let session = Unmanaged<CaptureHotKeySession>.fromOpaque(userData).takeUnretainedValue()
             let id = hotKeyID.id
-            Task { @MainActor in
-                session.handleHotKey(id: id)
+            let down = GetEventKind(eventRef) == UInt32(kEventHotKeyPressed)
+            DispatchQueue.main.async {
+                session.handleHotKey(id: id, down: down)
             }
             return noErr
         }
@@ -756,15 +635,16 @@ private final class CaptureHotKeySession {
         InstallEventHandler(
             GetApplicationEventTarget(),
             callback,
-            1,
-            &eventSpec,
+            events.count,
+            events,
             selfPtr,
             &handles.eventHandlerRef
         )
     }
 
-    private func handleHotKey(id: UInt32) {
-        guard let command = commandMap[id] else { return }
+    private func handleHotKey(id: UInt32, down: Bool) {
+        guard down else { pressed.remove(id); return }
+        guard let command = commandMap[id], pressed.insert(id).inserted else { return }
         onCommand(command)
     }
 }

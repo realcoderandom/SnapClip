@@ -12,9 +12,11 @@ public enum ClipboardInlineOCRState: Equatable, Sendable {
 }
 
 public struct PendingClipboardDeletion {
-    public let items: [ClipboardItem]
-    public let message: String
-    let finalizeTask: Task<Void, Never>
+    let batch: ClipboardDeletionBatch
+    var isClear: Bool { batch.isClear }
+    public var message: String {
+        isClear ? "已清空 \(batch.count) 条未置顶记录" : "已删除 \(batch.count) 条"
+    }
 }
 
 @MainActor
@@ -31,16 +33,26 @@ public final class AppCoordinator {
     public private(set) var lastStatusMessage: String?
     public private(set) var inlineOCRStates: [UUID: ClipboardInlineOCRState] = [:]
     /// Bumped whenever a deletion is registered, undone or finalised.
-    public private(set) var clipboardDeletionToken: Int = 0
+    public var clipboardDeletionToken: Int { deletions.revision }
+    public var clipboardUndoToken: Int { deletions.undoToken }
+    public var isUndoingDeletion: Bool { deletions.isUndoing }
+    public var canUndoClipboardDeletion: Bool { deletions.canUndo }
+    public var pendingDeletion: PendingClipboardDeletion? {
+        deletions.pending.map { PendingClipboardDeletion(batch: $0) }
+    }
+    var pendingRemovalCount: Int { deletions.pendingRemovalCount }
     /// Bumped when text is copied without closing the panel (e.g. OCR text, QR payload).
     public private(set) var clipboardFeedbackToken: Int = 0
-    public private(set) var pendingDeletion: PendingClipboardDeletion?
+    private(set) var permissions = PermissionStatus(screenRecording: false, accessibility: false)
+    private let deletions: ClipboardDeletionSession
 
-    private static let undoWindow: Duration = .seconds(8)
-
+    @ObservationIgnored private var clipboardTransfer: Task<Void, Never>?
     private var clipboardPanelController: ClipboardPanelController?
     private var captureOverlayController: CaptureOverlayController?
-    private var isStartingCapture = false
+    @ObservationIgnored private var captureSession: CaptureDisplaySession?
+    @ObservationIgnored var dismissStatusMenuForCapture: (@MainActor () -> Void)?
+    @ObservationIgnored private var isStopping = false
+    var isCapturing: Bool { captureSession != nil }
     private var visionPanelController: VisionResultPanelController?
     private var settingsWindowController: SettingsWindowController?
     private var backgroundVisionIndexer: ClipboardVisionIndexer?
@@ -48,7 +60,7 @@ public final class AppCoordinator {
 
     public init() {
         let settings = AppSettings()
-        let store = ClipboardStore(maxItems: settings.maxHistoryCount)
+        let store = ClipboardStore(maxItems: settings.maxHistoryCount, loadInBackground: true, usePagedSummaries: true)
         let monitor = ClipboardMonitor(store: store, settings: settings)
         let captureService = ScreenCaptureService()
         let visionService = VisionRecognitionService()
@@ -57,6 +69,7 @@ public final class AppCoordinator {
 
         self.settings = settings
         self.store = store
+        self.deletions = ClipboardDeletionSession(store: store)
         self.monitor = monitor
         self.captureService = captureService
         self.visionService = visionService
@@ -68,7 +81,7 @@ public final class AppCoordinator {
             onComplete: { [weak self] itemID, result in
                 guard let self else { return }
                 let trimmedText = result.fullText.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.store.updateVisionMetadata(
+                self.store.enqueueVisionMetadata(
                     id: itemID,
                     ocrText: trimmedText.isEmpty ? nil : result.fullText,
                     qrCodes: result.barcodes.map(\.payload)
@@ -84,11 +97,13 @@ public final class AppCoordinator {
         hotKeyManager.registerDefaults(from: settings)
     }
 
-    public func stop() {
+    public func stop() async {
+        isStopping = true
+        finishCaptureOverlay()
+        visionPanelController?.hide()
+        StatusHUDController.shared.hide()
         clipboardPanelController?.hide()
         clipboardPanelController?.releaseCachedResourcesImmediately()
-        finalizePendingDeletion()
-        store.performDatabaseMaintenance(truncateWAL: true)
         settingsWindowController?.close()
         settingsWindowController = nil
         monitor.stop()
@@ -98,6 +113,7 @@ public final class AppCoordinator {
             task.cancel()
         }
         activeInlineOCRTasks.removeAll()
+        await deletions.finish()
     }
 
     public func setClipboardImageOCRMode(_ mode: ClipboardImageOCRMode) {
@@ -107,19 +123,43 @@ public final class AppCoordinator {
         }
     }
 
-    public func updateHotKey(_ binding: HotKeyBinding?, for action: HotKeyAction) {
-        settings.setBinding(binding, for: action)
-        hotKeyManager.registerDefaults(from: settings)
+    func refreshPermissions() {
+        let latest = PermissionsManager.currentStatus()
+        if latest != permissions { permissions = latest }
     }
 
-    public func resetHotKey(for action: HotKeyAction) {
-        settings.resetBinding(for: action)
-        hotKeyManager.registerDefaults(from: settings)
+    func refreshPastePermission() {
+        let canPaste = PasteService.shared.canSynthesizePaste
+        if canPaste != permissions.accessibility {
+            permissions = PermissionStatus(screenRecording: permissions.screenRecording, accessibility: canPaste)
+        }
     }
 
-    public func resetAllHotKeys() {
-        settings.resetAllBindings()
-        hotKeyManager.registerDefaults(from: settings)
+    private var hasPasteTarget: Bool {
+        clipboardPanelController?.previousFrontmostApp?.isTerminated == false
+    }
+
+    var canPasteClipboard: Bool {
+        permissions.clipboardAction(.paste, hasTarget: hasPasteTarget) == .paste
+    }
+
+    var effectiveClipboardReturnAction: ClipboardReturnAction {
+        permissions.clipboardAction(settings.clipboardReturnAction, hasTarget: hasPasteTarget)
+    }
+
+    @discardableResult
+    public func updateHotKey(_ binding: HotKeyBinding?, for action: HotKeyAction) -> HotKeyChangeFailure? {
+        hotKeyManager.update(binding, for: action, in: settings)
+    }
+
+    @discardableResult
+    public func resetHotKey(for action: HotKeyAction) -> HotKeyChangeFailure? {
+        updateHotKey(action.defaultBinding, for: action)
+    }
+
+    @discardableResult
+    public func resetAllHotKeys() -> HotKeyChangeFailure? {
+        hotKeyManager.resetAll(in: settings)
     }
 
     // MARK: - Actions
@@ -131,35 +171,58 @@ public final class AppCoordinator {
         clipboardPanelController?.toggle()
     }
 
-    public func startRegionCapture(delayForMenuDismiss: Bool = false) {
-        guard !isStartingCapture, captureOverlayController == nil else { return }
-        isStartingCapture = true
-
-        let hadVisibleClipboardPanel = clipboardPanelController?.isVisible == true
-        clipboardPanelController?.hide()
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.isStartingCapture = false }
-
-            if delayForMenuDismiss {
-                try? await Task.sleep(for: .milliseconds(160))
-            } else if hadVisibleClipboardPanel {
-                try? await Task.sleep(for: .milliseconds(45))
+    public func startRegionCapture(afterMenuDismissal: Bool = false) {
+        guard !isCapturing, !isStopping, NSApp.modalWindow == nil else { return }
+        guard let screen = Self.screenContainingMouse() ?? NSScreen.main ?? NSScreen.screens.first,
+              let displayID = screen.displayID else {
+            showAlert(for: .displayNotFound)
+            return
+        }
+        let session = CaptureDisplaySession(
+            screen: screen, displayID: displayID,
+            onCancel: { [weak self] in self?.finishCaptureOverlay() },
+            onDisplayChange: { [weak self] in
+                self?.finishCaptureOverlay()
+                self?.showHUD("显示器已变化，请重新截屏", systemImage: "display")
             }
+        )
+        captureSession = session
 
-            let targetScreen = Self.screenContainingMouse() ?? NSScreen.main ?? NSScreen.screens.first
-            guard let screen = targetScreen,
-                  let displayID = screen.displayID else {
-                self.showAlert(title: "无法截屏", message: ScreenCaptureError.displayNotFound.localizedDescription)
-                return
-            }
-
+        // Exclude only windows dismissed for this request. Intentional desktop
+        // content such as pinned screenshots must remain in the captured image.
+        let clipboardVisible = clipboardPanelController?.isVisible == true
+        let needsRefresh = afterMenuDismissal || dismissStatusMenuForCapture != nil || clipboardVisible
+            || visionPanelController?.isVisible == true || StatusHUDController.shared.isVisible
+        let visible = needsRefresh ? NSApp.windows.filter(\.isVisible).map { ($0, $0.windowNumber) } : []
+        dismissStatusMenuForCapture?()
+        if clipboardVisible {
+            clipboardPanelController?.hide(restoreFocus: false)
+        } else {
+            cancelClipboardTransfer()
+        }
+        visionPanelController?.hide()
+        StatusHUDController.shared.hide()
+        let excluded = Set(visible.compactMap { window, number -> CGWindowID? in
+            guard !window.isVisible, number > 0 else { return nil }
+            return CGWindowID(exactly: number)
+        })
+        session.task = Task { @MainActor [weak self, weak session] in
+            guard let self, let session, self.captureSession === session else { return }
             do {
-                let snapshot = try await self.captureService.captureDisplaySnapshot(
-                    displayID: displayID,
-                    scaleFactor: screen.backingScaleFactor
-                )
+                if needsRefresh {
+                    await session.waitForRefresh(on: screen)
+                }
+                try Task.checkCancellation()
+                let snapshot = try await session.measureSnapshot {
+                    try await self.captureService.captureDisplaySnapshot(
+                        displayID: displayID,
+                        scaleFactor: session.scale,
+                        excludingWindowIDs: excluded
+                    )
+                }
+                guard !Task.isCancelled, self.captureSession === session else { return }
+                guard let screen = session.currentScreen else { throw ScreenCaptureError.displayNotFound }
+                session.releaseStartupEscape()
                 let overlay = CaptureOverlayController(
                     screen: screen,
                     snapshot: snapshot,
@@ -167,158 +230,191 @@ public final class AppCoordinator {
                 )
                 self.captureOverlayController = overlay
                 overlay.show()
+                session.finishStartup(overlayReady: true)
             } catch {
-                self.showAlert(title: "截屏需要权限", message: error.localizedDescription)
+                guard !Task.isCancelled, self.captureSession === session else { return }
+                self.finishCaptureOverlay()
+                if !(error is CancellationError) {
+                    self.showAlert(for: ScreenCaptureError.classify(error))
+                }
             }
         }
     }
 
     public func finishCaptureOverlay() {
+        captureSession?.invalidate()
+        captureSession = nil
         captureOverlayController?.close()
         captureOverlayController = nil
     }
 
-    public func handleCapturedImage(
-        _ cgImage: CGImage,
-        action: CaptureAction,
-        screenRect: CGRect
+    func deliverCapture(
+        _ output: CaptureExportRequest.Output,
+        from overlay: CaptureOverlayController,
+        ticket: ClipboardMonitor.CopyTicket?,
+        resumeEditing: @escaping @MainActor (String?) -> Void
     ) {
-        finishCaptureOverlay()
-
-        switch action {
-        case .copy:
-            let captureService = self.captureService
-            let width = cgImage.width
-            let height = cgImage.height
-            Task { @MainActor [weak self] in
-                let pngData = await Task.detached(priority: .userInitiated) {
-                    autoreleasepool {
-                        captureService.pngData(from: cgImage)
-                    }
-                }.value
-                guard let self, let pngData else { return }
-                let created = await self.monitor.writeImagePNGAsync(
-                    pngData,
-                    width: width,
-                    height: height,
-                    recordInStore: true
-                )
-                if let created {
-                    self.enqueueBackgroundVisionIfEnabled(for: created)
-                }
-                self.lastStatusMessage = "截图已复制到剪贴板"
-                self.showHUD("截图已复制到剪贴板", systemImage: "camera.viewfinder")
+        guard captureOverlayController === overlay else { return }
+        switch output {
+        case .copy(let pngData, let width, let height):
+            guard let ticket else {
+                resumeEditing("复制失败，请重试")
+                return
             }
-
-        case .pin:
-            let item = PinItem(
-                content: .cgImage(cgImage),
-                title: "截屏贴图",
-                initialScreenRect: screenRect
-            )
+            switch publishImagePNG(pngData, width: width, height: height, ticket: ticket) {
+            case .written:
+                finishCaptureOverlay()
+                lastStatusMessage = "截图已复制到剪贴板"
+                showHUD("截图已复制到剪贴板", systemImage: "camera.viewfinder", sourceScreen: overlay.screen)
+            case .superseded: resumeEditing("剪贴板已更改，未覆盖新内容")
+            case .failed: resumeEditing("复制失败，请重试")
+            }
+        case .pin(let cgImage, let screenRect):
+            finishCaptureOverlay()
+            let item = PinItem(content: .cgImage(cgImage), title: "截屏贴图", initialScreenRect: screenRect)
             pinManager.pin(item, coordinator: self)
             lastStatusMessage = "已贴图到屏幕"
+        case .ocr(let cgImage):
+            finishCaptureOverlay()
+            analyzeAndPresent(cgImage: cgImage, sourceScreen: overlay.screen)
+        case .save(let cgImage):
+            saveCGImage(cgImage) { [weak self, weak overlay] outcome in
+                guard let self, let overlay, self.captureOverlayController === overlay else { return }
+                switch outcome {
+                case .saved:
+                    self.finishCaptureOverlay()
+                    self.showHUD("截图已保存", sourceScreen: overlay.screen)
+                case .cancelled: resumeEditing(nil)
+                case .failed(let reason): resumeEditing(reason)
+                }
+            }
+        }
+    }
 
-        case .ocr:
-            analyzeAndPresent(cgImage: cgImage)
-
-        case .save:
-            saveCGImage(cgImage)
+    func publishImagePNG(
+        _ data: Data, width: Int, height: Int, ticket: ClipboardMonitor.CopyTicket
+    ) -> ClipboardMonitor.ImageWriteResult {
+        monitor.enqueueImagePNG(data, width: width, height: height, ticket: ticket) { [weak self] created in
+            if let created {
+                self?.enqueueBackgroundVisionIfEnabled(for: created)
+            } else {
+                self?.showHUD("图片未保存到历史记录", systemImage: "exclamationmark.circle")
+            }
         }
     }
 
     public func pinLatestClipboardItem() {
-        guard let latest = store.items.first else {
-            lastStatusMessage = "剪贴板历史为空"
-            return
+        Task { @MainActor in
+            await store.waitForPendingChanges()
+            guard let latest = store.items.first else {
+                lastStatusMessage = "剪贴板历史为空"
+                return
+            }
+            pinClipboardItem(latest)
         }
-        pinClipboardItem(latest)
     }
 
-    public func pinClipboardItem(_ item: ClipboardItem) {
-        switch item.kind {
-        case .image:
-            guard let data = store.imageData(for: item) else { return }
-            let size = CGSize(
-                width: CGFloat(item.imageWidth ?? 360),
-                height: CGFloat(item.imageHeight ?? 240)
-            )
-            let pin = PinItem(
-                content: .image(data: data, pixelSize: size),
-                title: item.previewTitle
-            )
-            pinManager.pin(pin, coordinator: self)
+    public func pinClipboardItem(
+        _ item: ClipboardItem, onResult: (@MainActor (String) -> Void)? = nil
+    ) {
+        Task { @MainActor in
+            let content: PinContent
+            switch item.kind {
+            case .image:
+                guard let data = await store.loadImageData(for: item) else {
+                    onResult?("无法读取记录")
+                    return
+                }
+                let size = CGSize(width: item.imageWidth ?? 360, height: item.imageHeight ?? 240)
+                content = .image(data: data, pixelSize: size)
+            case .text, .link:
+                guard let text = await store.loadText(for: item), !text.isEmpty else {
+                    onResult?("无法读取记录")
+                    return
+                }
+                content = .text(text)
+            }
+            pinManager.pin(PinItem(content: content, title: item.previewTitle), coordinator: self)
             lastStatusMessage = "已贴到屏幕"
+            onResult?("已贴到屏幕")
+        }
+    }
 
-        case .text, .link:
-            guard let text = store.fullTextContent(for: item), !text.isEmpty else { return }
-            let pin = PinItem(content: .text(text), title: item.previewTitle)
-            pinManager.pin(pin, coordinator: self)
-            lastStatusMessage = "已贴到屏幕"
+    func cancelClipboardTransfer() {
+        clipboardTransfer?.cancel()
+        clipboardTransfer = nil
+    }
+
+    func copyRecognizedText(_ item: ClipboardItem, onResult: @escaping @MainActor (String) -> Void) {
+        guard item.kind == .image, item.canSubmitText else { return }
+        cancelClipboardTransfer()
+        let ticket = monitor.beginCopy()
+        clipboardTransfer = Task { @MainActor in
+            let written = await monitor.copyItemToPasteboardAsync(item, plainText: true, recordText: true, ticket: ticket)
+            guard !Task.isCancelled else { return }
+            clipboardTransfer = nil
+            if written {
+                lastStatusMessage = "文本已复制"
+                clipboardFeedbackToken &+= 1
+            }
+            onResult(written ? "已复制识别文字" : "剪贴板已更改或记录不可用")
+        }
+    }
+
+    private func transfer(_ item: ClipboardItem, action: ClipboardReturnAction, plainText: Bool = false) {
+        cancelClipboardTransfer()
+        let target = clipboardPanelController?.previousFrontmostApp
+        let ticket = monitor.beginCopy()
+        clipboardTransfer = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                // A newer transfer may already own the task slot.
+                if !Task.isCancelled { self.clipboardTransfer = nil }
+            }
+            guard let write = await self.monitor.writeHistoryItem(item, plainText: plainText, ticket: ticket) else {
+                guard !Task.isCancelled else { return }
+                self.showHUD("剪贴板已更改或记录不可用", systemImage: "exclamationmark.circle")
+                return
+            }
+            guard !Task.isCancelled, write.isCurrent else { return }
+            self.clipboardPanelController?.dismissAfterTransfer()
+            if action == .paste, await PasteService.shared.paste(write, into: target) {
+                self.lastStatusMessage = plainText ? "已粘贴纯文本" : "已粘贴"
+            } else {
+                guard !Task.isCancelled, write.isCurrent else { return }
+                if action == .paste { self.refreshPastePermission() }
+                self.lastStatusMessage = plainText ? "已复制纯文本" : "已复制到剪贴板"
+                self.showHUD(plainText ? "已复制纯文本" : "已复制", systemImage: "doc.on.doc.fill")
+            }
         }
     }
 
     public func copyClipboardItem(_ item: ClipboardItem) {
-        monitor.copyItemToPasteboard(item)
-        clipboardPanelController?.hide(restoreFocus: true)
-        lastStatusMessage = "已复制到剪贴板"
-        showHUD("已复制到剪贴板", systemImage: "doc.on.doc.fill")
+        transfer(item, action: .copy)
     }
 
-    /// Writes the item to the pasteboard, dismisses the panel, returns focus to the
-    /// previously active app and synthesises ⌘V. Falls back to copy-only when
-    /// Accessibility permission has not been granted.
     public func pasteClipboardItem(_ item: ClipboardItem) {
-        monitor.copyItemToPasteboard(item)
-        let target = clipboardPanelController?.previousFrontmostApp
-        clipboardPanelController?.hide(restoreFocus: true)
-        if PasteService.shared.paste(into: target) {
-            lastStatusMessage = "已粘贴"
-        } else {
-            lastStatusMessage = "已复制到剪贴板"
-            showHUD("已复制 · 在设置中授权辅助功能后可直接粘贴", systemImage: "doc.on.doc.fill", duration: .milliseconds(2200))
-        }
+        transfer(item, action: .paste)
     }
 
-    /// Executes the user's configured Return-key action (or its alternate).
     public func performClipboardReturnAction(_ item: ClipboardItem, alternate: Bool = false) {
-        let configured = settings.clipboardReturnAction
-        let action = alternate ? configured.alternate : configured
-        switch action {
-        case .paste: pasteClipboardItem(item)
-        case .copy: copyClipboardItem(item)
-        }
+        let action = permissions.clipboardAction(
+            settings.clipboardReturnAction, alternate: alternate, hasTarget: hasPasteTarget
+        )
+        transfer(item, action: action)
     }
 
-    /// Writes a plain-text representation (text content, or cached OCR text for images)
-    /// and either pastes or copies according to the user's configured Return action.
     public func performClipboardPlainTextAction(_ item: ClipboardItem) {
-        let plainText: String?
-        switch item.kind {
-        case .text, .link:
-            plainText = store.fullTextContent(for: item)
-        case .image:
-            plainText = item.hasOCRText ? store.fullOCRText(for: item) : nil
-        }
-
-        guard let text = plainText, !text.isEmpty else {
-            performClipboardReturnAction(item)
-            return
-        }
-
-        monitor.writeText(text, recordInStore: false)
-        let target = clipboardPanelController?.previousFrontmostApp
-        clipboardPanelController?.hide(restoreFocus: true)
-        if settings.clipboardReturnAction == .paste && PasteService.shared.paste(into: target) {
-            lastStatusMessage = "已粘贴纯文本"
-        } else {
-            lastStatusMessage = "已复制纯文本"
-            showHUD("已复制纯文本", systemImage: "doc.plaintext")
-        }
+        guard item.canSubmitText else { return }
+        transfer(item, action: effectiveClipboardReturnAction, plainText: true)
     }
 
-    public func showHUD(_ message: String, systemImage: String = "checkmark.circle.fill", duration: Duration = .milliseconds(1100)) {
-        StatusHUDController.shared.show(message, systemImage: systemImage, duration: duration)
+    public func showHUD(
+        _ message: String, systemImage: String = "checkmark.circle.fill",
+        duration: Duration = .milliseconds(1100), sourceScreen: NSScreen? = nil
+    ) {
+        guard !isStopping, !isCapturing else { return }
+        StatusHUDController.shared.show(message, systemImage: systemImage, duration: duration, sourceScreen: sourceScreen)
     }
 
     public func revealClipboardItemInFinder(_ item: ClipboardItem) {
@@ -333,9 +429,12 @@ public final class AppCoordinator {
     }
 
     public func saveClipboardImage(_ item: ClipboardItem) {
-        guard item.kind == .image, let data = store.imageData(for: item) else { return }
+        guard item.kind == .image else { return }
         clipboardPanelController?.hide(restoreFocus: false)
-        savePNGWithPanel(data)
+        Task { @MainActor in
+            guard let data = await store.loadImageData(for: item) else { return }
+            savePNGWithPanel(data)
+        }
     }
 
     public func inlineOCRState(for itemID: UUID) -> ClipboardInlineOCRState {
@@ -365,7 +464,10 @@ public final class AppCoordinator {
         let vision = visionService
         activeInlineOCRTasks[itemID] = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.activeInlineOCRTasks.removeValue(forKey: itemID) }
+            defer {
+                // A cancelled request may finish after a new one has taken the same slot.
+                if !Task.isCancelled { self.activeInlineOCRTasks.removeValue(forKey: itemID) }
+            }
 
             do {
                 let result = try await vision.analyze(imageURL: imageURL, priority: .userInitiated)
@@ -375,7 +477,7 @@ public final class AppCoordinator {
                 let normalizedText = trimmedText.isEmpty ? nil : result.fullText
                 let qrCodes = result.barcodes.map(\.payload)
 
-                self.store.updateVisionMetadata(
+                self.store.enqueueVisionMetadata(
                     id: itemID,
                     ocrText: normalizedText,
                     qrCodes: qrCodes
@@ -399,16 +501,14 @@ public final class AppCoordinator {
             return
         }
 
-        let barcodes = item.detectedQRCodes.map { payload in
-            DetectedBarcode(payload: payload, symbology: "QR", boundingBox: .zero)
+        presentVisionPanel { [store] in
+            let text = await store.loadOCRText(for: item)
+            if item.isOCRTextTruncated && text == nil { throw CocoaError(.fileReadNoSuchFile) }
+            let barcodes = item.detectedQRCodes.map { payload in
+                DetectedBarcode(payload: payload, symbology: "QR", boundingBox: .zero)
+            }
+            return VisionAnalysisResult(fullText: text ?? "", textBlocks: [], barcodes: barcodes, processingTimeMs: 0)
         }
-        let result = VisionAnalysisResult(
-            fullText: store.fullOCRText(for: item) ?? "",
-            textBlocks: [],
-            barcodes: barcodes,
-            processingTimeMs: 0
-        )
-        presentVisionPanel(state: .result(result))
     }
 
     public func clearVisionMetadata(for item: ClipboardItem) {
@@ -416,7 +516,7 @@ public final class AppCoordinator {
         activeInlineOCRTasks.removeValue(forKey: item.id)
         backgroundVisionIndexer?.cancel(itemID: item.id)
         inlineOCRStates.removeValue(forKey: item.id)
-        store.updateVisionMetadata(id: item.id, ocrText: nil, qrCodes: [])
+        store.enqueueVisionMetadata(id: item.id, ocrText: nil, qrCodes: [])
     }
 
     public func deleteClipboardItem(_ item: ClipboardItem) {
@@ -428,54 +528,18 @@ public final class AppCoordinator {
         for item in items {
             cancelVisionWork(for: item.id)
         }
-        let removed = store.remove(ids: Set(items.map(\.id)))
-        registerPendingDeletion(removed, message: removed.count == 1 ? "已删除 1 条记录" : "已删除 \(removed.count) 条记录")
+        deletions.remove(ids: Set(items.map(\.id)), unpinnedOnly: false)
     }
 
-    public func clearUnpinnedClipboardItems() {
-        for item in store.items where !item.isPinned {
+    public func clearUnpinnedClipboardItems(among ids: Set<UUID>? = nil) {
+        for item in store.items where !item.isPinned && (ids?.contains(item.id) ?? true) {
             cancelVisionWork(for: item.id)
         }
-        let removed = store.removeUnpinned()
-        registerPendingDeletion(removed, message: "已清空 \(removed.count) 条未置顶记录")
-    }
-
-    public var canUndoClipboardDeletion: Bool {
-        pendingDeletion != nil
+        deletions.remove(ids: ids, unpinnedOnly: true)
     }
 
     public func undoLastClipboardDeletion() {
-        guard let pending = pendingDeletion else { return }
-        pendingDeletion = nil
-        pending.finalizeTask.cancel()
-        store.restore(pending.items)
-        clipboardDeletionToken &+= 1
-    }
-
-    private func registerPendingDeletion(_ removed: [ClipboardItem], message: String) {
-        guard !removed.isEmpty else { return }
-        finalizePendingDeletion()
-        let token = clipboardDeletionToken &+ 1
-        clipboardDeletionToken = token
-        let task = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.undoWindow)
-            guard !Task.isCancelled, let self, self.clipboardDeletionToken == token else { return }
-            self.finalizePendingDeletion()
-        }
-        pendingDeletion = PendingClipboardDeletion(items: removed, message: message, finalizeTask: task)
-    }
-
-    private func finalizePendingDeletion() {
-        guard let pending = pendingDeletion else { return }
-        pendingDeletion = nil
-        pending.finalizeTask.cancel()
-        for item in pending.items {
-            if let fileName = item.imageFileName {
-                ClipboardImageCache.shared.removeImage(for: fileName)
-            }
-        }
-        store.discardImageFiles(of: pending.items)
-        clipboardDeletionToken &+= 1
+        deletions.undo()
     }
 
     private func cancelVisionWork(for id: UUID) {
@@ -497,62 +561,33 @@ public final class AppCoordinator {
     }
 
     public func analyzeAndPresent(imageURL: URL, updatingItemID: UUID? = nil) {
-        presentVisionPanel(state: .loading)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await self.visionService.analyze(imageURL: imageURL)
-                if let updatingItemID {
-                    self.store.updateVisionMetadata(
-                        id: updatingItemID,
-                        ocrText: result.fullText.isEmpty ? nil : result.fullText,
-                        qrCodes: result.barcodes.map(\.payload)
-                    )
-                }
-                self.presentVisionPanel(state: .result(result))
-            } catch {
-                self.presentVisionPanel(state: .failure(error.localizedDescription))
-            }
+        presentVisionPanel(updatingItemID: updatingItemID) { [visionService] in
+            try await visionService.analyze(imageURL: imageURL)
         }
     }
 
-    public func analyzeAndPresent(imageData: Data, updatingItemID: UUID? = nil) {
-        presentVisionPanel(state: .loading)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await self.visionService.analyze(imageData: imageData)
-                if let updatingItemID {
-                    self.store.updateVisionMetadata(
-                        id: updatingItemID,
-                        ocrText: result.fullText.isEmpty ? nil : result.fullText,
-                        qrCodes: result.barcodes.map(\.payload)
-                    )
-                }
-                self.presentVisionPanel(state: .result(result))
-            } catch {
-                self.presentVisionPanel(state: .failure(error.localizedDescription))
-            }
+    public func analyzeAndPresent(imageData: Data, updatingItemID: UUID? = nil, sourceScreen: NSScreen? = nil) {
+        presentVisionPanel(updatingItemID: updatingItemID, sourceScreen: sourceScreen) { [visionService] in
+            try await visionService.analyze(imageData: imageData)
         }
     }
 
-    public func analyzeAndPresent(cgImage: CGImage) {
-        presentVisionPanel(state: .loading)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let result = try await self.visionService.analyze(cgImage: cgImage)
-                self.presentVisionPanel(state: .result(result))
-            } catch {
-                self.presentVisionPanel(state: .failure(error.localizedDescription))
-            }
+    public func analyzeAndPresent(cgImage: CGImage, sourceScreen: NSScreen? = nil) {
+        presentVisionPanel(sourceScreen: sourceScreen) { [visionService] in
+            try await visionService.analyze(cgImage: cgImage)
         }
     }
 
-    public func copyTextToClipboard(_ text: String) {
-        monitor.writeText(text, recordInStore: true)
+    @discardableResult
+    public func copyTextToClipboard(_ text: String) -> Bool {
+        cancelClipboardTransfer()
+        guard monitor.writeText(text, recordInStore: true) else {
+            lastStatusMessage = "无法写入剪贴板"
+            return false
+        }
         lastStatusMessage = "文本已复制"
         clipboardFeedbackToken &+= 1
+        return true
     }
 
     public func pinTextToScreen(_ text: String) {
@@ -567,6 +602,7 @@ public final class AppCoordinator {
     }
 
     func openSettings(tab: SettingsTab?) {
+        cancelClipboardTransfer()
         if let existing = settingsWindowController {
             existing.show(tab: tab)
             return
@@ -583,8 +619,20 @@ public final class AppCoordinator {
     // MARK: - Private Helpers
 
     private func wireCallbacks() {
+        deletions.onDiscard = { files in
+            for file in files { ClipboardImageCache.shared.removeImage(for: file) }
+        }
+        deletions.onFailure = { [weak self] failure in
+            let message = switch failure {
+            case .deletion: "删除失败，原记录已保留"
+            case .undo: "撤销失败"
+            case .finalize: "历史记录将在下次启动时清理"
+            }
+            self?.showHUD(message, systemImage: "exclamationmark.circle")
+        }
+
         hotKeyManager.onAction = { [weak self] action in
-            guard let self else { return }
+            guard let self, !self.isCapturing, !self.isStopping, NSApp.modalWindow == nil else { return }
             switch action {
             case .toggleClipboard:
                 self.toggleClipboardHistory()
@@ -606,11 +654,24 @@ public final class AppCoordinator {
         backgroundVisionIndexer?.enqueue(item: item, imageURL: imageURL)
     }
 
-    private func presentVisionPanel(state: VisionPanelState) {
+    private func presentVisionPanel(
+        updatingItemID: UUID? = nil, sourceScreen: NSScreen? = nil,
+        analyze: @escaping VisionResultSession.Analysis
+    ) {
+        if clipboardPanelController?.isVisible == true {
+            clipboardPanelController?.hide(restoreFocus: false)
+        }
         if visionPanelController == nil {
             visionPanelController = VisionResultPanelController(coordinator: self)
         }
-        visionPanelController?.show(state: state)
+        visionPanelController?.show(sourceScreen: sourceScreen, analyze: analyze) { [store] result in
+            guard let updatingItemID else { return }
+            store.enqueueVisionMetadata(
+                id: updatingItemID,
+                ocrText: result.fullText.isEmpty ? nil : result.fullText,
+                qrCodes: result.barcodes.map(\.payload)
+            )
+        }
     }
 
     private static let saveFileDateFormatter: DateFormatter = {
@@ -623,44 +684,55 @@ public final class AppCoordinator {
         savePNGWithPanel(data)
     }
 
-    public func saveCGImage(_ cgImage: CGImage) {
-        let captureService = self.captureService
-        let encodeTask = Task.detached(priority: .userInitiated) {
-            autoreleasepool {
-                captureService.pngData(from: cgImage)
-            }
-        }
+    private enum SaveOutcome {
+        case saved, cancelled, failed(String)
+    }
 
+    public func saveCGImage(_ cgImage: CGImage) {
+        saveCGImage(cgImage, completion: nil)
+    }
+
+    private func saveCGImage(_ cgImage: CGImage, completion: (@MainActor (SaveOutcome) -> Void)?) {
+        let service = captureService
+        let encode = Task.detached(priority: .userInitiated) {
+            autoreleasepool { service.pngData(from: cgImage) }
+        }
+        savePNGWithPanel(encode: encode, completion: completion)
+    }
+
+    private func savePNGWithPanel(_ data: Data) {
+        savePNGWithPanel(encode: Task { data }, completion: nil)
+    }
+
+    private func savePNGWithPanel(
+        encode: Task<Data?, Never>, completion: (@MainActor (SaveOutcome) -> Void)?
+    ) {
         let panel = makePNGSavePanel()
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else {
-                encodeTask.cancel()
+                encode.cancel()
+                completion?(.cancelled)
                 return
             }
             Task { @MainActor [weak self] in
-                guard let pngData = await encodeTask.value else { return }
-                let saved = await Task.detached(priority: .userInitiated) {
-                    (try? pngData.write(to: url, options: .atomic)) != nil
-                }.value
-                if saved {
-                    self?.lastStatusMessage = "已保存到 \(url.lastPathComponent)"
+                let outcome: SaveOutcome
+                if let data = await encode.value {
+                    do {
+                        try await Task.detached(priority: .userInitiated) {
+                            try data.write(to: url, options: .atomic)
+                        }.value
+                        self?.lastStatusMessage = "已保存到 " + url.lastPathComponent
+                        outcome = .saved
+                    } catch {
+                        outcome = .failed("保存失败：" + error.localizedDescription)
+                    }
+                } else {
+                    outcome = .failed("无法生成 PNG，请重试")
                 }
-            }
-        }
-    }
-
-    private func savePNGWithPanel(_ data: Data) {
-        let panel = makePNGSavePanel()
-        NSApp.activate(ignoringOtherApps: true)
-        panel.begin { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor [weak self] in
-                let saved = await Task.detached(priority: .userInitiated) {
-                    (try? data.write(to: url, options: .atomic)) != nil
-                }.value
-                if saved {
-                    self?.lastStatusMessage = "已保存到 \(url.lastPathComponent)"
+                completion?(outcome)
+                if case .failed(let message) = outcome, completion == nil {
+                    self?.showHUD(message, systemImage: "exclamationmark.circle")
                 }
             }
         }
@@ -673,16 +745,22 @@ public final class AppCoordinator {
         return panel
     }
 
-    private func showAlert(title: String, message: String) {
+    private func showAlert(for error: ScreenCaptureError) {
+        guard !isStopping else { return }
+        let needsPermission = error == .permissionDenied
+        if needsPermission { refreshPermissions() }
         let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
+        alert.messageText = needsPermission ? "截屏需要权限" : "无法截屏"
+        alert.informativeText = error.localizedDescription
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "打开系统设置")
+        alert.addButton(withTitle: needsPermission ? "打开系统设置" : "重新截屏")
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn {
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if needsPermission {
             PermissionsManager.openScreenRecordingSettings()
+        } else {
+            Task { @MainActor [weak self] in self?.startRegionCapture(afterMenuDismissal: true) }
         }
     }
 
@@ -692,7 +770,7 @@ public final class AppCoordinator {
     }
 }
 
-private extension NSScreen {
+extension NSScreen {
     var displayID: CGDirectDisplayID? {
         deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }

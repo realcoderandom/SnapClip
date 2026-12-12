@@ -1,4 +1,4 @@
-.PHONY: build test icon app release dmg dmg-all run clean xcode
+.PHONY: build test icon app release dmg dmg-all run clean-cache clean xcode
 
 XCODE_DEV_DIR := $(shell [ -d /Applications/Xcode.app/Contents/Developer ] && echo /Applications/Xcode.app/Contents/Developer)
 ENV_PREFIX := $(if $(XCODE_DEV_DIR),DEVELOPER_DIR=$(XCODE_DEV_DIR),)
@@ -31,6 +31,9 @@ run: app
 xcode:
 	open SnapClip.xcodeproj
 
-clean:
+clean-cache:
 	$(ENV_PREFIX) swift package clean
-	rm -rf build .build
+	rm -rf .build
+
+clean: clean-cache
+	rm -rf build

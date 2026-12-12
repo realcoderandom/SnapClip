@@ -61,7 +61,7 @@ public enum CaptureSelectionHitTarget: Equatable, Sendable {
 /// Pure geometry helpers for screenshot selection manipulation and floating toolbar placement
 /// in display-local top-left coordinates.
 public enum CaptureSelectionGeometry {
-    public static let minimumSelectionSide: CGFloat = 8
+    public static let minimumSelectionSide: CGFloat = 6
 
     public static func clampPoint(_ point: CGPoint, to bounds: CGSize) -> CGPoint {
         CGPoint(
@@ -77,46 +77,29 @@ public enum CaptureSelectionGeometry {
         in rect: CGRect,
         handleHitRadius: CGFloat = 9
     ) -> CaptureSelectionHitTarget {
-        let effectiveRadius = min(
-            handleHitRadius,
-            max(4, min(rect.width, rect.height) * 0.3)
-        )
-
-        let corners: [CaptureResizeHandle] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
-        for corner in corners {
-            let anchor = corner.anchorPoint(in: rect)
-            if abs(point.x - anchor.x) <= effectiveRadius && abs(point.y - anchor.y) <= effectiveRadius {
-                return .resize(corner)
-            }
+        // Keep the outside grab area, but never let opposing handles consume the center.
+        let innerRadius = min(handleHitRadius, min(rect.width, rect.height) * 0.3)
+        let outerRadius = min(handleHitRadius, max(4, innerRadius))
+        guard point.x >= rect.minX - outerRadius, point.x <= rect.maxX + outerRadius,
+              point.y >= rect.minY - outerRadius, point.y <= rect.maxY + outerRadius else {
+            return .outside
         }
 
-        // Edge hit zones (slightly inset along the parallel axis so corners stay clean)
-        if abs(point.y - rect.minY) <= effectiveRadius,
-           point.x >= rect.minX - effectiveRadius,
-           point.x <= rect.maxX + effectiveRadius {
+        let left = point.x <= rect.minX + innerRadius
+        let right = point.x >= rect.maxX - innerRadius
+        if point.y <= rect.minY + innerRadius {
+            if left { return .resize(.topLeft) }
+            if right { return .resize(.topRight) }
             return .resize(.top)
         }
-        if abs(point.y - rect.maxY) <= effectiveRadius,
-           point.x >= rect.minX - effectiveRadius,
-           point.x <= rect.maxX + effectiveRadius {
+        if point.y >= rect.maxY - innerRadius {
+            if left { return .resize(.bottomLeft) }
+            if right { return .resize(.bottomRight) }
             return .resize(.bottom)
         }
-        if abs(point.x - rect.minX) <= effectiveRadius,
-           point.y >= rect.minY - effectiveRadius,
-           point.y <= rect.maxY + effectiveRadius {
-            return .resize(.left)
-        }
-        if abs(point.x - rect.maxX) <= effectiveRadius,
-           point.y >= rect.minY - effectiveRadius,
-           point.y <= rect.maxY + effectiveRadius {
-            return .resize(.right)
-        }
-
-        if rect.contains(point) {
-            return .move
-        }
-
-        return .outside
+        if left { return .resize(.left) }
+        if right { return .resize(.right) }
+        return .move
     }
 
     /// Translates `initialRect` by `translation`, preserving its size and keeping it within `bounds`.
@@ -135,6 +118,23 @@ public enum CaptureSelectionGeometry {
             width: initialRect.width,
             height: initialRect.height
         )
+    }
+
+    /// Resize by the pointer's displacement, preserving its initial offset from the handle.
+    public static func resizedRect(
+        from initialRect: CGRect,
+        handle: CaptureResizeHandle,
+        startPointer: CGPoint,
+        currentPointer: CGPoint,
+        within bounds: CGSize
+    ) -> CGRect {
+        guard startPointer != currentPointer else { return initialRect }
+        let anchor = handle.anchorPoint(in: initialRect)
+        let target = CGPoint(
+            x: anchor.x + (currentPointer.x - startPointer.x),
+            y: anchor.y + (currentPointer.y - startPointer.y)
+        )
+        return resizedRect(from: initialRect, handle: handle, to: target, within: bounds)
     }
 
     /// Resizes `initialRect` by dragging `handle` to `pointer`, clamping within `bounds`
@@ -187,28 +187,42 @@ public enum CaptureSelectionGeometry {
         gap: CGFloat = 8,
         screenMargin: CGFloat = 8
     ) -> CGPoint {
-        let maxOriginX = max(screenMargin, screenSize.width - screenMargin - toolbarSize.width)
-        let maxOriginY = max(screenMargin, screenSize.height - screenMargin - toolbarSize.height)
+        toolbarLayout(
+            for: selectionRect, mainSize: toolbarSize, in: screenSize,
+            optionsHeight: 0, gap: gap, screenMargin: screenMargin
+        ).frame.origin
+    }
 
-        let fitsBelow = selectionRect.maxY + gap + toolbarSize.height + screenMargin <= screenSize.height
-        let fitsAbove = selectionRect.minY - gap - toolbarSize.height >= screenMargin
+    public struct ToolbarLayout: Equatable {
+        /// Space reserved for the main bar and the contextual row, even when it is hidden.
+        public let frame: CGRect
+        public let optionsAbove: Bool
+        public let inside: Bool
+    }
 
-        let idealX: CGFloat
-        let originY: CGFloat
+    public static func toolbarLayout(
+        for selection: CGRect, mainSize: CGSize, in screenSize: CGSize,
+        optionsHeight: CGFloat = 42, alternateCorner: Bool = false,
+        gap: CGFloat = 8, screenMargin: CGFloat = 8
+    ) -> ToolbarLayout {
+        let width = min(mainSize.width, max(0, screenSize.width - 2 * screenMargin))
+        let height = min(mainSize.height + optionsHeight, max(0, screenSize.height - 2 * screenMargin))
+        let below = selection.maxY + gap + height <= screenSize.height - screenMargin
+        let above = selection.minY - gap - height >= screenMargin
+        let inside = !below && !above
+        let flip = inside && alternateCorner
+        let x = flip ? selection.minX + gap : selection.maxX - width - (inside ? gap : 0)
+        let y: CGFloat
+        if below { y = selection.maxY + gap }
+        else if above { y = selection.minY - gap - height }
+        else if flip { y = selection.minY + gap }
+        else { y = selection.maxY - gap - height }
 
-        if fitsBelow {
-            idealX = selectionRect.maxX - toolbarSize.width
-            originY = selectionRect.maxY + gap
-        } else if fitsAbove {
-            idealX = selectionRect.maxX - toolbarSize.width
-            originY = selectionRect.minY - gap - toolbarSize.height
-        } else {
-            // Selection spans nearly full screen height: tuck inside bottom-right corner.
-            idealX = selectionRect.maxX - gap - toolbarSize.width
-            originY = max(screenMargin, min(maxOriginY, selectionRect.maxY - gap - toolbarSize.height))
-        }
-
-        let originX = max(screenMargin, min(maxOriginX, idealX))
-        return CGPoint(x: originX, y: originY)
+        let frame = CGRect(
+            x: max(screenMargin, min(x, screenSize.width - screenMargin - width)),
+            y: max(screenMargin, min(y, screenSize.height - screenMargin - height)),
+            width: width, height: height
+        )
+        return ToolbarLayout(frame: frame, optionsAbove: !below && !flip, inside: inside)
     }
 }

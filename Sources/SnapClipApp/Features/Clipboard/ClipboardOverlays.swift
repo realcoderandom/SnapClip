@@ -1,66 +1,6 @@
 import AppKit
-import ImageIO
 import SnapClipCore
 import SwiftUI
-
-// MARK: - Inline Toast / Undo Banner
-
-struct ClipboardInlineBanner: View {
-    let message: String
-    let systemImage: String
-    let undoTitle: String?
-    let theme: ClipboardGlassTheme
-    let onUndo: (() -> Void)?
-    let onDismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(undoTitle != nil ? Color.orange : Color.accentColor)
-
-            Text(message)
-                .font(ClipboardType.callout(.medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-
-            if let undoTitle, let onUndo {
-                MinimalButton(
-                    title: undoTitle,
-                    keyHint: "⌘Z",
-                    style: .primary,
-                    compact: true,
-                    theme: theme,
-                    action: onUndo
-                )
-            }
-
-            MinimalIconButton(
-                systemImage: "xmark",
-                accessibilityTitle: "关闭提示",
-                size: 20,
-                iconSize: 9.5,
-                theme: theme,
-                action: onDismiss
-            )
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
-        .background {
-            if theme.reduceTransparency {
-                Capsule().fill(Color(nsColor: .controlBackgroundColor))
-            } else {
-                Capsule().fill(.regularMaterial)
-            }
-        }
-        .overlay(
-            Capsule().strokeBorder(theme.modalBorder, lineWidth: 0.75)
-        )
-        .shadow(color: Color.black.opacity(theme.isDark ? 0.45 : 0.16), radius: 14, y: 6)
-        .accessibilityElement(children: .contain)
-    }
-}
 
 // MARK: - Quick Look Overlay
 
@@ -73,7 +13,17 @@ struct ClipboardQuickLookOverlay: View {
     let theme: ClipboardGlassTheme
     let onClose: () -> Void
 
-    @State private var fullImage: NSImage?
+    @Environment(\.displayScale) private var displayScale
+    @State private var loadedPreview: ClipboardTextPreview?
+    @State private var expandedID: UUID?
+
+    private var previewKey: ClipboardTextPreview.Key {
+        .init(itemID: item.id, expanded: expandedID == item.id)
+    }
+
+    private var currentPreview: ClipboardTextPreview? {
+        loadedPreview?.key == previewKey ? loadedPreview : nil
+    }
 
     var body: some View {
         ZStack {
@@ -106,47 +56,15 @@ struct ClipboardQuickLookOverlay: View {
             .padding(22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: item.id) {
-            guard item.kind == .image, let imageURL else {
-                fullImage = nil
-                return
-            }
-            if let fileName = item.imageFileName,
-               let cached = ClipboardImageCache.shared.cachedPreview(for: fileName) {
-                fullImage = cached
-            }
-            let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-            let maxPixelSize = Int(
-                min(2560, max(1440, ClipboardPanelController.maxPanelSize.width * scale))
-            )
-            let decoded: CGImage? = await Task.detached(priority: .userInitiated) {
-                let sourceOptions: [CFString: Any] = [
-                    kCGImageSourceShouldCache: false
-                ]
-                guard let source = CGImageSourceCreateWithURL(
-                    imageURL as CFURL,
-                    sourceOptions as CFDictionary
-                ) else {
-                    return nil
-                }
-                let downsampleOptions: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceShouldCacheImmediately: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-                ]
-                return CGImageSourceCreateThumbnailAtIndex(
-                    source,
-                    0,
-                    downsampleOptions as CFDictionary
-                )
-            }.value
-            if !Task.isCancelled, let decoded {
-                fullImage = NSImage(
-                    cgImage: decoded,
-                    size: NSSize(width: decoded.width, height: decoded.height)
-                )
-            }
+        .onChange(of: item.id) { expandedID = nil }
+        .task(id: previewKey) {
+            guard !Task.isCancelled else { return }
+            loadedPreview = nil
+            guard item.kind != .image, item.isTextContentTruncated else { return }
+            let key = previewKey
+            let result = await ClipboardTextPreview.load(item, key: key, store: coordinator.store)
+            guard !Task.isCancelled, key == previewKey else { return }
+            loadedPreview = result
         }
     }
 
@@ -195,7 +113,7 @@ struct ClipboardQuickLookOverlay: View {
             case .color(let c): return "颜色预览 · \(c.hexString)"
             case .code: return "代码预览"
             default:
-                let count = item.fullTextCharacterCount ?? (coordinator.store.fullTextContent(for: item) ?? "").count
+                let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
                 return "全文预览 · \(count) 字"
             }
         }
@@ -214,13 +132,20 @@ struct ClipboardQuickLookOverlay: View {
         case .image:
             ZStack {
                 theme.imageBackdropFill
-                if let fullImage {
-                    Image(nsImage: fullImage)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(16)
-                } else {
-                    ProgressView()
+                if let fileName = item.imageFileName, let imageURL {
+                    let pixels = Int(min(2560, max(1440, ClipboardPanelController.maxPanelSize.width * displayScale)))
+                    let size = ClipboardImageCache.Size.quickLook(pixels)
+                        .fitting(width: item.imageWidth, height: item.imageHeight)
+                    ClipboardImageView(fileName: fileName, url: imageURL, size: size) { image in
+                        if let image {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(16)
+                        } else {
+                            ProgressView()
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -253,7 +178,7 @@ struct ClipboardQuickLookOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.vertical, trait == .code ? .horizontal : []]) {
-                    Text(coordinator.store.fullTextContent(for: item) ?? "")
+                    Text(currentPreview?.visibleText ?? item.textContent ?? "")
                         .font(trait == .code ? ClipboardType.mono(ClipboardType.bodySize) : ClipboardType.body())
                         .lineSpacing(5)
                         .foregroundStyle(.primary)
@@ -262,13 +187,19 @@ struct ClipboardQuickLookOverlay: View {
                         .padding(18)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if item.isTextContentTruncated {
+                    ClipboardTextPreviewNotice(preview: currentPreview, theme: theme) {
+                        expandedID = item.id
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
             }
         }
     }
 
     private var bottomBar: some View {
-        let returnAction = coordinator.settings.clipboardReturnAction
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             KeycapLabel(key: "Space", theme: theme)
             Text("或")
                 .font(ClipboardType.caption())
@@ -286,15 +217,7 @@ struct ClipboardQuickLookOverlay: View {
                 }
             }
 
-            MinimalButton(
-                title: returnAction.shortLabel,
-                systemImage: returnAction == .paste ? "arrow.turn.down.left" : "doc.on.doc",
-                keyHint: "↵",
-                style: .primary,
-                theme: theme
-            ) {
-                coordinator.performClipboardReturnAction(item)
-            }
+            ClipboardSubmitButton(item: item, coordinator: coordinator, theme: theme)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -305,6 +228,8 @@ struct ClipboardQuickLookOverlay: View {
 
 struct ClipboardShortcutsOverlay: View {
     let returnAction: ClipboardReturnAction
+    let canPaste: Bool
+    let canSubmitText: Bool
     let theme: ClipboardGlassTheme
     let onClose: () -> Void
 
@@ -314,25 +239,26 @@ struct ClipboardShortcutsOverlay: View {
             ("⌘↑ / ⌘↓", "跳到顶部 / 底部"),
             ("PgUp / PgDn", "快速翻页"),
             ("Tab / ⇧Tab", "切换分类筛选"),
-            ("⌘← / ⌘→", "切换分类筛选"),
+            ("⌘← / ⌘→", "列表中切换分类"),
             ("⌘F", "聚焦搜索框"),
             ("Esc", "清空搜索 / 关闭面板")
         ]
     }
 
     private var actionItems: [(String, String)] {
-        [
-            ("↵", returnAction.title),
-            ("⌘↵", returnAction.alternate.title),
-            ("⇧↵", "以纯文本\(returnAction.shortLabel)"),
-            ("⌘1 – ⌘9", "直达前 9 条记录"),
-            ("Space / ⌘Y", "快速预览大图或全文"),
+        let submitItems = canPaste
+            ? [("↵", returnAction.title), ("⌘↵", returnAction.alternate.title)]
+            : [("↵ / ⌘↵", returnAction.title)]
+        let textItems = canSubmitText ? [("⇧↵", "以纯文本\(returnAction.shortLabel)")] : []
+        return submitItems + textItems + [
+            ("⌘1 – ⌘9", "按序号\(returnAction.shortLabel)"),
+            ("Space / ⌘Y", "快速预览"),
             ("⌘P", "置顶 / 取消置顶"),
-            ("⌘E", "贴到屏幕浮窗"),
+            ("⌘E", "贴到屏幕"),
             ("⌘O", "打开链接 / 邮箱 / 路径"),
-            ("⌘⌫", "删除条目（支持撤销）"),
-            ("⌘Z", "撤销最近删除"),
-            ("⌘/", "打开 / 关闭此快捷键表")
+            ("⌘⌫", "列表中删除选中项"),
+            ("⌘Z", "列表中撤销删除"),
+            ("⌘/", "键盘快捷键")
         ]
     }
 

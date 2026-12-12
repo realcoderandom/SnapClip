@@ -31,6 +31,6 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>SnapClip 需要屏幕录制权限以实现局部截屏、屏幕贴图与端侧 OCR/二维码识别。</string>
+    <string>允许 SnapClip 截取窗口或选定区域。</string>
 </dict>
 </plist>

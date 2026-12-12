@@ -69,6 +69,7 @@ struct PinContentView: View {
 
     private var cornerRadius: CGFloat {
         let minSide = min(state.currentSize.width, state.currentSize.height)
+        if minSide < 24 { return 0 }
         return min(10, max(5, minSide * 0.16))
     }
 
@@ -77,7 +78,7 @@ struct PinContentView: View {
     }
 
     private var showToolbar: Bool {
-        state.isHovering && !state.isInteracting
+        state.isHovering && !state.isInteracting && PinWindowGeometry.fitsInlineControls(state.currentSize)
     }
 
     var body: some View {
@@ -110,13 +111,14 @@ struct PinContentView: View {
                 }
             }
 
-            if state.showZoomBadge {
+            if state.showZoomBadge && PinWindowGeometry.fitsInlineControls(state.currentSize) {
                 zoomBadgeOverlay
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
         .coordinateSpace(name: "pinRoot")
+        .help(PinWindowGeometry.fitsInlineControls(state.currentSize) ? "" : "拖动移动贴图，单击打开快捷菜单，右键查看更多操作")
         .onPreferenceChange(PinToolbarFrameKey.self) { rect in
             onToolbarFrameChanged(showToolbar ? rect : nil)
         }
@@ -218,7 +220,7 @@ struct PinContentView: View {
     }
 
     private var hoverToolbar: some View {
-        let compact = state.currentSize.width < 155
+        let compact = state.currentSize.width < 176
 
         return HStack(spacing: compact ? 2 : 4) {
             if isImagePin && state.isScaled && !compact {
@@ -281,12 +283,8 @@ struct PinContentView: View {
             state.sizeText
         }
 
-        let isVeryShort = state.currentSize.height < 72
-
         return VStack {
-            if !isVeryShort {
-                Spacer(minLength: 0)
-            }
+            Spacer(minLength: 0)
             Text(badgeText)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .monospacedDigit()
@@ -299,11 +297,8 @@ struct PinContentView: View {
                         .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
                 )
                 .clipShape(Capsule())
-            if isVeryShort {
-                // Centered vertically for very short strips
-            }
         }
-        .padding(.bottom, isVeryShort ? 0 : 10)
+        .padding(.bottom, 10)
     }
 }
 

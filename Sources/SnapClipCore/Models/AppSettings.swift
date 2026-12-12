@@ -14,7 +14,7 @@ public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .toggleClipboard: return "剪贴板历史"
         case .captureRegion: return "截屏"
-        case .pinLatestClipboard: return "贴图最新剪贴板"
+        case .pinLatestClipboard: return "将首条记录贴到屏幕"
         }
     }
 

@@ -50,17 +50,15 @@ public enum ClipboardTextInspector {
     /// Classifies clipboard text purely in memory without touching the filesystem.
     /// File-path candidates are returned as `.plain` until verified asynchronously.
     public static func fastTrait(for text: String) -> ClipboardTextTrait {
-        trait(for: text, fileExists: { _ in false })
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .plain }
+        return shortTextTrait(trimmed) ?? (looksLikeCode(text) ? .code : .plain)
     }
 
     /// Returns a normalized local path candidate if `text` looks like a single-line file path,
     /// without touching the filesystem.
     public static func candidateFilePath(for text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 1024, !trimmed.contains(where: \.isNewline) else {
-            return nil
-        }
-        return filePath(from: trimmed)
+        pathCandidate(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Classifies a clipboard text. Cheap enough to run for every visible row.
@@ -71,25 +69,31 @@ public enum ClipboardTextInspector {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .plain }
 
-        let isSingleLine = !trimmed.contains(where: \.isNewline)
-        if isSingleLine && trimmed.count <= 64 {
-            if let color = parseColor(trimmed) {
-                return .color(color)
-            }
-            if isEmail(trimmed) {
-                return .email(trimmed)
-            }
-            if isPhoneNumber(trimmed) {
-                return .phone(trimmed)
-            }
-        }
-        if isSingleLine && trimmed.count <= 1024, let path = filePath(from: trimmed), fileExists(path) {
+        if let trait = shortTextTrait(trimmed) { return trait }
+        if let path = pathCandidate(trimmed), fileExists(path) {
             return .filePath(path)
         }
-        if looksLikeCode(text) {
-            return .code
+        return looksLikeCode(text) ? .code : .plain
+    }
+
+    private static func shortTextTrait(_ text: String) -> ClipboardTextTrait? {
+        guard isSingleLine(text, maxLength: 64) else { return nil }
+        if text.hasPrefix("#") || text.hasPrefix("r") || text.hasPrefix("R"),
+           let color = parseColor(text) {
+            return .color(color)
         }
-        return .plain
+        if text.utf8.contains(UInt8(ascii: "@")), isEmail(text) { return .email(text) }
+        if isPhoneNumber(text) { return .phone(text) }
+        return nil
+    }
+
+    private static func isSingleLine(_ text: String, maxLength: Int) -> Bool {
+        var length = 0
+        for character in text {
+            guard length < maxLength, !character.isNewline else { return false }
+            length += 1
+        }
+        return true
     }
 
     // MARK: - Colour
@@ -177,9 +181,10 @@ public enum ClipboardTextInspector {
         return emailRegex.firstMatch(in: stripped, range: range) != nil
     }
 
+    private static let phoneCharacters = CharacterSet(charactersIn: "+0123456789 -()")
+
     private static func isPhoneNumber(_ s: String) -> Bool {
-        let allowed = CharacterSet(charactersIn: "+0123456789 -()")
-        guard s.unicodeScalars.allSatisfy(allowed.contains) else { return false }
+        guard s.unicodeScalars.allSatisfy(phoneCharacters.contains) else { return false }
         let digits = s.filter(\.isNumber)
         guard (7...15).contains(digits.count) else { return false }
         // Avoid classifying plain numbers (amounts, IDs) as phone numbers: require either
@@ -190,6 +195,12 @@ public enum ClipboardTextInspector {
 
     // MARK: - File paths
 
+    private static func pathCandidate(_ trimmed: String) -> String? {
+        guard trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") || trimmed.hasPrefix("file://"),
+              isSingleLine(trimmed, maxLength: 1024) else { return nil }
+        return filePath(from: trimmed)
+    }
+
     public static func filePath(from s: String) -> String? {
         if s.hasPrefix("file://"), let url = URL(string: s), url.isFileURL {
             return url.path
@@ -197,7 +208,7 @@ public enum ClipboardTextInspector {
         if s.hasPrefix("~/") {
             return (s as NSString).expandingTildeInPath
         }
-        if s.hasPrefix("/") && s.count > 1 {
+        if s.hasPrefix("/") && s != "/" {
             return s
         }
         return nil
@@ -207,6 +218,8 @@ public enum ClipboardTextInspector {
 
     public static func looksLikeCode(_ text: String) -> Bool {
         let sample = text.prefix(16_384)
+        // The scoring loop requires at least two nonempty lines separated by LF.
+        guard sample.utf8.contains(UInt8(ascii: "\n")) else { return false }
         var lineCount = 0
         var score = 0
         var indentedLines = 0
@@ -241,7 +254,7 @@ public enum ClipboardTextInspector {
 // MARK: - Search snippets
 
 public struct ClipboardSearchSnippet: Equatable, Sendable {
-    /// Display text (single line, possibly with leading/trailing ellipsis).
+    /// Display text, possibly with a leading or trailing ellipsis.
     public let text: String
     /// Ranges of `text` (as UTF-16 offsets) that match the query.
     public let matchRanges: [NSRange]
@@ -253,40 +266,64 @@ public struct ClipboardSearchSnippet: Equatable, Sendable {
 }
 
 public enum ClipboardSearchHighlighter {
-    /// Builds a single-line snippet of `source` centred on the first match of `query`.
+    private static let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+
+    /// By default the result is a single line. Detail views may retain indentation and line breaks.
     /// Returns `nil` when the query does not occur in `source`.
     public static func snippet(
         in source: String,
         query: String,
         maxLength: Int = 120,
-        leadingContext: Int = 18
+        leadingContext: Int = 18,
+        preserveFormatting: Bool = false
     ) -> ClipboardSearchSnippet? {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return nil }
+        guard let request = SnippetRequest(
+            query: query, maxLength: maxLength, leadingContext: leadingContext, preserveFormatting: preserveFormatting
+        ) else { return nil }
+        if let snippet = request.snippet(in: source) { return snippet }
+        // Keep the original single-line title behaviour for phrases split over lines.
+        guard !preserveFormatting, request.needle.contains(" ") else { return nil }
+        return request.snippet(in: collapseWhitespace(source))
+    }
 
-        let singleLine = collapseWhitespace(source)
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-        guard let firstMatch = singleLine.range(of: needle, options: options) else { return nil }
+    struct SnippetRequest: Sendable {
+        let needle: String
+        let maxLength: Int
+        let leadingContext: Int
+        let preserveFormatting: Bool
 
-        let distanceToMatch = singleLine.distance(from: singleLine.startIndex, to: firstMatch.lowerBound)
-        var start = singleLine.startIndex
-        var prefix = ""
-        if distanceToMatch > leadingContext {
-            start = singleLine.index(firstMatch.lowerBound, offsetBy: -leadingContext)
-            prefix = "…"
+        init?(query: String, maxLength: Int, leadingContext: Int, preserveFormatting: Bool) {
+            needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !needle.isEmpty, maxLength > 0 else { return nil }
+            self.maxLength = maxLength
+            self.leadingContext = max(0, min(leadingContext, maxLength - needle.count))
+            self.preserveFormatting = preserveFormatting
         }
-        let end = singleLine.index(start, offsetBy: maxLength, limitedBy: singleLine.endIndex) ?? singleLine.endIndex
-        let suffix = end < singleLine.endIndex ? "…" : ""
-        let body = prefix + String(singleLine[start..<end]) + suffix
 
-        return ClipboardSearchSnippet(text: body, matchRanges: matchRanges(of: needle, in: body))
+        // Search first, then normalize just the visible context. Normalizing the full
+        // payload first used to lose matches past the 4,096-character title budget.
+        func snippet(in source: String, beforeByte limit: Int? = nil) -> ClipboardSearchSnippet? {
+            guard let match = source.range(of: needle, options: options) else { return nil }
+            if let limit, source.utf8.distance(from: source.startIndex, to: match.lowerBound) >= limit {
+                return nil // The following window has the complete trailing context.
+            }
+            let start = source.index(match.lowerBound, offsetBy: -leadingContext, limitedBy: source.startIndex)
+                ?? source.startIndex
+            let end = source.index(start, offsetBy: maxLength, limitedBy: source.endIndex) ?? source.endIndex
+            let prefix = start == source.startIndex ? "" : "…"
+            let suffix = end == source.endIndex ? "" : "…"
+            let excerpt = source[start..<end]
+            let visible = source[match.lowerBound..<min(match.upperBound, end)]
+            let body = prefix + (preserveFormatting ? String(excerpt) : singleLine(excerpt)) + suffix
+            let term = preserveFormatting ? String(visible) : singleLine(visible)
+            return ClipboardSearchSnippet(text: body, matchRanges: matchRanges(of: term, in: body))
+        }
     }
 
     /// All (non-overlapping) occurrences of `query` inside `text`, as UTF-16 ranges.
     public static func matchRanges(of query: String, in text: String) -> [NSRange] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         var ranges: [NSRange] = []
         var searchStart = text.startIndex
         while searchStart < text.endIndex,
@@ -299,10 +336,14 @@ public enum ClipboardSearchHighlighter {
     }
 
     public static func collapseWhitespace(_ s: String) -> String {
+        singleLine(s.prefix(4096))
+    }
+
+    private static func singleLine(_ s: Substring) -> String {
         var result = ""
-        result.reserveCapacity(min(s.count, 4096))
+        result.reserveCapacity(s.utf8.count)
         var lastWasSpace = false
-        for ch in s.prefix(4096) {
+        for ch in s {
             if ch.isWhitespace || ch.isNewline {
                 if !lastWasSpace && !result.isEmpty {
                     result.append(" ")

@@ -107,8 +107,33 @@ public enum CaptureAnnotationRenderer {
         viewSize: CGSize,
         annotations: [CaptureAnnotation]
     ) throws -> CGImage {
-        let captureService = ScreenCaptureService()
-        let cropped = try captureService.crop(
+        try render(
+            displayImage: displayImage,
+            selectionRectInView: selectionRectInView,
+            viewSize: viewSize,
+            annotations: annotations
+        ) { mode, source, blockSize, radius in
+            switch mode {
+            case .pixelate:
+                return makePixelatedImage(from: source, blockSizePixels: blockSize)
+            case .gaussian:
+                return makeBlurredImage(from: source, radiusPixels: radius)
+            }
+        }
+    }
+
+    typealias RedactionEffect = (
+        _ mode: CaptureBlurMode, _ source: CGImage, _ blockSizePixels: Int, _ blurRadiusPixels: CGFloat
+    ) -> CGImage?
+
+    static func render(
+        displayImage: CGImage,
+        selectionRectInView: CGRect,
+        viewSize: CGSize,
+        annotations: [CaptureAnnotation],
+        makeEffect: RedactionEffect
+    ) throws -> CGImage {
+        let (cropped, pixelRect) = try ScreenCaptureService.cropWithPixelRect(
             displayImage: displayImage,
             selectionRectInView: selectionRectInView,
             viewSize: viewSize
@@ -119,9 +144,7 @@ public enum CaptureAnnotationRenderer {
 
         let scaleX = CGFloat(displayImage.width) / viewSize.width
         let scaleY = CGFloat(displayImage.height) / viewSize.height
-        let pixelOriginX = max(0, selectionRectInView.origin.x * scaleX).rounded(.down)
-        let pixelOriginY = max(0, selectionRectInView.origin.y * scaleY).rounded(.down)
-        let originInView = CGPoint(x: pixelOriginX / scaleX, y: pixelOriginY / scaleY)
+        let originInView = CGPoint(x: pixelRect.minX / scaleX, y: pixelRect.minY / scaleY)
 
         let avgScale = max(1, (scaleX + scaleY) * 0.5)
         let pixelBounds = CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height)
@@ -138,7 +161,8 @@ public enum CaptureAnnotationRenderer {
             scaleX: scaleX,
             scaleY: scaleY,
             blockSizePixels: pixelateBlockSize,
-            blurRadiusPixels: gaussianRadius
+            blurRadiusPixels: gaussianRadius,
+            makeEffect: makeEffect
         )
         let blurredRegion = makeRedactEffectRegion(
             mode: .gaussian,
@@ -149,7 +173,8 @@ public enum CaptureAnnotationRenderer {
             scaleX: scaleX,
             scaleY: scaleY,
             blockSizePixels: pixelateBlockSize,
-            blurRadiusPixels: gaussianRadius
+            blurRadiusPixels: gaussianRadius,
+            makeEffect: makeEffect
         )
 
         let colorSpace = cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB()
@@ -266,12 +291,11 @@ public enum CaptureAnnotationRenderer {
                     }
                 }
 
-                let effectRegion = (mode == .pixelate) ? pixelatedRegion : blurredRegion
-                guard !batch.isEmpty,
-                      let effectRegion,
-                      !batchTopLeftRect.isNull,
-                      !batchTopLeftRect.isEmpty else {
-                    continue
+                // Only strokes outside the crop may be skipped. A missing effect for a visible
+                // stroke must abort the entire export so the underlying pixels are never exposed.
+                guard !batchTopLeftRect.isEmpty else { continue }
+                guard let effectRegion = (mode == .pixelate) ? pixelatedRegion : blurredRegion else {
+                    throw ScreenCaptureError.redactionFailed
                 }
 
                 let batchBottomLeftRect = CGRect(
@@ -304,7 +328,7 @@ public enum CaptureAnnotationRenderer {
                         context.fillEllipse(in: dot)
                     } else {
                         context.setLineWidth(stroke.brushWidth)
-                        addSmoothStrokePath(points: stroke.points, to: context)
+                        addSmoothStrokePath(points: stroke.points, to: context, redactionWidth: stroke.brushWidth)
                         context.strokePath()
                     }
                 }
@@ -370,7 +394,8 @@ public enum CaptureAnnotationRenderer {
         scaleX: CGFloat,
         scaleY: CGFloat,
         blockSizePixels: Int,
-        blurRadiusPixels: CGFloat
+        blurRadiusPixels: CGFloat,
+        makeEffect: RedactionEffect
     ) -> RedactEffectRegion? {
         var unionTopLeft = CGRect.null
         for annotation in annotations {
@@ -433,13 +458,8 @@ public enum CaptureAnnotationRenderer {
             targetTopLeft = pixelBounds
         }
 
-        let effectImage: CGImage? = autoreleasepool {
-            switch mode {
-            case .pixelate:
-                return makePixelatedImage(from: sourceSubImage, blockSizePixels: blockSizePixels)
-            case .gaussian:
-                return makeBlurredImage(from: sourceSubImage, radiusPixels: blurRadiusPixels)
-            }
+        let effectImage = autoreleasepool {
+            makeEffect(mode, sourceSubImage, blockSizePixels, blurRadiusPixels)
         }
         guard let effectImage else { return nil }
 
@@ -452,7 +472,9 @@ public enum CaptureAnnotationRenderer {
         return RedactEffectRegion(image: effectImage, bottomLeftRect: bottomLeftRect)
     }
 
-    private static func addSmoothStrokePath(points: [CGPoint], to context: CGContext) {
+    private static func addSmoothStrokePath(
+        points: [CGPoint], to context: CGContext, redactionWidth: CGFloat? = nil
+    ) {
         guard let first = points.first else { return }
         context.beginPath()
         context.move(to: first)
@@ -460,12 +482,18 @@ public enum CaptureAnnotationRenderer {
             context.addLine(to: points[1])
             return
         }
+        var start = first
         for i in 1..<(points.count - 1) {
-            let mid = CGPoint(
-                x: (points[i].x + points[i + 1].x) * 0.5,
-                y: (points[i].y + points[i + 1].y) * 0.5
+            let join = CaptureStrokeJoin(
+                start: start, control: points[i], next: points[i + 1], redactionWidth: redactionWidth
             )
-            context.addQuadCurve(to: mid, control: points[i])
+            if join.preserveCorner {
+                context.addLine(to: points[i])
+                context.addLine(to: join.midpoint)
+            } else {
+                context.addQuadCurve(to: join.midpoint, control: points[i])
+            }
+            start = join.midpoint
         }
         if let last = points.last {
             context.addLine(to: last)

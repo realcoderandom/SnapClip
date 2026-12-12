@@ -13,35 +13,36 @@ public final class ClipboardMonitor {
     ]
     private static let legacyFilenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
 
-    private struct PreparedImage: Sendable {
-        let pngData: Data
-        let width: Int
-        let height: Int
-        let hash: String
-    }
-
     private let pasteboard: NSPasteboard
     private let store: ClipboardStore
     private let settings: AppSettings
+    private let imageBuffer: ClipboardImageBuffer
+    private var deferredImage: (change: Int, requiredBytes: Int)?
+    var imageQueueStats: ClipboardImageBuffer.Stats { imageBuffer.stats }
     private var timer: Timer?
     private var isMonitoring = false
     private var lastChangeCount: Int
+    private var copySequence: UInt64 = 0
     private var suppressedChangeCount: Int?
     private var activeImagePasteboardProvider: LazyImagePasteboardProvider?
-    private var pendingImageIngestionTask: Task<Void, Never>?
     private nonisolated(unsafe) var sleepObserver: Any?
     private nonisolated(unsafe) var wakeObserver: Any?
 
     public var onNewImageItem: ((ClipboardItem) -> Void)?
 
-    public init(
+    public convenience init(
         store: ClipboardStore,
         settings: AppSettings,
         pasteboard: NSPasteboard = .general
     ) {
+        self.init(store: store, settings: settings, pasteboard: pasteboard, imageBuffer: ClipboardImageBuffer())
+    }
+
+    init(store: ClipboardStore, settings: AppSettings, pasteboard: NSPasteboard, imageBuffer: ClipboardImageBuffer) {
         self.store = store
         self.settings = settings
         self.pasteboard = pasteboard
+        self.imageBuffer = imageBuffer
         self.lastChangeCount = pasteboard.changeCount
     }
 
@@ -64,11 +65,11 @@ public final class ClipboardMonitor {
 
     public func stop() {
         isMonitoring = false
+        copySequence &+= 1
+        deferredImage = nil
         timer?.invalidate()
         timer = nil
         removeSleepWakeObservers()
-        pendingImageIngestionTask?.cancel()
-        pendingImageIngestionTask = nil
     }
 
     private func scheduleTimer() {
@@ -125,44 +126,106 @@ public final class ClipboardMonitor {
         }
     }
 
-    public func copyItemToPasteboard(_ item: ClipboardItem) {
-        pasteboard.clearContents()
-        releaseActivePasteboardProvider()
-        switch item.kind {
-        case .text, .link:
-            if let text = store.fullTextContent(for: item) {
-                pasteboard.setString(text, forType: .string)
-            }
-        case .image:
-            if let fileURL = store.imageURL(for: item) {
-                autoreleasepool {
-                    if let data = try? Data(contentsOf: fileURL) {
-                        _ = writePNGWithLazyTIFF(data, backingFileURL: fileURL)
-                    }
-                }
-            }
-        }
-        suppressedChangeCount = pasteboard.changeCount
-        lastChangeCount = pasteboard.changeCount
+    public struct CopyTicket: Sendable {
+        fileprivate let monitor: ClipboardMonitor
+        fileprivate let sequence: UInt64
+        fileprivate let change: Int
     }
 
-    public func writeText(_ text: String, recordInStore: Bool = true) {
+    /// Reserve the user's copy intent before rendering a capture or loading a history item.
+    public func beginCopy() -> CopyTicket {
+        copySequence &+= 1
+        return CopyTicket(monitor: self, sequence: copySequence, change: pasteboard.changeCount)
+    }
+
+    public func isCurrent(_ ticket: CopyTicket) -> Bool {
+        ticket.monitor === self && ticket.sequence == copySequence && ticket.change == pasteboard.changeCount
+    }
+
+    public func copyItemToPasteboardAsync(
+        _ item: ClipboardItem, plainText: Bool = false, recordText: Bool = false, ticket: CopyTicket? = nil
+    ) async -> Bool {
+        await writeHistoryItem(item, plainText: plainText, recordText: recordText, ticket: ticket) != nil
+    }
+
+    /// Capture the version at write time, before focus restoration can suspend.
+    @MainActor
+    public struct PasteboardWrite {
+        fileprivate let ticket: CopyTicket
+
+        public var isCurrent: Bool { ticket.monitor.isCurrent(ticket) }
+    }
+
+    /// An external copy or a dismissed panel invalidates an outstanding load.
+    public func writeHistoryItem(
+        _ item: ClipboardItem, plainText: Bool = false, recordText: Bool = false, ticket: CopyTicket? = nil
+    ) async -> PasteboardWrite? {
+        let useImage = item.kind == .image && !plainText
+        guard !Task.isCancelled, useImage || item.canSubmitText else { return nil }
+        let request = ticket ?? beginCopy()
+        if useImage {
+            guard let data = await store.loadImageData(for: item),
+                  !Task.isCancelled, isCurrent(request),
+                  writeStoredImage(data, item: item) else { return nil }
+        } else {
+            let payload = item.kind == .image
+                ? await store.loadOCRText(for: item)
+                : await store.loadText(for: item)
+            guard let payload, !Task.isCancelled, isCurrent(request),
+                  setText(payload, recordInStore: recordText) else { return nil }
+        }
+        return PasteboardWrite(ticket: CopyTicket(monitor: self, sequence: copySequence, change: lastChangeCount))
+    }
+
+    public func copyItemToPasteboard(_ item: ClipboardItem) {
+        if item.kind == .image {
+            if let data = store.imageData(for: item) { writeStoredImage(data, item: item) }
+        } else if let text = store.fullTextContent(for: item) {
+            writeText(text, recordInStore: false)
+        }
+    }
+
+    private func prepareForWrite() {
+        // Consume any outstanding request even if the pasteboard rejects the new contents.
+        copySequence &+= 1
         pasteboard.clearContents()
         releaseActivePasteboardProvider()
-        pasteboard.setString(text, forType: .string)
+    }
+
+    @discardableResult
+    private func writeStoredImage(_ data: Data, item: ClipboardItem) -> Bool {
+        setImagePasteboard(data, backingFileURL: store.imageURL(for: item)).written
+    }
+
+    @discardableResult
+    public func writeText(_ text: String, recordInStore: Bool = true) -> Bool {
+        setText(text, recordInStore: recordInStore)
+    }
+
+    private func setText(_ text: String, recordInStore: Bool) -> Bool {
+        prepareForWrite()
+        let written = pasteboard.setString(text, forType: .string)
         suppressedChangeCount = pasteboard.changeCount
         lastChangeCount = pasteboard.changeCount
-        if recordInStore {
-            store.addText(text, sourceAppName: "SnapClip", sourceAppBundleID: Bundle.main.bundleIdentifier)
+        if written && recordInStore {
+            store.enqueueText(text, sourceAppName: "SnapClip", sourceAppBundleID: Bundle.main.bundleIdentifier)
         }
+        return written
+    }
+
+    @discardableResult
+    private func setImagePasteboard(
+        _ pngData: Data, backingFileURL: URL? = nil
+    ) -> (written: Bool, provider: LazyImagePasteboardProvider?) {
+        prepareForWrite()
+        let result = writePNGWithLazyTIFF(pngData, backingFileURL: backingFileURL)
+        suppressedChangeCount = pasteboard.changeCount
+        lastChangeCount = pasteboard.changeCount
+        return result
     }
 
     public func writeImagePNG(_ pngData: Data, width: Int, height: Int, recordInStore: Bool = true) -> ClipboardItem? {
-        pasteboard.clearContents()
-        releaseActivePasteboardProvider()
-        let provider = writePNGWithLazyTIFF(pngData, backingFileURL: nil)
-        suppressedChangeCount = pasteboard.changeCount
-        lastChangeCount = pasteboard.changeCount
+        let provider = setImagePasteboard(pngData).provider
         if recordInStore {
             let created = store.addImage(
                 pngData: pngData,
@@ -180,172 +243,131 @@ public final class ClipboardMonitor {
     }
 
     public func writeImagePNGAsync(_ pngData: Data, width: Int, height: Int, recordInStore: Bool = true) async -> ClipboardItem? {
-        pasteboard.clearContents()
-        releaseActivePasteboardProvider()
-        let provider = writePNGWithLazyTIFF(pngData, backingFileURL: nil)
-        suppressedChangeCount = pasteboard.changeCount
-        lastChangeCount = pasteboard.changeCount
-        if recordInStore {
-            let created = await store.addImageAsync(
-                pngData: pngData,
-                width: width,
-                height: height,
-                sourceAppName: "SnapClip",
-                sourceAppBundleID: Bundle.main.bundleIdentifier
-            )
+        guard recordInStore else {
+            setImagePasteboard(pngData)
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            enqueueImagePNG(pngData, width: width, height: height) { continuation.resume(returning: $0) }
+        }
+    }
+
+    public enum ImageWriteResult: Equatable, Sendable {
+        case written
+        case failed
+        case superseded
+    }
+
+    /// The return value reports the immediate pasteboard write. Completion reports history
+    /// persistence separately. Superseded requests never enter the history queue or call completion.
+    @discardableResult
+    public func enqueueImagePNG(
+        _ pngData: Data, width: Int, height: Int, ticket: CopyTicket? = nil,
+        completion: @escaping @MainActor (ClipboardItem?) -> Void = { _ in }
+    ) -> ImageWriteResult {
+        if let ticket, !isCurrent(ticket) { return .superseded }
+        let (written, provider) = setImagePasteboard(pngData)
+        let input = imageBuffer.stage(pngData)
+        store.enqueueImage(sourceAppName: "SnapClip", sourceAppBundleID: Bundle.main.bundleIdentifier) {
+            // At capacity, the active pasteboard provider already holds the latest capture.
+            // If replaced before this turn, report failure instead of queuing unbounded bytes.
+            guard let data = input?.read() ?? provider?.pendingPNG else { return nil }
+            return (data, width, height)
+        } completion: { [store] created in
             if let created, let fileURL = store.imageURL(for: created) {
                 provider?.switchToFileURL(fileURL)
             }
-            return created
+            completion(created)
         }
-        return nil
+        return written ? .written : .failed
     }
 
     public func checkPasteboard() {
         let currentCount = pasteboard.changeCount
         guard currentCount != lastChangeCount else { return }
-        lastChangeCount = currentCount
+        if let deferredImage, deferredImage.change == currentCount,
+           !imageBuffer.canAccept(deferredImage.requiredBytes) { return }
+        deferredImage = nil
 
         if suppressedChangeCount == currentCount {
             suppressedChangeCount = nil
+            lastChangeCount = currentCount
             return
         }
 
         let types = pasteboard.types ?? []
-        if settings.ignoreConcealedPasteboard,
-           !Self.ignoredTypes.isDisjoint(with: types) {
-            return
-        }
-
-        // Only query NSURL objects when file-URL types are actually present on the pasteboard.
-        if types.contains(.fileURL) || types.contains(Self.legacyFilenamesType) {
-            let hasFileURLs = (pasteboard.readObjects(
-                forClasses: [NSURL.self],
-                options: [.urlReadingFileURLsOnly: true]
-            ) as? [URL])?.isEmpty == false
-            if hasFileURLs {
-                return
-            }
-        }
-
         let frontApp = NSWorkspace.shared.frontmostApplication
         let sourceAppName = frontApp?.localizedName
         let sourceAppBundleID = frontApp?.bundleIdentifier
 
-        // 1. Images: capture raw bytes immediately on MainActor, then offload TIFF->PNG
-        // conversion, header-only dimension read, SHA-256, and atomic disk write off-main.
-        let rawPNG = types.contains(.png) ? pasteboard.data(forType: .png) : nil
-        let rawTIFF = (rawPNG == nil && types.contains(.tiff)) ? pasteboard.data(forType: .tiff) : nil
-        if rawPNG != nil || rawTIFF != nil {
-            enqueueImageIngestion(
-                rawPNG: rawPNG,
-                rawTIFF: rawTIFF,
-                sourceAppName: sourceAppName,
-                sourceAppBundleID: sourceAppBundleID
-            )
-            return
-        }
-
-        // 2. Text / Links
-        if types.contains(.string), let string = pasteboard.string(forType: .string) {
-            store.addText(
-                string,
-                sourceAppName: sourceAppName,
-                sourceAppBundleID: sourceAppBundleID
-            )
+        let requiredBytes = processPasteboardContent(
+            types: types,
+            hasFileURLs: hasFileURLs(in: types),
+            pngData: { types.contains(.png) ? pasteboard.data(forType: .png) : nil },
+            tiffData: { types.contains(.tiff) ? pasteboard.data(forType: .tiff) : nil },
+            text: { types.contains(.string) ? pasteboard.string(forType: .string) : nil },
+            sourceAppName: sourceAppName,
+            sourceAppBundleID: sourceAppBundleID
+        )
+        if let requiredBytes {
+            // A newer copy supersedes this one. Never reread the same large payload
+            // on every timer tick while the writer is still draining.
+            deferredImage = (currentCount, requiredBytes)
+        } else {
+            lastChangeCount = currentCount
         }
     }
 
+    private func hasFileURLs(in types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.fileURL) || types.contains(Self.legacyFilenamesType) else { return false }
+        return (pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL])?.isEmpty == false
+    }
+
+    /// Returns the required capacity only when the same pasteboard change should be retried.
+    @discardableResult
     internal func processPasteboardContent(
         types: [NSPasteboard.PasteboardType],
-        hasFileURLs: Bool,
+        hasFileURLs: @autoclosure () -> Bool,
         pngData: () -> Data?,
+        tiffData: () -> Data? = { nil },
         text: () -> String?,
         sourceAppName: String?,
         sourceAppBundleID: String?
-    ) {
+    ) -> Int? {
         if settings.ignoreConcealedPasteboard,
-           !Self.ignoredTypes.isDisjoint(with: Set(types)) {
-            return
+           !Self.ignoredTypes.isDisjoint(with: types) {
+            return nil
         }
 
         // Ignore file copies (Finder also puts file names/icons onto the pasteboard)
-        if hasFileURLs {
-            return
+        if hasFileURLs() {
+            return nil
         }
 
-        // 1. Images
-        if let data = pngData(),
-           let size = Self.readImagePixelSize(from: data) {
-            if let created = store.addImage(
-                pngData: data,
-                width: size.width,
-                height: size.height,
-                sourceAppName: sourceAppName,
-                sourceAppBundleID: sourceAppBundleID
-            ) {
-                onNewImageItem?(created)
-            }
-            return
-        }
-
-        // 2. Text / Links
-        if let string = text() {
-            store.addText(
-                string,
-                sourceAppName: sourceAppName,
-                sourceAppBundleID: sourceAppBundleID
-            )
-        }
-    }
-
-    private func enqueueImageIngestion(
-        rawPNG: Data?,
-        rawTIFF: Data?,
-        sourceAppName: String?,
-        sourceAppBundleID: String?
-    ) {
-        let previousTask = pendingImageIngestionTask
-        pendingImageIngestionTask = Task { @MainActor [weak self] in
-            await previousTask?.value
-            guard !Task.isCancelled, let self else { return }
-
-            let prepared = await Task.detached(priority: .userInitiated) {
-                Self.prepareImageData(rawPNG: rawPNG, rawTIFF: rawTIFF)
-            }.value
-
-            guard !Task.isCancelled, let prepared else { return }
-            if let created = await self.store.addImageAsync(
-                pngData: prepared.pngData,
-                width: prepared.width,
-                height: prepared.height,
-                precomputedHash: prepared.hash,
-                sourceAppName: sourceAppName,
-                sourceAppBundleID: sourceAppBundleID
-            ) {
+        // Snapshot pasteboard bytes now. All transforms and disk work run in
+        // the same FIFO as text events, without retaining AppKit objects.
+        if (types.contains(.png) || types.contains(.tiff)), !imageBuffer.canAccept(1) { return 1 }
+        let png = pngData()
+        if let data = png ?? tiffData() {
+            guard !data.isEmpty else { return nil }
+            guard let input = imageBuffer.stage(data) else { return data.count }
+            let needsConversion = png == nil
+            store.enqueueImage(sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID) {
+                let source = input.read()
+                guard let data = needsConversion ? Self.convertImageDataToPNG(source) : source,
+                      let size = Self.readImagePixelSize(from: data) else { return nil }
+                return (data, size.width, size.height)
+            } completion: { [weak self] created in
+                guard let self, self.isMonitoring, let created else { return }
                 self.onNewImageItem?(created)
             }
+        } else if let string = text() {
+            store.enqueueText(string, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
         }
-    }
-
-    private nonisolated static func prepareImageData(rawPNG: Data?, rawTIFF: Data?) -> PreparedImage? {
-        autoreleasepool {
-            let pngData: Data
-            if let rawPNG, !rawPNG.isEmpty {
-                pngData = rawPNG
-            } else if let rawTIFF, !rawTIFF.isEmpty,
-                      let converted = convertImageDataToPNG(rawTIFF) {
-                pngData = converted
-            } else {
-                return nil
-            }
-
-            guard let size = readImagePixelSize(from: pngData) else {
-                return nil
-            }
-            let hash = ClipboardStore.sha256Hex(pngData)
-            return PreparedImage(pngData: pngData, width: size.width, height: size.height, hash: hash)
-        }
+        return nil
     }
 
     /// Reads pixel dimensions from image container headers via ImageIO without decoding pixel buffers.
@@ -390,7 +412,7 @@ public final class ClipboardMonitor {
     private func writePNGWithLazyTIFF(
         _ pngData: Data,
         backingFileURL: URL?
-    ) -> LazyImagePasteboardProvider? {
+    ) -> (written: Bool, provider: LazyImagePasteboardProvider?) {
         let provider = LazyImagePasteboardProvider(
             source: backingFileURL.map(LazyImagePasteboardProvider.Source.fileURL) ?? .memory(pngData)
         ) { [weak self] finishedProvider in
@@ -401,15 +423,14 @@ public final class ClipboardMonitor {
             }
         }
         let item = NSPasteboardItem()
-        item.setDataProvider(provider, forTypes: [.png, .tiff])
-        item.setData(pngData, forType: .png)
-        if pasteboard.writeObjects([item]) {
+        if item.setDataProvider(provider, forTypes: [.png, .tiff]),
+           item.setData(pngData, forType: .png),
+           pasteboard.writeObjects([item]) {
             activeImagePasteboardProvider = provider
-            return provider
+            return (true, provider)
         } else {
             provider.invalidate()
-            pasteboard.setData(pngData, forType: .png)
-            return nil
+            return (pasteboard.setData(pngData, forType: .png), nil)
         }
     }
 
@@ -432,6 +453,13 @@ private final class LazyImagePasteboardProvider: NSObject, NSPasteboardItemDataP
     init(source: Source, onFinished: @escaping (LazyImagePasteboardProvider) -> Void) {
         self.source = source
         self.onFinished = onFinished
+    }
+
+    var pendingPNG: Data? {
+        lock.withLock {
+            guard case .memory(let data) = source else { return nil }
+            return data
+        }
     }
 
     /// Releases any retained in-memory PNG bytes once the image has been persisted to disk.

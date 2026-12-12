@@ -1,0 +1,1962 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SnapClip — App 图标与菜单栏 Icon 重设计对比</title>
+  <style>
+    :root {
+      --bg: #0b0d13;
+      --bg-elevated: #131722;
+      --bg-card: #161b28;
+      --bg-subtle: rgba(255, 255, 255, 0.04);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --badge-rec-bg: rgba(16, 185, 129, 0.16);
+      --badge-rec-text: #34d399;
+      --badge-cur-bg: rgba(148, 163, 184, 0.16);
+      --badge-cur-text: #cbd5e1;
+      --shadow-card: 0 18px 48px rgba(0, 0, 0, 0.35);
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f3f5f9;
+      --bg-elevated: #ffffff;
+      --bg-card: #ffffff;
+      --bg-subtle: rgba(15, 23, 42, 0.04);
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #0284c7;
+      --accent-soft: rgba(2, 132, 199, 0.12);
+      --badge-rec-bg: rgba(5, 150, 105, 0.12);
+      --badge-rec-text: #059669;
+      --badge-cur-bg: rgba(100, 116, 139, 0.12);
+      --badge-cur-text: #475569;
+      --shadow-card: 0 14px 36px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      padding-bottom: 80px;
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    /* Top Bar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 0;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .segmented button.active {
+      background: var(--bg-elevated);
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+    }
+
+    /* Hero Intro */
+    .hero {
+      padding: 36px 0 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .hero h1 {
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin-bottom: 8px;
+    }
+
+    .hero p {
+      color: var(--text-secondary);
+      max-width: 740px;
+      font-size: 14.5px;
+    }
+
+    .diagnosis-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+
+    .diagnosis-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .diagnosis-item strong {
+      display: block;
+      color: var(--text);
+      font-size: 13.5px;
+      margin-bottom: 4px;
+    }
+
+    /* Section Titles */
+    .section-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 40px 0 18px;
+      flex-wrap: wrap;
+    }
+
+    .section-header h2 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .section-header span {
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    /* Cards Grid */
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 1220px) {
+      .cards-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 780px) {
+      .cards-grid {
+        grid-template-columns: repeat(1, minmax(0, 1fr));
+      }
+    }
+
+    .design-card {
+      background: var(--bg-card);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      cursor: pointer;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+      position: relative;
+    }
+
+    .design-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-card);
+    }
+
+    .design-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent), var(--shadow-card);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+    }
+
+    .tag-current {
+      background: var(--badge-cur-bg);
+      color: var(--badge-cur-text);
+    }
+
+    .tag-rec {
+      background: var(--badge-rec-bg);
+      color: var(--badge-rec-text);
+    }
+
+    .tag-alt {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .card-radio {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      transition: all 0.18s ease;
+    }
+
+    .design-card.selected .card-radio {
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+
+    .design-card.selected .card-radio::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fff;
+    }
+
+    .icon-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px 0 8px;
+      border-radius: var(--radius-md);
+      background: radial-gradient(circle at 50% 35%, rgba(148, 163, 184, 0.12), transparent 72%);
+    }
+
+    .icon-stage svg {
+      width: 124px;
+      height: 124px;
+      display: block;
+    }
+
+    .card-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .card-en {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-top: 1px;
+    }
+
+    .card-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+      flex: 1;
+    }
+
+    /* Menu bar preview pills inside card */
+    .menubar-mini-box {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .menubar-mini-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .menubar-pills {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+    }
+
+    .mb-pill {
+      height: 36px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border);
+      position: relative;
+    }
+
+    .mb-pill.light {
+      background: rgba(244, 246, 250, 0.94);
+      color: #111827;
+    }
+
+    .mb-pill.dark {
+      background: rgba(22, 26, 36, 0.96);
+      color: #f8fafc;
+    }
+
+    .mb-pill.zoom {
+      background: var(--bg-subtle);
+      color: var(--text);
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.1) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.1) 1px, transparent 1px);
+      background-size: 6px 6px;
+    }
+
+    .swatches {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    /* macOS Simulator */
+    .macos-stage {
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-card);
+      position: relative;
+      min-height: 350px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: background 0.35s ease;
+    }
+
+    .wp-sequoia {
+      background:
+        radial-gradient(circle at 18% 22%, rgba(56, 189, 248, 0.45), transparent 44%),
+        radial-gradient(circle at 82% 28%, rgba(129, 140, 248, 0.42), transparent 46%),
+        radial-gradient(circle at 52% 88%, rgba(20, 184, 166, 0.34), transparent 50%),
+        linear-gradient(155deg, #0b132b 0%, #162244 48%, #0f172a 100%);
+    }
+
+    .wp-sonoma {
+      background:
+        radial-gradient(circle at 22% 25%, rgba(251, 146, 60, 0.55), transparent 45%),
+        radial-gradient(circle at 78% 22%, rgba(244, 114, 182, 0.45), transparent 48%),
+        radial-gradient(circle at 55% 85%, rgba(96, 165, 250, 0.5), transparent 55%),
+        linear-gradient(160deg, #fce7f3 0%, #dbeafe 52%, #e0e7ff 100%);
+    }
+
+    .wp-studio {
+      background:
+        radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.8), transparent 45%),
+        linear-gradient(155deg, #e2e8f0 0%, #cbd5e1 55%, #94a3b8 100%);
+    }
+
+    .wp-obsidian {
+      background:
+        radial-gradient(circle at 50% 15%, rgba(255, 255, 255, 0.08), transparent 50%),
+        linear-gradient(180deg, #18181b 0%, #09090b 100%);
+    }
+
+    /* Simulated macOS Menu Bar */
+    .macos-menubar {
+      height: 28px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 500;
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      user-select: none;
+    }
+
+    .macos-menubar.bar-dark {
+      background: rgba(15, 18, 28, 0.58);
+      color: rgba(255, 255, 255, 0.94);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .macos-menubar.bar-light {
+      background: rgba(255, 255, 255, 0.62);
+      color: rgba(15, 23, 42, 0.92);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+    }
+
+    .mb-left, .mb-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .mb-right {
+      gap: 10px;
+    }
+
+    .mb-status-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(128, 128, 128, 0.14);
+    }
+
+    .mb-icon-slot {
+      width: 24px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s ease;
+      position: relative;
+    }
+
+    .mb-icon-slot:hover {
+      background: rgba(128, 128, 128, 0.25);
+    }
+
+    .mb-icon-slot.active-slot {
+      background: rgba(56, 189, 248, 0.34);
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.75);
+    }
+
+    .macos-center-info {
+      padding: 28px 28px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .sim-callout {
+      background: rgba(15, 23, 42, 0.52);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f8fafc;
+      border-radius: 16px;
+      padding: 16px 20px;
+      max-width: 520px;
+    }
+
+    .sim-callout h3 {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .sim-callout p {
+      font-size: 13px;
+      color: rgba(241, 245, 249, 0.82);
+    }
+
+    .sim-bar-controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .sim-chip {
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(15, 23, 42, 0.48);
+      backdrop-filter: blur(12px);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .sim-chip.active {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: #ffffff;
+    }
+
+    /* Simulated macOS Dock */
+    .dock-wrapper {
+      display: flex;
+      justify-content: center;
+      padding: 10px 16px 18px;
+    }
+
+    .macos-dock {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+    }
+
+    .dock-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      position: relative;
+    }
+
+    .dock-item:hover {
+      transform: translateY(-7px) scale(1.08);
+    }
+
+    .dock-item svg {
+      width: 56px;
+      height: 56px;
+      display: block;
+    }
+
+    .dock-dot {
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.85);
+    }
+
+    .dock-sep {
+      width: 1px;
+      height: 44px;
+      background: rgba(255, 255, 255, 0.28);
+      margin: 0 4px 8px;
+    }
+
+    .dock-label {
+      position: absolute;
+      top: -30px;
+      white-space: nowrap;
+      font-size: 11px;
+      font-weight: 500;
+      color: #fff;
+      background: rgba(15, 23, 42, 0.78);
+      padding: 3px 8px;
+      border-radius: 6px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease;
+    }
+
+    .dock-item:hover .dock-label,
+    .dock-item.highlight .dock-label {
+      opacity: 1;
+    }
+
+    /* Scale Matrix Table */
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .matrix-scroll {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 880px;
+    }
+
+    th, td {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    th {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: var(--bg-subtle);
+    }
+
+    .scale-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 18px;
+    }
+
+    .scale-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .scale-cell span {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mb-compare-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mb-box {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+    }
+
+    .mb-box.dark {
+      background: #141821;
+      color: #f8fafc;
+    }
+
+    .mb-box.light {
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+
+    .score-pills {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .score-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .bars {
+      display: inline-flex;
+      gap: 3px;
+    }
+
+    .bar {
+      width: 12px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--border-strong);
+    }
+
+    .bar.on {
+      background: var(--accent);
+    }
+
+    .footer-note {
+      margin-top: 28px;
+      padding: 18px 20px;
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--text-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .footer-note code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      background: var(--bg-subtle);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container header-inner">
+      <div class="brand">
+        <div id="header-logo" style="width:32px;height:32px;"></div>
+        <div>
+          <div class="brand-title">SnapClip Icon Redesign Lab</div>
+          <div class="brand-sub">App 图标（macOS Squircle）与 18×18pt 菜单栏 Template Icon 纯 HTML 对比预览</div>
+        </div>
+      </div>
+      <div class="controls">
+        <div class="segmented" role="group" aria-label="风格筛选">
+          <button type="button" data-group-btn="minA" class="active">极简 A 深化 (3)</button>
+          <button type="button" data-group-btn="minimal">简约风格 (4)</button>
+          <button type="button" data-group-btn="classic">丰富质感 (4)</button>
+          <button type="button" data-group-btn="all">全部对比</button>
+        </div>
+        <div class="segmented" role="group" aria-label="页面主题">
+          <button type="button" data-theme-btn="dark" class="active">深色画布</button>
+          <button type="button" data-theme-btn="light">浅色画布</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <h1>SnapClip 视觉标识重设计方案对比</h1>
+        <p>
+          基于现有版本（<code>AppIcon.svg</code> 与 <code>StatusBarController.swift</code> 中的 18×18pt 矢量图标）进行诊断与 4 套差异化重设计。点击任意方案卡片，即可在下方的真实比例 macOS 菜单栏与 Dock 中实时预览效果。
+        </p>
+      </div>
+    </section>
+
+    <section class="diagnosis-strip">
+      <div class="diagnosis-item">
+        <strong>现状诊断 1 · 小尺寸细节过载</strong>
+        当前 App 图标同时塞入了网格点阵、4 个发光取景框、双层卡片、山峰太阳缩略图、文本横条、OCR 星芒与顶扣；缩放到 32px/16px 时内部元素容易糊成一团。
+      </div>
+      <div class="diagnosis-item">
+        <strong>现状诊断 2 · 菜单栏线条偏挤</strong>
+        当前 18×18pt 菜单栏图标在外圈 4 个角标内再套空心卡片与顶扣，间隙仅 ~1.5pt，在 1x 屏幕或复杂壁纸上轮廓辨识度偏弱。
+      </div>
+      <div class="diagnosis-item">
+        <strong>重设计核心原则</strong>
+        强化「Snap（精准取景/框选）」与「Clip（叠层剪贴/贴图）」的单一强轮廓，减少 60% 冗余微细节，让 App 图标与 18pt 菜单栏图标在几何基因上高度同源。
+      </div>
+    </section>
+
+    <div class="section-header">
+      <h2>1. 方案总览对比（现状 vs 4 套新方案）</h2>
+      <span>点击卡片切换下方 macOS 模拟器的当前展示方案</span>
+    </div>
+    <section id="cards-grid" class="cards-grid"></section>
+
+    <div class="section-header">
+      <h2>2. 真实比例 macOS 菜单栏 &amp; Dock 沉浸预览</h2>
+      <span>菜单栏右侧已并排放置全部 5 个 18×18pt 图标，可直接对比清晰度与视觉重量</span>
+    </div>
+    <section id="macos-stage" class="macos-stage wp-sequoia">
+      <div id="macos-menubar" class="macos-menubar bar-dark">
+        <div class="mb-left">
+          <span style="font-size:14px;"></span>
+          <strong>SnapClip</strong>
+          <span style="opacity:0.85;">文件</span>
+          <span style="opacity:0.85;">编辑</span>
+          <span style="opacity:0.85;">视图</span>
+          <span style="opacity:0.85;">窗口</span>
+        </div>
+        <div class="mb-right">
+          <span style="font-size:11px;opacity:0.72;margin-right:2px;">对比槽:</span>
+          <div id="menubar-slots" class="mb-status-group"></div>
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M2.5 7.2a9.2 9.2 0 0 1 13 0M5 10a5.8 5.8 0 0 1 8 0M7.8 12.8a1.9 1.9 0 0 1 2.4 0"/>
+            <circle cx="9" cy="14.5" r="0.8" fill="currentColor" stroke="none"/>
+          </svg>
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4">
+            <rect x="2" y="4.5" width="12.5" height="9" rx="2"/>
+            <rect x="3.8" y="6.3" width="7.2" height="5.4" rx="1" fill="currentColor" stroke="none"/>
+            <path d="M16 7.5v3" stroke-linecap="round"/>
+          </svg>
+          <span style="font-variant-numeric:tabular-nums;">周六 09:41</span>
+        </div>
+      </div>
+
+      <div class="macos-center-info">
+        <div class="sim-callout">
+          <h3 id="sim-title">方案一 · 光学叠片 (Optic Stack)</h3>
+          <p id="sim-desc"></p>
+        </div>
+        <div class="sim-bar-controls">
+          <button type="button" class="sim-chip active" data-wp="wp-sequoia" data-bar="bar-dark">深色极光壁纸</button>
+          <button type="button" class="sim-chip" data-wp="wp-sonoma" data-bar="bar-light">浅色霞光壁纸</button>
+          <button type="button" class="sim-chip" data-wp="wp-studio" data-bar="bar-light">银灰工作台</button>
+          <button type="button" class="sim-chip" data-wp="wp-obsidian" data-bar="bar-dark">纯黑曜石</button>
+        </div>
+      </div>
+
+      <div class="dock-wrapper">
+        <div id="macos-dock" class="macos-dock"></div>
+      </div>
+    </section>
+
+    <div class="section-header">
+      <h2>3. 多尺寸光学缩放矩阵与细节评估</h2>
+      <span>重点检验 32px / 16px（Spotlight 与访达列表）以及 18px 真实菜单栏尺寸的清晰度</span>
+    </div>
+    <section class="panel">
+      <div class="matrix-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:200px;">方案</th>
+              <th>App 图标多尺寸缩放（96 / 64 / 32 / 16 px）</th>
+              <th>菜单栏 18pt 实寸（深 / 浅）与 3× 放大</th>
+              <th style="width:220px;">维度评估</th>
+            </tr>
+          </thead>
+          <tbody id="matrix-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="footer-note">
+      <div>
+        选定方案后，可直接将对应的 SVG 与 CoreGraphics / <code>NSBezierPath</code> 绘制逻辑同步更新至
+        <code>Resources/AppIcon.svg</code>、<code>scripts/generate_app_icon.swift</code> 与
+        <code>Sources/SnapClipApp/Features/MenuBar/StatusBarController.swift</code>。
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);">纯 HTML + 内联 SVG · 零外部依赖</div>
+    </div>
+  </main>
+
+  <script>
+    const DESIGNS = [
+      {
+        id: "current",
+        group: "baseline",
+        badge: "现状版本",
+        badgeClass: "tag-current",
+        name: "现状 · 取景剪贴板",
+        en: "Current v1 · Viewfinder & Clip",
+        desc: "现有方案：深蓝底 + 点阵 + 四角取景框 + 旋转双卡片 + 山峰/文本/星芒细节。大图精致，但 32px 以下和 18pt 菜单栏偏拥挤。",
+        swatches: ["#1E3A8A", "#090E23", "#38BDF8", "#E0F2FE"],
+        scores: { small: 3, dock: 3, menubar: 3, distinct: 3 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#040B1A" flood-opacity="0.34"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="150" y1="100" x2="880" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#1E3A8A"/>
+                <stop offset="48%" stop-color="#172554"/>
+                <stop offset="100%" stop-color="#090E23"/>
+              </linearGradient>
+              <radialGradient id="${p}-g1" cx="56%" cy="34%" r="55%">
+                <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.48"/>
+                <stop offset="50%" stop-color="#2563EB" stop-opacity="0.16"/>
+                <stop offset="100%" stop-color="#090E23" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="${p}-g2" cx="28%" cy="82%" r="48%">
+                <stop offset="0%" stop-color="#6366F1" stop-opacity="0.35"/>
+                <stop offset="100%" stop-color="#090E23" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="${p}-rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.38"/>
+                <stop offset="30%" stop-color="#93C5FD" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+              </linearGradient>
+              <linearGradient id="${p}-bc" x1="300" y1="270" x2="660" y2="700" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.36"/>
+                <stop offset="100%" stop-color="#3B82F6" stop-opacity="0.18"/>
+              </linearGradient>
+              <linearGradient id="${p}-fc" x1="330" y1="280" x2="720" y2="750" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+                <stop offset="55%" stop-color="#E0F2FE" stop-opacity="0.88"/>
+                <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.78"/>
+              </linearGradient>
+              <linearGradient id="${p}-cl" x1="430" y1="255" x2="594" y2="335" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38BDF8"/>
+                <stop offset="50%" stop-color="#2563EB"/>
+                <stop offset="100%" stop-color="#1D4ED8"/>
+              </linearGradient>
+              <linearGradient id="${p}-br" x1="220" y1="220" x2="800" y2="800" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#67E8F9"/>
+                <stop offset="50%" stop-color="#38BDF8"/>
+                <stop offset="100%" stop-color="#818CF8"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <rect x="100" y="100" width="824" height="824" fill="url(#${p}-g1)"/>
+              <rect x="100" y="100" width="824" height="824" fill="url(#${p}-g2)"/>
+              <g opacity="0.14" fill="#BAE6FD">
+                <circle cx="260" cy="260" r="3"/><circle cx="386" cy="260" r="3"/><circle cx="512" cy="260" r="3"/><circle cx="638" cy="260" r="3"/><circle cx="764" cy="260" r="3"/>
+                <circle cx="260" cy="764" r="3"/><circle cx="386" cy="764" r="3"/><circle cx="512" cy="764" r="3"/><circle cx="638" cy="764" r="3"/><circle cx="764" cy="764" r="3"/>
+              </g>
+              <g fill="none" stroke="url(#${p}-br)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M 235 335 L 235 267 Q 235 235 267 235 L 335 235"/>
+                <path d="M 689 235 L 757 235 Q 789 235 789 267 L 789 335"/>
+                <path d="M 235 689 L 235 757 Q 235 789 267 789 L 335 789"/>
+                <path d="M 689 789 L 757 789 Q 789 789 789 757 L 789 689"/>
+              </g>
+              <g transform="translate(-34, -22) rotate(-7 512 520)">
+                <rect x="330" y="316" width="364" height="428" rx="44" fill="url(#${p}-bc)" stroke="#93C5FD" stroke-opacity="0.48" stroke-width="4"/>
+              </g>
+              <g>
+                <rect x="336" y="318" width="352" height="424" rx="44" fill="url(#${p}-fc)" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="4"/>
+                <rect x="384" y="406" width="256" height="126" rx="22" fill="#0284C7" fill-opacity="0.14"/>
+                <path d="M 412 508 L 468 450 L 512 492 L 548 458 L 612 508 Z" fill="#0284C7" fill-opacity="0.32"/>
+                <circle cx="586" cy="444" r="16" fill="#0EA5E9" fill-opacity="0.55"/>
+                <rect x="384" y="566" width="218" height="24" rx="12" fill="#1E3A8A" fill-opacity="0.26"/>
+                <rect x="384" y="612" width="154" height="24" rx="12" fill="#1E3A8A" fill-opacity="0.16"/>
+                <path d="M 604 592 L 614 616 L 638 626 L 614 636 L 604 660 L 594 636 L 570 626 L 594 616 Z" fill="#0EA5E9"/>
+              </g>
+              <rect x="430" y="280" width="164" height="72" rx="36" fill="url(#${p}-cl)" stroke="#BAE6FD" stroke-opacity="0.7" stroke-width="3.5"/>
+              <rect x="476" y="308" width="72" height="16" rx="8" fill="#E0F2FE" fill-opacity="0.9"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="url(#${p}-rim)" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <g stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 5.4V3.4C2 2.45 2.45 2 3.4 2H5.4"/>
+              <path d="M12.6 2H14.6C15.55 2 16 2.45 16 3.4V5.4"/>
+              <path d="M2 12.6V14.6C2 15.55 2.45 16 3.4 16H5.4"/>
+              <path d="M12.6 16H14.6C15.55 16 16 15.55 16 14.6V12.6"/>
+              <rect x="5.4" y="4.8" width="7.2" height="8.8" rx="1.7"/>
+            </g>
+            <rect x="7.1" y="3.85" width="3.8" height="1.9" rx="0.95" fill="currentColor"/>
+          </svg>
+        `
+      },
+      /* ================= 极简 A 深化系列 (Minimalist A Detail Variants) ================= */
+      {
+        id: "minA1",
+        group: "minA",
+        badge: "深化推荐 · 浮雕质感",
+        badgeClass: "tag-rec",
+        name: "极简 A1 · 浮雕双行",
+        en: "Monolith Cut · Tactile Depth",
+        desc: "在极简 A 骨架上增加克制的工艺细节：柔和内凹框线、卡片浅灰底衬与轻微浮雕阴影；内部升级为「主副双行剪贴条 + 右上角对焦小圆点」，既保留素白克制，又更有精致度。",
+        swatches: ["#FFFFFF", "#E6E9EF", "#18181B", "#71717A"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.18"/>
+              </filter>
+              <filter id="${p}-inksh" x="-15%" y="-15%" width="135%" height="140%">
+                <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.16"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="60%" stop-color="#F4F6F9"/>
+                <stop offset="100%" stop-color="#E6E9F0"/>
+              </linearGradient>
+              <linearGradient id="${p}-ink" x1="280" y1="260" x2="740" y2="760" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#27272A"/>
+                <stop offset="100%" stop-color="#09090B"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Subtle machined inner hairline groove -->
+              <rect x="164" y="164" width="696" height="696" rx="134" fill="none" stroke="#CBD5E1" stroke-opacity="0.45" stroke-width="3.5"/>
+              <!-- Soft recessed card fill inside the frame -->
+              <rect x="278" y="278" width="468" height="468" rx="74" fill="#FFFFFF" fill-opacity="0.92"/>
+              <g filter="url(#${p}-inksh)">
+                <!-- Main Charcoal Open-Corner Frame -->
+                <path d="M 526 278 H 356 Q 278 278 278 356 V 668 Q 278 746 356 746 H 668 Q 746 746 746 668 V 498"
+                      fill="none" stroke="url(#${p}-ink)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Precision Top-Right Snap L-Bracket -->
+                <path d="M 624 278 H 696 Q 746 278 746 328 V 400"
+                      fill="none" stroke="url(#${p}-ink)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>
+              <!-- Subtle focus dot tucked inside the snap corner -->
+              <circle cx="656" cy="368" r="24" fill="#18181B" fill-opacity="0.22"/>
+              <!-- Two-line balanced snippet bars -->
+              <rect x="382" y="458" width="260" height="54" rx="27" fill="url(#${p}-ink)"/>
+              <rect x="382" y="548" width="174" height="46" rx="23" fill="#71717A" fill-opacity="0.48"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M9.6 2.6H4.8C3.6 2.6 2.6 3.6 2.6 4.8V13.2C2.6 14.4 3.6 15.4 4.8 15.4H13.2C14.4 15.4 15.4 14.4 15.4 13.2V8.4"
+                  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12.2 2.6H14.2C14.9 2.6 15.4 3.1 15.4 3.8V5.8"
+                  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M6 7.8H11.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="M6 10.8H9.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.65"/>
+          </svg>
+        `
+      },
+      {
+        id: "minA2",
+        group: "minA",
+        badge: "深化 · 叠层剪贴",
+        badgeClass: "tag-alt",
+        name: "极简 A2 · 叠纸顶扣",
+        en: "Monolith Cut · Layered Clip",
+        desc: "补强「剪贴板历史 + 贴图」语义：在墨黑缺角主框后方露出一层极淡银灰底页，并在顶部增加极简剪贴卡扣细节，黑白灰三阶层次非常耐看。",
+        swatches: ["#FFFFFF", "#CBD5E1", "#27272A", "#09090B"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.18"/>
+              </filter>
+              <filter id="${p}-cardsh" x="-18%" y="-18%" width="140%" height="145%">
+                <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.16"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="100%" stop-color="#EAECEF"/>
+              </linearGradient>
+              <linearGradient id="${p}-ink" x1="300" y1="260" x2="760" y2="760" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#27272A"/>
+                <stop offset="100%" stop-color="#111114"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Back stacked history sheet (soft silver-slate, offset bottom-left) -->
+              <rect x="236" y="330" width="442" height="442" rx="78" fill="#DCE1EA" stroke="#C5CDD9" stroke-width="5"/>
+              <!-- Front crisp white sheet with elevation -->
+              <g filter="url(#${p}-cardsh)">
+                <rect x="310" y="270" width="452" height="452" rx="76" fill="#FFFFFF"/>
+              </g>
+              <!-- Charcoal open-corner frame around front sheet -->
+              <path d="M 552 270 H 386 Q 310 270 310 346 V 646 Q 310 722 386 722 H 686 Q 762 722 762 646 V 480"
+                    fill="none" stroke="url(#${p}-ink)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Top-Right Snap L-Corner -->
+              <path d="M 648 270 H 712 Q 762 270 762 320 V 384"
+                    fill="none" stroke="url(#${p}-ink)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Minimal top clip clasp notch -->
+              <rect x="434" y="242" width="108" height="56" rx="28" fill="url(#${p}-ink)"/>
+              <rect x="464" y="262" width="48" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.88"/>
+              <!-- Clean inner image + text block silhouette -->
+              <rect x="404" y="390" width="264" height="122" rx="26" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="4"/>
+              <rect x="404" y="548" width="212" height="42" rx="21" fill="url(#${p}-ink)"/>
+              <rect x="404" y="610" width="136" height="34" rx="17" fill="#94A3B8" fill-opacity="0.55"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M9.6 3.2H5.2C4 3.2 3 4.2 3 5.4V13.4C3 14.6 4 15.6 5.2 15.6H13.2C14.4 15.6 15.4 14.6 15.4 13.4V8.8"
+                  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12.2 3.2H14.2C14.9 3.2 15.4 3.7 15.4 4.4V6.4"
+                  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="6.6" y="1.9" width="3.8" height="2.2" rx="1.1" fill="currentColor"/>
+            <rect x="6" y="8.4" width="6" height="2.2" rx="1.1" fill="currentColor"/>
+          </svg>
+        `
+      },
+      {
+        id: "minA3",
+        group: "minA",
+        badge: "深化 · 点睛蓝标",
+        badgeClass: "tag-alt",
+        name: "极简 A3 · 墨白蓝角",
+        en: "Monolith Cut · Cobalt Accent",
+        desc: "90% 黑白极简 + 10% 精准功能色：仅将右上角截屏 L 折角与焦点击活为苹果原生钴蓝（#2563EB），并在四角加入极细校准刻度，在 Dock 中兼具极简克制与一眼识别。",
+        swatches: ["#FFFFFF", "#18181B", "#2563EB", "#93C5FD"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.18"/>
+              </filter>
+              <filter id="${p}-accentglow" x="-30%" y="-30%" width="160%" height="160%">
+                <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#2563EB" flood-opacity="0.32"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="65%" stop-color="#F5F7FA"/>
+                <stop offset="100%" stop-color="#E7ECF3"/>
+              </linearGradient>
+              <linearGradient id="${p}-ink" x1="270" y1="270" x2="750" y2="750" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#27272A"/>
+                <stop offset="100%" stop-color="#09090B"/>
+              </linearGradient>
+              <linearGradient id="${p}-blue" x1="600" y1="260" x2="770" y2="430" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#3B82F6"/>
+                <stop offset="100%" stop-color="#1D4ED8"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Delicate Swiss calibration ticks on outer axes -->
+              <g stroke="#94A3B8" stroke-opacity="0.45" stroke-width="6" stroke-linecap="round">
+                <line x1="512" y1="176" x2="512" y2="206"/>
+                <line x1="512" y1="818" x2="512" y2="848"/>
+                <line x1="176" y1="512" x2="206" y2="512"/>
+                <line x1="818" y1="512" x2="848" y2="512"/>
+              </g>
+              <!-- Clean recessed card fill -->
+              <rect x="278" y="278" width="468" height="468" rx="76" fill="#FFFFFF"/>
+              <!-- Main Charcoal Open-Corner Frame -->
+              <path d="M 526 278 H 356 Q 278 278 278 356 V 668 Q 278 746 356 746 H 668 Q 746 746 746 668 V 498"
+                    fill="none" stroke="url(#${p}-ink)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Signature Cobalt-Blue Snap Corner + Focus Dot -->
+              <g filter="url(#${p}-accentglow)">
+                <path d="M 622 278 H 696 Q 746 278 746 328 V 402"
+                      fill="none" stroke="url(#${p}-blue)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="654" cy="370" r="28" fill="url(#${p}-blue)"/>
+              </g>
+              <!-- Clean Minimal Captured-Card Interior -->
+              <rect x="380" y="452" width="264" height="104" rx="28" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="4"/>
+              <rect x="380" y="590" width="184" height="46" rx="23" fill="url(#${p}-ink)"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M9.6 2.6H4.8C3.6 2.6 2.6 3.6 2.6 4.8V13.2C2.6 14.4 3.6 15.4 4.8 15.4H13.2C14.4 15.4 15.4 14.4 15.4 13.2V8.4"
+                  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12.2 2.6H14.2C14.9 2.6 15.4 3.1 15.4 3.8V5.8"
+                  stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="12.1" cy="5.9" r="1.35" fill="currentColor"/>
+            <rect x="5.8" y="9.2" width="6.2" height="2.4" rx="1.2" fill="currentColor"/>
+          </svg>
+        `
+      },
+      /* ================= 简约风格系列 (Minimalist Series) ================= */
+      {
+        id: "min1",
+        group: "minimal",
+        badge: "极简 A 原版",
+        badgeClass: "tag-current",
+        name: "极简 A · 墨白缺角",
+        en: "Monolith Cut · Pure Minimal",
+        desc: "极致克制的黑白平面语言：哑光瓷白底 + 一枚炭黑圆角卡片，右上角被一枚利落的 L 形截屏角标切开。无多余渐变与装饰，耐看不过时。",
+        swatches: ["#FAFAFA", "#EAECEF", "#18181B", "#71717A"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.18"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="100%" stop-color="#ECEEF2"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Clean Charcoal Clipped Sheet with open top-right snap notch -->
+              <path d="M 520 278 H 352 Q 278 278 278 352 V 672 Q 278 746 352 746 H 672 Q 746 746 746 672 V 504"
+                    fill="none" stroke="#18181B" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Crisp Top-Right Snap Corner Accent -->
+              <path d="M 612 278 H 696 Q 746 278 746 328 V 412"
+                    fill="none" stroke="#18181B" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+              <!-- Minimal Inner Solid Clip Bar -->
+              <rect x="406" y="470" width="212" height="84" rx="42" fill="#18181B"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M9.6 2.6H4.8C3.6 2.6 2.6 3.6 2.6 4.8V13.2C2.6 14.4 3.6 15.4 4.8 15.4H13.2C14.4 15.4 15.4 14.4 15.4 13.2V8.4"
+                  stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12.2 2.6H14.2C14.9 2.6 15.4 3.1 15.4 3.8V5.8"
+                  stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="6.2" y="7.8" width="5.6" height="2.4" rx="1.2" fill="currentColor"/>
+          </svg>
+        `
+      },
+      {
+        id: "min2",
+        group: "minimal",
+        badge: "简约 · 暗夜极纯",
+        badgeClass: "tag-alt",
+        name: "极简 B · 曜石单框",
+        en: "Obsidian Frame · Monochrome",
+        desc: "纯黑极简工具美学（类似 Vercel / Raycast）：深墨黑底上仅以对角双折线与居中纯白圆角方块构图，去掉所有拟物与炫光，克制而锋利。",
+        swatches: ["#141518", "#0A0B0D", "#FFFFFF", "#A1A1AA"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 4 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#000000" flood-opacity="0.42"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#1E2025"/>
+                <stop offset="100%" stop-color="#0B0C0F"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Diagonal minimal viewfinder strokes -->
+              <path d="M 256 420 V 326 Q 256 256 326 256 H 420" fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="52" stroke-linecap="round"/>
+              <path d="M 604 768 H 698 Q 768 768 768 698 V 604" fill="none" stroke="#FFFFFF" stroke-opacity="0.92" stroke-width="52" stroke-linecap="round"/>
+              <!-- Single Pure White Center Clip Block -->
+              <rect x="372" y="372" width="280" height="280" rx="74" fill="#FFFFFF"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="5"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M2.4 6.6V4.1C2.4 3.15 3.15 2.4 4.1 2.4H6.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <path d="M11.4 15.6H13.9C14.85 15.6 15.6 14.85 15.6 13.9V11.4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <rect x="5.7" y="5.7" width="6.6" height="6.6" rx="2" fill="currentColor"/>
+          </svg>
+        `
+      },
+      {
+        id: "min3",
+        group: "minimal",
+        badge: "简约 · 柔雾浅蓝",
+        badgeClass: "tag-alt",
+        name: "极简 C · 雾蓝双叠",
+        en: "Mist Stack · Nordic Flat",
+        desc: "低饱和冰雾蓝底 + 纯扁平深海蓝双层圆角剪影，用负空间间隙自然表达「剪贴板叠层 + 贴图」语义，视觉零压迫感，久看不腻。",
+        swatches: ["#EEF4FB", "#DCE7F5", "#1D4ED8", "#60A5FA"],
+        scores: { small: 5, dock: 4, menubar: 5, distinct: 4 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#1E3A8A" flood-opacity="0.16"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#F5F9FF"/>
+                <stop offset="100%" stop-color="#DCE8F8"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Back soft-blue offset silhouette -->
+              <rect x="268" y="268" width="368" height="368" rx="92" fill="#93C5FD"/>
+              <!-- Crisp negative-space halo + Front solid deep cobalt card -->
+              <rect x="366" y="366" width="408" height="408" rx="104" fill="#E6F0FC"/>
+              <rect x="388" y="388" width="364" height="364" rx="92" fill="#1D4ED8"/>
+              <!-- Single minimal white focus dot in corner -->
+              <circle cx="570" cy="570" r="46" fill="#FFFFFF"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M10.8 2.6H5.2C3.75 2.6 2.6 3.75 2.6 5.2V10.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <rect x="6" y="6" width="9.4" height="9.4" rx="2.6" stroke="currentColor" stroke-width="1.75"/>
+          </svg>
+        `
+      },
+      {
+        id: "min4",
+        group: "minimal",
+        badge: "简约 · 瑞士留白",
+        badgeClass: "tag-alt",
+        name: "极简 D · 纸墨一点",
+        en: "Swiss Dot · Focus Mark",
+        desc: "借鉴瑞士平面与日式留白：暖米白纸感底面 + 极简四角短线取景框 + 中央一枚朱红对焦点。少到不能再少，18pt 菜单栏图标清爽如系统原生符号。",
+        swatches: ["#F6F4EF", "#E7E3D8", "#1C1917", "#DC2626"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#1C1917" flood-opacity="0.18"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FAF9F5"/>
+                <stop offset="100%" stop-color="#EAE6DC"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Four calm, generous-breathing Swiss corner ticks -->
+              <g fill="none" stroke="#1C1917" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M 264 388 V 326 Q 264 264 326 264 H 388"/>
+                <path d="M 636 264 H 698 Q 760 264 760 326 V 388"/>
+                <path d="M 264 636 V 698 Q 264 760 326 760 H 388"/>
+                <path d="M 636 760 H 698 Q 760 760 760 698 V 636"/>
+              </g>
+              <!-- Single signature vermilion focal point -->
+              <circle cx="512" cy="512" r="96" fill="#DC2626"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <g stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.5 5.8V4.2C2.5 3.25 3.25 2.5 4.2 2.5H5.8"/>
+              <path d="M12.2 2.5H13.8C14.75 2.5 15.5 3.25 15.5 4.2V5.8"/>
+              <path d="M2.5 12.2V13.8C2.5 14.75 3.25 15.5 4.2 15.5H5.8"/>
+              <path d="M12.2 15.5H13.8C14.75 15.5 15.5 14.75 15.5 13.8V12.2"/>
+            </g>
+            <circle cx="9" cy="9" r="2.35" fill="currentColor"/>
+          </svg>
+        `
+      },
+      /* ================= 丰富质感系列 (Classic Rich Series) ================= */
+      {
+        id: "opt1",
+        group: "classic",
+        badge: "质感 · 品牌进化",
+        badgeClass: "tag-rec",
+        name: "方案一 · 光学叠片",
+        en: "Optic Stack · Refined Native",
+        desc: "保留深蓝光学基因，彻底删去琐碎内部元素：以「对角精准取景框 + 立体毛玻璃双叠片 + 光学对焦点」建立极强轮廓，大至 512px 精致、小至 16px 依然利落。",
+        swatches: ["#0F2766", "#070B1A", "#38BDF8", "#F8FAFC"],
+        scores: { small: 5, dock: 4, menubar: 5, distinct: 4 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#030712" flood-opacity="0.38"/>
+              </filter>
+              <filter id="${p}-cardsh" x="-20%" y="-20%" width="145%" height="150%">
+                <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#020617" flood-opacity="0.48"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="160" y1="100" x2="860" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#1D4ED8"/>
+                <stop offset="46%" stop-color="#0F1F4D"/>
+                <stop offset="100%" stop-color="#070B19"/>
+              </linearGradient>
+              <radialGradient id="${p}-glow" cx="68%" cy="24%" r="60%">
+                <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.52"/>
+                <stop offset="52%" stop-color="#2563EB" stop-opacity="0.14"/>
+                <stop offset="100%" stop-color="#070B19" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="${p}-back" x1="250" y1="250" x2="680" y2="700" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.52"/>
+                <stop offset="100%" stop-color="#2563EB" stop-opacity="0.22"/>
+              </linearGradient>
+              <linearGradient id="${p}-front" x1="340" y1="300" x2="760" y2="760" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="65%" stop-color="#EBF6FF"/>
+                <stop offset="100%" stop-color="#CBE8FF"/>
+              </linearGradient>
+              <linearGradient id="${p}-accent" x1="220" y1="220" x2="800" y2="800" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#67E8F9"/>
+                <stop offset="100%" stop-color="#38BDF8"/>
+              </linearGradient>
+              <linearGradient id="${p}-rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+                <stop offset="32%" stop-color="#93C5FD" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <rect x="100" y="100" width="824" height="824" fill="url(#${p}-glow)"/>
+              <!-- Precision Diagonal Viewfinder Brackets (TL & BR) -->
+              <g fill="none" stroke="url(#${p}-accent)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M 226 372 L 226 274 Q 226 226 274 226 L 372 226"/>
+                <path d="M 652 798 L 750 798 Q 798 798 798 750 L 798 652"/>
+              </g>
+              <!-- Back Translucent Clip Card -->
+              <rect x="286" y="294" width="354" height="394" rx="68" fill="url(#${p}-back)" stroke="#BAE6FD" stroke-opacity="0.58" stroke-width="5"/>
+              <!-- Front Sculpted Porcelain Card -->
+              <g filter="url(#${p}-cardsh)">
+                <rect x="374" y="348" width="366" height="404" rx="72" fill="url(#${p}-front)" stroke="#FFFFFF" stroke-width="5"/>
+                <!-- Clean Top Clip Pill -->
+                <rect x="488" y="394" width="138" height="30" rx="15" fill="#0284C7" fill-opacity="0.22"/>
+                <!-- Precision Inner Optical Frame -->
+                <rect x="438" y="468" width="238" height="214" rx="38" fill="#0284C7" fill-opacity="0.11" stroke="#38BDF8" stroke-opacity="0.35" stroke-width="4"/>
+                <!-- Single Luminous Focus / Vision Core -->
+                <circle cx="557" cy="575" r="46" fill="#0EA5E9"/>
+                <circle cx="557" cy="575" r="20" fill="#E0F2FE"/>
+              </g>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="url(#${p}-rim)" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M2.2 6.4V3.8C2.2 2.9 2.9 2.2 3.8 2.2H6.4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <path d="M11.6 15.8H14.2C15.1 15.8 15.8 15.1 15.8 14.2V11.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <rect x="5.3" y="4.8" width="7.8" height="8.6" rx="2.1" stroke="currentColor" stroke-width="1.65"/>
+            <circle cx="9.2" cy="9.1" r="1.45" fill="currentColor"/>
+          </svg>
+        `
+      },
+      {
+        id: "opt2",
+        group: "classic",
+        badge: "专业硬件风",
+        badgeClass: "tag-alt",
+        name: "方案二 · 快门图钉",
+        en: "Shutter Pin · Pro Obsidian",
+        desc: "致敬精密相机与 Apple Pro 工具：拉丝曜石黑机身 + 高反差极简白卡片 + 国际橙快门取景角标与红点。在满屏蓝紫色图标的 Dock 中辨识度拉满。",
+        swatches: ["#18181B", "#09090B", "#FF5A1F", "#FAFAFA"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#000000" flood-opacity="0.45"/>
+              </filter>
+              <filter id="${p}-cardsh" x="-20%" y="-20%" width="145%" height="150%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000000" flood-opacity="0.55"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#27272A"/>
+                <stop offset="45%" stop-color="#141417"/>
+                <stop offset="100%" stop-color="#09090B"/>
+              </linearGradient>
+              <radialGradient id="${p}-sheen" cx="50%" cy="12%" r="58%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="${p}-orange" x1="220" y1="220" x2="800" y2="800" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FF7849"/>
+                <stop offset="100%" stop-color="#EA3A0C"/>
+              </linearGradient>
+              <linearGradient id="${p}-sheet" x1="300" y1="280" x2="720" y2="740" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="100%" stop-color="#E4E4E7"/>
+              </linearGradient>
+              <linearGradient id="${p}-rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+                <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <rect x="100" y="100" width="824" height="824" fill="url(#${p}-sheen)"/>
+              <!-- Subtle machined inner frame -->
+              <rect x="176" y="176" width="672" height="672" rx="126" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="4"/>
+              <!-- Back clipped layer in matte titanium -->
+              <rect x="266" y="276" width="388" height="388" rx="76" fill="#27272A" stroke="#52525B" stroke-width="5"/>
+              <!-- Front tactile white capture sheet -->
+              <g filter="url(#${p}-cardsh)">
+                <rect x="364" y="346" width="394" height="404" rx="82" fill="url(#${p}-sheet)"/>
+                <!-- Crisp dark cutout lines suggesting captured snippet -->
+                <rect x="434" y="458" width="166" height="36" rx="18" fill="#18181B" fill-opacity="0.86"/>
+                <rect x="434" y="524" width="246" height="32" rx="16" fill="#18181B" fill-opacity="0.18"/>
+                <rect x="434" y="582" width="188" height="32" rx="16" fill="#18181B" fill-opacity="0.12"/>
+              </g>
+              <!-- Signature International Orange Crop Corner + Shutter Pin -->
+              <path d="M 222 410 L 222 280 Q 222 222 280 222 L 410 222" fill="none" stroke="url(#${p}-orange)" stroke-width="46" stroke-linecap="round"/>
+              <circle cx="678" cy="432" r="44" fill="url(#${p}-orange)"/>
+              <circle cx="678" cy="432" r="14" fill="#FFF7ED" fill-opacity="0.88"/>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="url(#${p}-rim)" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M2.2 7.5V4C2.2 3 3 2.2 4 2.2H7.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+            <rect x="5.4" y="5.4" width="10.2" height="10.2" rx="2.7" stroke="currentColor" stroke-width="1.65"/>
+            <circle cx="12.2" cy="8.7" r="1.4" fill="currentColor"/>
+            <path d="M8 11.8H11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        `
+      },
+      {
+        id: "opt3",
+        group: "classic",
+        badge: "苹果原生浅色",
+        badgeClass: "tag-alt",
+        name: "方案三 · 灵动折页",
+        en: "Liquid Prism · Ceramic Light",
+        desc: "跳出深色底疲劳，采用苹果原生陶瓷白底（呼应备忘录/照片/预览）；两片半透明霓虹蓝与青绿玻璃框交叠，交汇处自然形成「截屏入剪贴板」的焦点视窗。",
+        swatches: ["#F8FAFC", "#2563EB", "#06B6D4", "#6366F1"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 4 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.22"/>
+              </filter>
+              <filter id="${p}-glass" x="-20%" y="-20%" width="140%" height="145%">
+                <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#1E3A8A" flood-opacity="0.24"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="65%" stop-color="#F1F5F9"/>
+                <stop offset="100%" stop-color="#E2E8F0"/>
+              </linearGradient>
+              <linearGradient id="${p}-pane1" x1="230" y1="230" x2="640" y2="640" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#3B82F6"/>
+                <stop offset="100%" stop-color="#4F46E5"/>
+              </linearGradient>
+              <linearGradient id="${p}-pane2" x1="390" y1="380" x2="800" y2="790" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.92"/>
+                <stop offset="100%" stop-color="#0284C7" stop-opacity="0.92"/>
+              </linearGradient>
+              <linearGradient id="${p}-overlap" x1="380" y1="380" x2="640" y2="640" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+                <stop offset="100%" stop-color="#E0F2FE" stop-opacity="0.92"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+              <clipPath id="${p}-p1clip">
+                <rect x="234" y="234" width="406" height="406" rx="92"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <!-- Back Blue/Indigo Frame (Clipboard) -->
+              <g filter="url(#${p}-glass)">
+                <rect x="234" y="234" width="406" height="406" rx="92" fill="url(#${p}-pane1)"/>
+              </g>
+              <!-- Front Cyan/Azure Translucent Frame (Capture) -->
+              <g filter="url(#${p}-glass)">
+                <rect x="384" y="384" width="406" height="406" rx="92" fill="url(#${p}-pane2)" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="5"/>
+              </g>
+              <!-- Crisp Luminous Intersection Window -->
+              <g clip-path="url(#${p}-p1clip)">
+                <rect x="384" y="384" width="406" height="406" rx="92" fill="url(#${p}-overlap)"/>
+              </g>
+              <!-- Subtle Viewfinder Crosshair inside Intersection -->
+              <g stroke="#0284C7" stroke-width="18" stroke-linecap="round">
+                <path d="M 512 464 V 560"/>
+                <path d="M 464 512 H 560"/>
+              </g>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <rect x="2.2" y="2.2" width="9.2" height="9.2" rx="2.4" stroke="currentColor" stroke-width="1.65"/>
+            <rect x="6.6" y="6.6" width="9.2" height="9.2" rx="2.4" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.65"/>
+            <circle cx="9" cy="9" r="1.2" fill="currentColor"/>
+          </svg>
+        `
+      },
+      {
+        id: "opt4",
+        group: "classic",
+        badge: "极简几何标",
+        badgeClass: "tag-alt",
+        name: "方案四 · 翠光几何标",
+        en: "Emerald Aperture · Pure Glyph",
+        desc: "零拟物极简符号路线（Raycast / Linear 气质）：深翡翠青绿极光底 + 一体化斜切取景方框与居中悬浮剪贴条，App 图标与 18pt 菜单栏图标几乎 1:1 同形。",
+        swatches: ["#0D9488", "#042F2E", "#5EEAD4", "#FFFFFF"],
+        scores: { small: 5, dock: 5, menubar: 5, distinct: 5 },
+        appSvg: (p) => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+            <defs>
+              <filter id="${p}-sh" x="-15%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#022C22" flood-opacity="0.4"/>
+              </filter>
+              <filter id="${p}-glow" x="-20%" y="-20%" width="140%" height="140%">
+                <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#022C22" flood-opacity="0.45"/>
+              </filter>
+              <linearGradient id="${p}-bg" x1="150" y1="100" x2="880" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0F766E"/>
+                <stop offset="48%" stop-color="#0B3B49"/>
+                <stop offset="100%" stop-color="#07131E"/>
+              </linearGradient>
+              <radialGradient id="${p}-rad" cx="32%" cy="22%" r="65%">
+                <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.52"/>
+                <stop offset="55%" stop-color="#0D9488" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#07131E" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="${p}-mark" x1="250" y1="250" x2="774" y2="774" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="100%" stop-color="#CCFBF1"/>
+              </linearGradient>
+              <linearGradient id="${p}-rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#99F6E4" stop-opacity="0.45"/>
+                <stop offset="40%" stop-color="#5EEAD4" stop-opacity="0.12"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+              </linearGradient>
+              <clipPath id="${p}-clip">
+                <rect x="100" y="100" width="824" height="824" rx="185"/>
+              </clipPath>
+            </defs>
+            <g filter="url(#${p}-sh)">
+              <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#${p}-bg)"/>
+            </g>
+            <g clip-path="url(#${p}-clip)">
+              <rect x="100" y="100" width="824" height="824" fill="url(#${p}-rad)"/>
+              <!-- Unified Geometric Aperture Mark -->
+              <g filter="url(#${p}-glow)">
+                <!-- Top-left to Top-right + Left open-ended S-like crop ribbon -->
+                <path d="M 264 468 L 264 334 Q 264 264 334 264 L 636 264" fill="none" stroke="url(#${p}-mark)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Bottom-right mirror ribbon -->
+                <path d="M 760 556 L 760 690 Q 760 760 690 760 L 388 760" fill="none" stroke="url(#${p}-mark)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Floating Center Clip Card -->
+                <rect x="386" y="408" width="252" height="208" rx="52" fill="#2DD4BF"/>
+                <rect x="442" y="486" width="140" height="52" rx="26" fill="#042F2E" fill-opacity="0.78"/>
+              </g>
+              <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="url(#${p}-rim)" stroke-width="6"/>
+            </g>
+          </svg>
+        `,
+        menuSvg: () => `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none">
+            <path d="M2.5 8.1V4.5C2.5 3.4 3.4 2.5 4.5 2.5H12.2" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+            <path d="M15.5 9.9V13.5C15.5 14.6 14.6 15.5 13.5 15.5H5.8" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+            <rect x="5.4" y="6.3" width="7.2" height="5.4" rx="1.6" fill="currentColor"/>
+          </svg>
+        `
+      }
+    ];
+
+    // Generic macOS-style companion icons for the Dock simulator
+    const DOCK_COMPANIONS = [
+      {
+        label: "访达",
+        svg: `<svg viewBox="0 0 100 100"><rect x="8" y="8" width="84" height="84" rx="20" fill="#2563EB"/><path d="M52 8H72C83 8 92 17 92 28V72C92 83 83 92 72 92H46C49 72 47 52 54 32C56 24 55 15 52 8Z" fill="#93C5FD"/><circle cx="35" cy="40" r="3.6" fill="#0F172A"/><circle cx="65" cy="40" r="3.6" fill="#0F172A"/><path d="M32 63C40 71 60 71 68 63" fill="none" stroke="#0F172A" stroke-width="4" stroke-linecap="round"/></svg>`
+      },
+      {
+        label: "Safari",
+        svg: `<svg viewBox="0 0 100 100"><rect x="8" y="8" width="84" height="84" rx="20" fill="#F8FAFC"/><circle cx="50" cy="50" r="33" fill="#0EA5E9"/><polygon points="50,24 57,50 50,56 43,50" fill="#EF4444"/><polygon points="50,76 57,50 50,44 43,50" fill="#FFFFFF"/></svg>`
+      },
+      {
+        label: "备忘录",
+        svg: `<svg viewBox="0 0 100 100"><rect x="8" y="8" width="84" height="84" rx="20" fill="#FEFCE8"/><path d="M8 28C8 17 17 8 28 8H72C83 8 92 17 92 28V31H8V28Z" fill="#FACC15"/><line x1="20" y1="49" x2="80" y2="49" stroke="#CBD5E1" stroke-width="3"/><line x1="20" y1="65" x2="80" y2="65" stroke="#CBD5E1" stroke-width="3"/></svg>`
+      },
+      {
+        label: "终端",
+        svg: `<svg viewBox="0 0 100 100"><rect x="8" y="8" width="84" height="84" rx="20" fill="#18181B" stroke="#52525B" stroke-width="3"/><path d="M26 36L40 48L26 60" fill="none" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/><line x1="47" y1="60" x2="66" y2="60" stroke="#F8FAFC" stroke-width="5.5" stroke-linecap="round"/></svg>`
+      }
+    ];
+
+    let activeGroup = "minA";
+    let selectedId = "minA1";
+    let uidCounter = 0;
+    const nextPrefix = (base) => `${base}-${++uidCounter}`;
+
+    function visibleDesigns() {
+      if (activeGroup === "all") return DESIGNS;
+      if (activeGroup === "minA") {
+        const order = ["current", "min1", "minA1", "minA2", "minA3"];
+        return order.map((id) => DESIGNS.find((d) => d.id === id)).filter(Boolean);
+      }
+      return DESIGNS.filter((d) => d.group === "baseline" || d.group === activeGroup);
+    }
+
+    function renderBars(score) {
+      return `<span class="bars">${[1,2,3,4,5].map(i => `<span class="bar ${i <= score ? "on" : ""}"></span>`).join("")}</span>`;
+    }
+
+    function renderCards() {
+      const list = visibleDesigns();
+      if (!list.some((d) => d.id === selectedId)) {
+        selectedId = list[1]?.id || list[0].id;
+      }
+      const grid = document.getElementById("cards-grid");
+      grid.innerHTML = list.map((d) => `
+        <article class="design-card ${d.id === selectedId ? "selected" : ""}" data-select="${d.id}">
+          <div class="card-top">
+            <span class="card-tag ${d.badgeClass}">${d.badge}</span>
+            <span class="card-radio" aria-hidden="true"></span>
+          </div>
+          <div class="icon-stage">
+            ${d.appSvg(nextPrefix(d.id))}
+          </div>
+          <div>
+            <div class="card-title">${d.name}</div>
+            <div class="card-en">${d.en}</div>
+          </div>
+          <p class="card-desc">${d.desc}</p>
+          <div class="swatches">
+            ${d.swatches.map(c => `<span class="swatch" style="background:${c}" title="${c}"></span>`).join("")}
+          </div>
+          <div class="menubar-mini-box">
+            <div class="menubar-mini-label">
+              <span>菜单栏 18pt 模板图标</span>
+              <span>浅 / 深 / 放大</span>
+            </div>
+            <div class="menubar-pills">
+              <div class="mb-pill light" title="浅色菜单栏 18px"><div style="width:18px;height:18px;">${d.menuSvg()}</div></div>
+              <div class="mb-pill dark" title="深色菜单栏 18px"><div style="width:18px;height:18px;">${d.menuSvg()}</div></div>
+              <div class="mb-pill zoom" title="细节放大 28px"><div style="width:26px;height:26px;">${d.menuSvg()}</div></div>
+            </div>
+          </div>
+        </article>
+      `).join("");
+
+      grid.querySelectorAll("[data-select]").forEach((el) => {
+        el.addEventListener("click", () => {
+          selectedId = el.getAttribute("data-select");
+          syncSelection();
+        });
+      });
+    }
+
+    function renderMatrix() {
+      const list = visibleDesigns();
+      const tbody = document.getElementById("matrix-body");
+      tbody.innerHTML = list.map((d) => `
+        <tr>
+          <td>
+            <div style="font-weight:700;font-size:14px;">${d.name}</div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">${d.en}</div>
+          </td>
+          <td>
+            <div class="scale-row">
+              ${[96, 64, 32, 16].map((sz) => `
+                <div class="scale-cell">
+                  <div style="width:${sz}px;height:${sz}px;">${d.appSvg(nextPrefix(d.id + "-" + sz))}</div>
+                  <span>${sz}px</span>
+                </div>
+              `).join("")}
+            </div>
+          </td>
+          <td>
+            <div class="mb-compare-strip">
+              <div class="mb-box dark" title="深色 18pt"><div style="width:18px;height:18px;">${d.menuSvg()}</div></div>
+              <div class="mb-box light" title="浅色 18pt"><div style="width:18px;height:18px;">${d.menuSvg()}</div></div>
+              <div class="mb-box dark" title="深色 3× 放大"><div style="width:44px;height:44px;">${d.menuSvg()}</div></div>
+            </div>
+          </td>
+          <td>
+            <div class="score-pills">
+              <div class="score-row"><span>16px 清晰度</span>${renderBars(d.scores.small)}</div>
+              <div class="score-row"><span>Dock 辨识度</span>${renderBars(d.scores.dock)}</div>
+              <div class="score-row"><span>菜单栏利落度</span>${renderBars(d.scores.menubar)}</div>
+              <div class="score-row"><span>品牌差异化</span>${renderBars(d.scores.distinct)}</div>
+            </div>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function syncSelection() {
+      const current = DESIGNS.find((d) => d.id === selectedId) || DESIGNS[1];
+
+      // Update header logo
+      document.getElementById("header-logo").innerHTML = current.appSvg(nextPrefix("hdr"));
+
+      // Update card selection state
+      document.querySelectorAll(".design-card").forEach((card) => {
+        card.classList.toggle("selected", card.getAttribute("data-select") === selectedId);
+      });
+
+      // Update simulator callout
+      document.getElementById("sim-title").textContent = `${current.name} (${current.en})`;
+      document.getElementById("sim-desc").textContent = current.desc;
+
+      // Update menu bar slots (all visible designs side-by-side at real 18pt!)
+      const slots = document.getElementById("menubar-slots");
+      slots.innerHTML = visibleDesigns().map((d) => `
+        <span class="mb-icon-slot ${d.id === selectedId ? "active-slot" : ""}" data-slot="${d.id}" title="${d.name}">
+          <span style="width:18px;height:18px;display:block;">${d.menuSvg()}</span>
+        </span>
+      `).join("");
+      slots.querySelectorAll("[data-slot]").forEach((s) => {
+        s.addEventListener("click", () => {
+          selectedId = s.getAttribute("data-slot");
+          syncSelection();
+        });
+      });
+
+      // Update Dock
+      const dock = document.getElementById("macos-dock");
+      dock.innerHTML = `
+        ${DOCK_COMPANIONS.slice(0, 2).map(c => `
+          <div class="dock-item">
+            <span class="dock-label">${c.label}</span>
+            ${c.svg}
+            <span class="dock-dot"></span>
+          </div>
+        `).join("")}
+        <div class="dock-item highlight">
+          <span class="dock-label">SnapClip · ${current.name.split(" · ")[1] || current.name}</span>
+          ${current.appSvg(nextPrefix("dock"))}
+          <span class="dock-dot" style="background:#38bdf8;"></span>
+        </div>
+        ${DOCK_COMPANIONS.slice(2).map(c => `
+          <div class="dock-item">
+            <span class="dock-label">${c.label}</span>
+            ${c.svg}
+            <span class="dock-dot" style="opacity:0.45;"></span>
+          </div>
+        `).join("")}
+        <div class="dock-sep"></div>
+        <div class="dock-item" title="对比现状版本">
+          <span class="dock-label">现状 v1 参照</span>
+          ${DESIGNS[0].appSvg(nextPrefix("dock-ref"))}
+          <span class="dock-dot" style="opacity:0;"></span>
+        </div>
+      `;
+    }
+
+    // Group filter switcher
+    document.querySelectorAll("[data-group-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeGroup = btn.getAttribute("data-group-btn");
+        document.querySelectorAll("[data-group-btn]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderCards();
+        renderMatrix();
+        syncSelection();
+      });
+    });
+
+    // Theme switcher
+    document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const theme = btn.getAttribute("data-theme-btn");
+        document.documentElement.setAttribute("data-theme", theme);
+        document.querySelectorAll("[data-theme-btn]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    // Wallpaper switcher
+    document.querySelectorAll("[data-wp]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const wp = chip.getAttribute("data-wp");
+        const bar = chip.getAttribute("data-bar");
+        const stage = document.getElementById("macos-stage");
+        const menubar = document.getElementById("macos-menubar");
+        stage.className = `macos-stage ${wp}`;
+        menubar.className = `macos-menubar ${bar}`;
+        document.querySelectorAll("[data-wp]").forEach((c) => c.classList.toggle("active", c === chip));
+      });
+    });
+
+    renderCards();
+    renderMatrix();
+    syncSelection();
+  </script>
+</body>
+</html>

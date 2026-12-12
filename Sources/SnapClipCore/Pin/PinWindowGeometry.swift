@@ -44,6 +44,33 @@ public enum PinWindowGeometry {
     public static let minimumTextSize = CGSize(width: 200, height: 110)
     public static let maximumTextSize = CGSize(width: 1600, height: 1200)
 
+    /// Keep the center usable for moving, even when the whole screenshot is only a few points high.
+    public static func fitsInlineControls(_ size: CGSize) -> Bool {
+        size.width >= 100 && size.height >= 88
+    }
+
+    /// Return the smallest translation that restores a grab area on one display.
+    /// Visible pins retain their exact position, including spans across displays.
+    public static func reachableFrame(_ frame: CGRect, visibleScreens: [CGRect]) -> CGRect {
+        guard !frame.isEmpty else { return frame }
+        var result = frame
+        var bestDistance = CGFloat.infinity
+        for screen in visibleScreens where !screen.isEmpty {
+            if screen.contains(CGPoint(x: frame.midX, y: frame.midY)) { return frame }
+            let gripWidth = min(96, frame.width, screen.width)
+            let gripHeight = min(72, frame.height, screen.height)
+            let x = min(max(frame.minX, screen.minX + gripWidth - frame.width), screen.maxX - gripWidth)
+            let y = min(max(frame.minY, screen.minY + gripHeight - frame.height), screen.maxY - gripHeight)
+            let distance = hypot(x - frame.minX, y - frame.minY)
+            if distance == 0 { return frame }
+            if distance < bestDistance {
+                bestDistance = distance
+                result.origin = CGPoint(x: x, y: y)
+            }
+        }
+        return result
+    }
+
     /// Computes an aspect-ratio-preserving initial logical size for a pinned image.
     public static func initialImageSize(
         pixelSize: CGSize,
@@ -117,14 +144,9 @@ public enum PinWindowGeometry {
             return nil
         }
 
-        let effectiveEdge = min(
-            edgeThickness,
-            max(4, min(bounds.width, bounds.height) * 0.2)
-        )
-        let effectiveCorner = min(
-            cornerSize,
-            max(effectiveEdge, min(bounds.width, bounds.height) * 0.3)
-        )
+        let shortSide = min(bounds.width, bounds.height)
+        let effectiveEdge = min(edgeThickness, shortSide * 0.2)
+        let effectiveCorner = min(cornerSize, shortSide * 0.3)
 
         let nearLeft = point.x <= bounds.minX + effectiveCorner
         let nearRight = point.x >= bounds.maxX - effectiveCorner

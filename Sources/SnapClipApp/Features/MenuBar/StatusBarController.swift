@@ -26,78 +26,83 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         button.toolTip = "SnapClip — 剪贴板 · 截屏 · 贴图 · 端侧识别"
     }
 
-    /// Vector template icon matching SnapClip Option A ("Viewfinder & Clip").
+    /// Vector template icon matching SnapClip Minimalist A1 ("Monolith Cut · Tactile Depth").
     /// Drawn in 18×18pt flipped coordinates so macOS renders crisp monochrome glyphs on Light/Dark menu bars.
     private static func makeStatusBarTemplateIcon() -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { _ in
             NSColor.labelColor.setStroke()
-            NSColor.labelColor.setFill()
 
-            // Four rounded viewfinder corner brackets (2.0 ... 16.0)
-            let brackets = NSBezierPath()
-            brackets.lineWidth = 1.45
-            brackets.lineCapStyle = .round
-            brackets.lineJoinStyle = .round
+            // Main open-corner rounded frame + top-right snap L-bracket
+            let frame = NSBezierPath()
+            frame.lineWidth = 1.65
+            frame.lineCapStyle = .round
+            frame.lineJoinStyle = .round
 
-            // Top-Left
-            brackets.move(to: NSPoint(x: 2.0, y: 5.4))
-            brackets.line(to: NSPoint(x: 2.0, y: 3.4))
-            brackets.curve(
-                to: NSPoint(x: 3.4, y: 2.0),
-                controlPoint1: NSPoint(x: 2.0, y: 2.45),
-                controlPoint2: NSPoint(x: 2.45, y: 2.0)
+            // Open-corner rounded rectangle: M 9.6 2.6 H 4.8 C 3.6 2.6 2.6 3.6 2.6 4.8 V 13.2 ... V 8.4
+            frame.move(to: NSPoint(x: 9.6, y: 2.6))
+            frame.line(to: NSPoint(x: 4.8, y: 2.6))
+            frame.curve(
+                to: NSPoint(x: 2.6, y: 4.8),
+                controlPoint1: NSPoint(x: 3.6, y: 2.6),
+                controlPoint2: NSPoint(x: 2.6, y: 3.6)
             )
-            brackets.line(to: NSPoint(x: 5.4, y: 2.0))
-
-            // Top-Right
-            brackets.move(to: NSPoint(x: 12.6, y: 2.0))
-            brackets.line(to: NSPoint(x: 14.6, y: 2.0))
-            brackets.curve(
-                to: NSPoint(x: 16.0, y: 3.4),
-                controlPoint1: NSPoint(x: 15.55, y: 2.0),
-                controlPoint2: NSPoint(x: 16.0, y: 2.45)
+            frame.line(to: NSPoint(x: 2.6, y: 13.2))
+            frame.curve(
+                to: NSPoint(x: 4.8, y: 15.4),
+                controlPoint1: NSPoint(x: 2.6, y: 14.4),
+                controlPoint2: NSPoint(x: 3.6, y: 15.4)
             )
-            brackets.line(to: NSPoint(x: 16.0, y: 5.4))
-
-            // Bottom-Left
-            brackets.move(to: NSPoint(x: 2.0, y: 12.6))
-            brackets.line(to: NSPoint(x: 2.0, y: 14.6))
-            brackets.curve(
-                to: NSPoint(x: 3.4, y: 16.0),
-                controlPoint1: NSPoint(x: 2.0, y: 15.55),
-                controlPoint2: NSPoint(x: 2.45, y: 16.0)
+            frame.line(to: NSPoint(x: 13.2, y: 15.4))
+            frame.curve(
+                to: NSPoint(x: 15.4, y: 13.2),
+                controlPoint1: NSPoint(x: 14.4, y: 15.4),
+                controlPoint2: NSPoint(x: 15.4, y: 14.4)
             )
-            brackets.line(to: NSPoint(x: 5.4, y: 16.0))
+            frame.line(to: NSPoint(x: 15.4, y: 8.4))
 
-            // Bottom-Right
-            brackets.move(to: NSPoint(x: 12.6, y: 16.0))
-            brackets.line(to: NSPoint(x: 14.6, y: 16.0))
-            brackets.curve(
-                to: NSPoint(x: 16.0, y: 14.6),
-                controlPoint1: NSPoint(x: 15.55, y: 16.0),
-                controlPoint2: NSPoint(x: 16.0, y: 15.55)
+            // Top-right snap L-bracket: M 12.2 2.6 H 14.2 C 14.9 2.6 15.4 3.1 15.4 3.8 V 5.8
+            frame.move(to: NSPoint(x: 12.2, y: 2.6))
+            frame.line(to: NSPoint(x: 14.2, y: 2.6))
+            frame.curve(
+                to: NSPoint(x: 15.4, y: 3.8),
+                controlPoint1: NSPoint(x: 14.9, y: 2.6),
+                controlPoint2: NSPoint(x: 15.4, y: 3.1)
             )
-            brackets.line(to: NSPoint(x: 16.0, y: 12.6))
+            frame.line(to: NSPoint(x: 15.4, y: 5.8))
+            frame.stroke()
 
-            brackets.stroke()
+            // Primary snippet bar
+            let primaryBar = NSBezierPath()
+            primaryBar.lineWidth = 1.7
+            primaryBar.lineCapStyle = .round
+            primaryBar.move(to: NSPoint(x: 6.0, y: 7.8))
+            primaryBar.line(to: NSPoint(x: 11.8, y: 7.8))
+            primaryBar.stroke()
 
-            // Central clipboard card silhouette
-            let cardRect = NSRect(x: 5.4, y: 4.8, width: 7.2, height: 8.8)
-            let card = NSBezierPath(roundedRect: cardRect, xRadius: 1.7, yRadius: 1.7)
-            card.lineWidth = 1.45
-            card.stroke()
-
-            // Top sleek clasp pill
-            let claspRect = NSRect(x: 7.1, y: 3.85, width: 3.8, height: 1.9)
-            let clasp = NSBezierPath(roundedRect: claspRect, xRadius: 0.95, yRadius: 0.95)
-            clasp.fill()
+            // Secondary subtle snippet bar
+            NSColor.labelColor.withAlphaComponent(0.62).setStroke()
+            let secondaryBar = NSBezierPath()
+            secondaryBar.lineWidth = 1.6
+            secondaryBar.lineCapStyle = .round
+            secondaryBar.move(to: NSPoint(x: 6.0, y: 10.8))
+            secondaryBar.line(to: NSPoint(x: 9.6, y: 10.8))
+            secondaryBar.stroke()
 
             return true
         }
         image.isTemplate = true
         image.accessibilityDescription = "SnapClip"
         return image
+    }
+
+    public func menuWillOpen(_ menu: NSMenu) {
+        // A global capture shortcut can also arrive while this menu is tracking.
+        coordinator.dismissStatusMenuForCapture = { [weak menu] in menu?.cancelTrackingWithoutAnimation() }
+    }
+
+    public func menuDidClose(_ menu: NSMenu) {
+        coordinator.dismissStatusMenuForCapture = nil
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -108,19 +113,26 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(header)
         menu.addItem(.separator())
 
+        if coordinator.isCapturing {
+            menu.addItem(NSMenuItem(title: "正在截屏…", action: nil, keyEquivalent: ""))
+            menu.addItem(.separator())
+            addQuitItem()
+            return
+        }
+
         menu.addItem(makeItem(
             title: "剪贴板历史  (\(coordinator.store.items.count))",
-            shortcutHint: coordinator.settings.binding(for: .toggleClipboard)?.displayLabel,
+            shortcutHint: coordinator.hotKeyManager.activeBinding(for: .toggleClipboard)?.displayLabel,
             action: #selector(openClipboard)
         ))
         menu.addItem(makeItem(
             title: "截屏（窗口 / 区域）",
-            shortcutHint: coordinator.settings.binding(for: .captureRegion)?.displayLabel,
+            shortcutHint: coordinator.hotKeyManager.activeBinding(for: .captureRegion)?.displayLabel,
             action: #selector(startCapture)
         ))
         menu.addItem(makeItem(
-            title: "贴图最新剪贴板",
-            shortcutHint: coordinator.settings.binding(for: .pinLatestClipboard)?.displayLabel,
+            title: HotKeyAction.pinLatestClipboard.title,
+            shortcutHint: coordinator.hotKeyManager.activeBinding(for: .pinLatestClipboard)?.displayLabel,
             action: #selector(pinLatest)
         ))
 
@@ -146,6 +158,10 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        addQuitItem()
+    }
+
+    private func addQuitItem() {
         let quitItem = NSMenuItem(
             title: "退出 SnapClip",
             action: #selector(quitApp),
@@ -172,7 +188,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func startCapture() {
-        coordinator.startRegionCapture(delayForMenuDismiss: true)
+        coordinator.startRegionCapture(afterMenuDismissal: true)
     }
 
     @objc private func pinLatest() {

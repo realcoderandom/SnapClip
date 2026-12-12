@@ -10,17 +10,27 @@ final class StatusHUDController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<StatusHUDView>?
     private var hideTask: Task<Void, Never>?
+    var isVisible: Bool { panel?.isVisible == true }
 
     private init() {}
 
-    func show(_ message: String, systemImage: String = "checkmark.circle.fill", duration: Duration = .milliseconds(1100)) {
+    func hide() {
+        hideTask?.cancel()
+        hideTask = nil
+        panel?.orderOut(nil)
+    }
+
+    func show(
+        _ message: String, systemImage: String = "checkmark.circle.fill",
+        duration: Duration = .milliseconds(1100), sourceScreen: NSScreen? = nil
+    ) {
         let panel = ensurePanel()
         let view = StatusHUDView(message: message, systemImage: systemImage)
         hostingView?.rootView = view
 
         let fitting = hostingView?.fittingSize ?? NSSize(width: 160, height: 40)
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        let screen = sourceScreen ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
         let origin = NSPoint(
             x: visible.midX - fitting.width / 2,

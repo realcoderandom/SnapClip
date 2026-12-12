@@ -20,8 +20,52 @@ public enum ClipboardDatabaseError: Error, LocalizedError, Sendable {
     }
 }
 
+/// Owns a separate read-only connection. SQLite runs synchronously on this actor
+/// so the caller's cancellation state is available to its progress handler.
+actor ClipboardSearchReader {
+    private let fileURL: URL
+    private var database: ClipboardSQLiteDatabase?
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    func searchIDs(query: String) throws -> [UUID] {
+        try read { try $0.searchIDs(query: query) }
+    }
+
+    func fetchSummaries(ids: [UUID]) throws -> [ClipboardItem] {
+        guard !ids.isEmpty else { return [] }
+        return try read { try $0.fetchSummaries(ids: ids) }
+    }
+
+    func fetchMatchSnippet(
+        id: UUID, ocr: Bool, request: ClipboardSearchHighlighter.SnippetRequest
+    ) throws -> ClipboardSearchSnippet? {
+        try read { try $0.fetchMatchSnippet(id: id, ocr: ocr, request: request) }
+    }
+
+    func releaseMemory() {
+        database?.releaseMemory()
+    }
+
+    private func read<T>(_ operation: (ClipboardSQLiteDatabase) throws -> T) throws -> T {
+        try Task.checkCancellation()
+        let reader = try database ?? ClipboardSQLiteDatabase(fileURL: fileURL, readOnly: true)
+        database = reader
+        do {
+            return try operation(reader)
+        } catch {
+            // SQLite can report an interrupt during prepare as well as step.
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+}
+
 final class ClipboardSQLiteDatabase {
-    private static let currentSchemaVersion: Int32 = 3
+    private static let currentSchemaVersion: Int32 = 4
+    private static let visibleRow = "rowid NOT IN (SELECT item_rowid FROM clipboard_pending_deletions)"
 
     private var db: OpaquePointer?
     private let fileURL: URL
@@ -35,11 +79,16 @@ final class ClipboardSQLiteDatabase {
     private var selectImageByIDStmt: OpaquePointer?
     private var deleteByIDStmt: OpaquePointer?
 
-    init(fileURL: URL) throws {
+    convenience init(fileURL: URL) throws {
+        try self.init(fileURL: fileURL, readOnly: false)
+    }
+
+    fileprivate init(fileURL: URL, readOnly: Bool) throws {
         self.fileURL = fileURL
 
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let access = readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        let flags = access | SQLITE_OPEN_FULLMUTEX
         let result = sqlite3_open_v2(fileURL.path, &handle, flags, nil)
         guard result == SQLITE_OK, let handle else {
             let message = handle.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
@@ -51,9 +100,16 @@ final class ClipboardSQLiteDatabase {
 
         self.db = handle
 
+        if readOnly {
+            // Leave WAL setup and migrations to the writer.
+            sqlite3_busy_timeout(handle, 200)
+            return
+        }
+
         do {
             try configurePragmas()
             try migrateIfNeeded()
+            try discardInterruptedDeletions()
         } catch {
             finalizeCachedStatements()
             sqlite3_close_v2(handle)
@@ -71,8 +127,12 @@ final class ClipboardSQLiteDatabase {
 
     // MARK: - Reads
 
+    func releaseMemory() {
+        if let db { sqlite3_db_release_memory(db) }
+    }
+
     func itemCount() throws -> Int {
-        let sql = "SELECT COUNT(*) FROM clipboard_items;"
+        let sql = "SELECT COUNT(*) FROM clipboard_items WHERE \(Self.visibleRow);"
         let stmt = try prepare(sql)
         defer { sqlite3_finalize(stmt) }
 
@@ -83,40 +143,13 @@ final class ClipboardSQLiteDatabase {
     }
 
     func fetchAllItems(inlineTextLimit: Int = ClipboardItem.inlineTextPreviewLimit) throws -> [ClipboardItem] {
-        let sql = """
-        SELECT
-            id,
-            kind,
-            created_at,
-            updated_at,
-            CASE WHEN length(text_content) > ?1 THEN substr(text_content, 1, ?1) ELSE text_content END,
-            image_file_name,
-            image_width,
-            image_height,
-            file_paths_json,
-            source_app_name,
-            source_app_bundle_id,
-            content_hash,
-            is_pinned,
-            CASE WHEN length(ocr_text) > ?1 THEN substr(ocr_text, 1, ?1) ELSE ocr_text END,
-            detected_qr_codes_json,
-            CASE WHEN length(text_content) > ?1 THEN 1 ELSE 0 END,
-            CASE WHEN text_content IS NOT NULL THEN length(text_content) ELSE NULL END,
-            CASE WHEN length(ocr_text) > ?1 THEN 1 ELSE 0 END
-        FROM clipboard_items
-        ORDER BY is_pinned DESC, updated_at DESC, rowid DESC;
-        """
-        let stmt = try prepare(sql)
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int64(stmt, 1, Int64(max(1, inlineTextLimit)))
-
-        return try readItems(from: stmt, includesTruncationColumns: true)
+        try search(query: "", kind: nil, inlineTextLimit: inlineTextLimit)
     }
 
     func fetchTextContent(id: UUID) throws -> String? {
         let stmt = try cachedStatement(
             &fetchTextContentStmt,
-            sql: "SELECT text_content FROM clipboard_items WHERE id = ? LIMIT 1;"
+            sql: "SELECT text_content FROM clipboard_items WHERE id = ? AND \(Self.visibleRow) LIMIT 1;"
         )
         defer { resetStatement(stmt) }
         bindText(stmt, index: 1, value: id.uuidString)
@@ -127,12 +160,26 @@ final class ClipboardSQLiteDatabase {
     func fetchOCRText(id: UUID) throws -> String? {
         let stmt = try cachedStatement(
             &fetchOCRTextStmt,
-            sql: "SELECT ocr_text FROM clipboard_items WHERE id = ? LIMIT 1;"
+            sql: "SELECT ocr_text FROM clipboard_items WHERE id = ? AND \(Self.visibleRow) LIMIT 1;"
         )
         defer { resetStatement(stmt) }
         bindText(stmt, index: 1, value: id.uuidString)
         guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
         return columnOptionalText(stmt, index: 0)
+    }
+
+    /// Bound the result before bridging it to Swift. One extra scalar distinguishes
+    /// an exact-length text from an excerpt without scanning the entire value for length.
+    func fetchPreview(id: UUID, ocr: Bool, limit: Int) throws -> (text: String, truncated: Bool)? {
+        let column = ocr ? "ocr_text" : "text_content"
+        let stmt = try prepare("SELECT substr(\(column), 1, ?) FROM clipboard_items WHERE id = ? AND \(Self.visibleRow);")
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, Int64(limit + 1))
+        bindText(stmt, index: 2, value: id.uuidString)
+        guard sqlite3_step(stmt) == SQLITE_ROW, let text = columnOptionalText(stmt, index: 0) else { return nil }
+        guard text.unicodeScalars.count > limit else { return (text, false) }
+        // The final grapheme may be incomplete when SQLite cuts a sequence of scalars.
+        return (String(text.dropLast()), true)
     }
 
     func fetchItem(contentHash: String) throws -> ClipboardItem? {
@@ -154,7 +201,7 @@ final class ClipboardSQLiteDatabase {
             ocr_text,
             detected_qr_codes_json
         FROM clipboard_items
-        WHERE content_hash = ?
+        WHERE content_hash = ? AND \(Self.visibleRow)
         LIMIT 1;
         """
         let stmt = try prepare(sql)
@@ -169,49 +216,92 @@ final class ClipboardSQLiteDatabase {
         kind: ClipboardContentKind?,
         inlineTextLimit: Int = ClipboardItem.inlineTextPreviewLimit
     ) throws -> [ClipboardItem] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stmt = try prepareSearch(query: query, kind: kind, columns: .summary(limit: inlineTextLimit))
+        defer { sqlite3_finalize(stmt) }
+        return try readItems(from: stmt, includesTruncationColumns: true)
+    }
 
-        if trimmed.isEmpty {
-            guard let kind else {
-                return try fetchAllItems(inlineTextLimit: inlineTextLimit)
+    fileprivate func fetchSummaries(ids: [UUID]) throws -> [ClipboardItem] {
+        guard !ids.isEmpty else { return [] }
+        let stmt = try prepareSearch(
+            query: "", kind: nil, columns: .summary(limit: ClipboardItem.inlineTextPreviewLimit), scope: .page(ids)
+        )
+        defer { sqlite3_finalize(stmt) }
+        let summaries = try readItems(from: stmt, includesTruncationColumns: true, cancellable: true)
+        try Task.checkCancellation()
+        return summaries
+    }
+
+    /// A visible search result can match well beyond its preview. Incremental reads
+    /// avoid materializing the entire TEXT value or putting it into the full-text cache.
+    fileprivate func fetchMatchSnippet(
+        id: UUID, ocr: Bool, request: ClipboardSearchHighlighter.SnippetRequest
+    ) throws -> ClipboardSearchSnippet? {
+        let stmt = try prepare("SELECT rowid FROM clipboard_items WHERE id = ? AND \(Self.visibleRow);")
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: id.uuidString)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        let row = sqlite3_column_int64(stmt, 0)
+        let column = ocr ? "ocr_text" : "text_content"
+        var handle: OpaquePointer?
+        guard sqlite3_blob_open(db, "main", "clipboard_items", column, row, 0, &handle) == SQLITE_OK,
+              let handle else { throw lastExecutionError() }
+        defer { sqlite3_blob_close(handle) }
+
+        let total = Int(sqlite3_blob_bytes(handle))
+        // Overlap both sides so a match and its surrounding text can cross a
+        // boundary. The clipboard database is UTF-8, with up to four bytes per scalar.
+        let margin = 4 * (request.maxLength + request.needle.utf8.count) + 4
+        let step = max(64 * 1024, margin)
+        var buffer = [UInt8](repeating: 0, count: min(total, step + 2 * margin + 1))
+        for offset in stride(from: 0, to: total, by: step) {
+            try Task.checkCancellation()
+            let start = max(0, offset - margin)
+            let count = min(total, offset + step + margin + 1) - start
+            guard sqlite3_blob_read(handle, &buffer, Int32(count), Int32(start)) == SQLITE_OK else {
+                throw lastExecutionError()
             }
-            let sql = """
-            SELECT
-                id,
-                kind,
-                created_at,
-                updated_at,
-                CASE WHEN length(text_content) > ?1 THEN substr(text_content, 1, ?1) ELSE text_content END,
-                image_file_name,
-                image_width,
-                image_height,
-                file_paths_json,
-                source_app_name,
-                source_app_bundle_id,
-                content_hash,
-                is_pinned,
-                CASE WHEN length(ocr_text) > ?1 THEN substr(ocr_text, 1, ?1) ELSE ocr_text END,
-                detected_qr_codes_json,
-                CASE WHEN length(text_content) > ?1 THEN 1 ELSE 0 END,
-                CASE WHEN text_content IS NOT NULL THEN length(text_content) ELSE NULL END,
-                CASE WHEN length(ocr_text) > ?1 THEN 1 ELSE 0 END
-            FROM clipboard_items
-            WHERE kind = ?2
-            ORDER BY is_pinned DESC, updated_at DESC, rowid DESC;
-            """
-            let stmt = try prepare(sql)
-            defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_int64(stmt, 1, Int64(max(1, inlineTextLimit)))
-            bindText(stmt, index: 2, value: kind.rawValue)
-            return try readItems(from: stmt, includesTruncationColumns: true)
+            var lower = 0
+            var upper = count
+            while lower < upper, buffer[lower] & 0xc0 == 0x80 { lower += 1 }
+            if start + count < total {
+                upper -= 1
+                while upper > lower, buffer[upper] & 0xc0 == 0x80 { upper -= 1 }
+            }
+            let window = String(decoding: buffer[lower..<upper], as: UTF8.self)
+            if let snippet = request.snippet(in: window, beforeByte: offset + step - start - lower) {
+                return snippet
+            }
+        }
+        return nil
+    }
+
+    fileprivate func searchIDs(query: String) throws -> [UUID] {
+        guard let db else {
+            throw ClipboardDatabaseError.executionFailed(message: "Database connection is closed")
         }
 
-        // FTS5 trigram indexes sequences of >= 3 Unicode scalars.
-        // Fall back to escaped LIKE for 1-2 character queries (e.g. "AI", "贴图").
-        if trimmed.unicodeScalars.count >= 3 {
-            return try searchWithFTS(query: trimmed, kind: kind, inlineTextLimit: inlineTextLimit)
-        } else {
-            return try searchWithLike(query: trimmed, kind: kind, inlineTextLimit: inlineTextLimit)
+        // A LIKE scan can run for a long time without producing even one row.
+        sqlite3_progress_handler(db, 1_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+
+        let stmt = try prepareSearch(query: query, kind: nil, columns: .ids)
+        defer { sqlite3_finalize(stmt) }
+        var ids: [UUID] = []
+        while true {
+            try Task.checkCancellation()
+            switch sqlite3_step(stmt) {
+            case SQLITE_ROW:
+                guard let value = columnOptionalText(stmt, index: 0), let id = UUID(uuidString: value) else {
+                    throw ClipboardDatabaseError.executionFailed(message: "Invalid clipboard item ID")
+                }
+                ids.append(id)
+            case SQLITE_DONE:
+                try Task.checkCancellation()
+                return ids
+            default:
+                throw lastExecutionError()
+            }
         }
     }
 
@@ -244,7 +334,7 @@ final class ClipboardSQLiteDatabase {
             if fillSourceAppName == nil && fillSourceAppBundleID == nil {
                 let stmt = try cachedStatement(
                     &touchTimestampStmt,
-                    sql: "UPDATE clipboard_items SET updated_at = ? WHERE id = ?;"
+                    sql: "UPDATE clipboard_items SET updated_at = ? WHERE id = ? AND \(Self.visibleRow);"
                 )
                 defer { resetStatement(stmt) }
                 sqlite3_bind_double(stmt, 1, updatedAt.timeIntervalSince1970)
@@ -259,7 +349,7 @@ final class ClipboardSQLiteDatabase {
                         updated_at = ?,
                         source_app_name = COALESCE(source_app_name, ?),
                         source_app_bundle_id = COALESCE(source_app_bundle_id, ?)
-                    WHERE id = ?;
+                    WHERE id = ? AND \(Self.visibleRow);
                     """
                 )
                 defer { resetStatement(stmt) }
@@ -277,7 +367,7 @@ final class ClipboardSQLiteDatabase {
             let sql = """
             UPDATE clipboard_items
             SET ocr_text = ?, detected_qr_codes_json = ?, qr_codes_text = ?
-            WHERE id = ?;
+            WHERE id = ? AND \(Self.visibleRow);
             """
             let stmt = try prepare(sql)
             defer { sqlite3_finalize(stmt) }
@@ -294,7 +384,7 @@ final class ClipboardSQLiteDatabase {
         try inTransaction {
             let stmt = try cachedStatement(
                 &setPinnedStmt,
-                sql: "UPDATE clipboard_items SET is_pinned = ? WHERE id = ?;"
+                sql: "UPDATE clipboard_items SET is_pinned = ? WHERE id = ? AND \(Self.visibleRow);"
             )
             defer { resetStatement(stmt) }
 
@@ -316,11 +406,11 @@ final class ClipboardSQLiteDatabase {
         return try inTransaction {
             let selectStmt = try cachedStatement(
                 &selectImageByIDStmt,
-                sql: "SELECT image_file_name FROM clipboard_items WHERE id = ? LIMIT 1;"
+                sql: "SELECT image_file_name FROM clipboard_items WHERE id = ? AND \(Self.visibleRow) LIMIT 1;"
             )
             let deleteStmt = try cachedStatement(
                 &deleteByIDStmt,
-                sql: "DELETE FROM clipboard_items WHERE id = ?;"
+                sql: "DELETE FROM clipboard_items WHERE id = ? AND \(Self.visibleRow);"
             )
             defer {
                 resetStatement(selectStmt)
@@ -361,7 +451,7 @@ final class ClipboardSQLiteDatabase {
             let selectSQL = """
             SELECT image_file_name
             FROM clipboard_items
-            WHERE is_pinned = 0 AND image_file_name IS NOT NULL;
+            WHERE is_pinned = 0 AND image_file_name IS NOT NULL AND \(Self.visibleRow);
             """
             let selectStmt = try prepare(selectSQL)
             defer { sqlite3_finalize(selectStmt) }
@@ -373,7 +463,7 @@ final class ClipboardSQLiteDatabase {
                 }
             }
 
-            try execute("DELETE FROM clipboard_items WHERE is_pinned = 0;")
+            try execute("DELETE FROM clipboard_items WHERE is_pinned = 0 AND \(Self.visibleRow);")
             return imageFiles
         }
     }
@@ -384,7 +474,7 @@ final class ClipboardSQLiteDatabase {
             let selectSQL = """
             SELECT id, image_file_name
             FROM clipboard_items
-            WHERE is_pinned = 0
+            WHERE is_pinned = 0 AND \(Self.visibleRow)
             ORDER BY updated_at DESC, rowid DESC
             LIMIT -1 OFFSET ?;
             """
@@ -425,6 +515,96 @@ final class ClipboardSQLiteDatabase {
             }
 
             return (removedIDs, removedImages)
+        }
+    }
+
+    // MARK: - Undoable deletion
+
+    /// Keep payloads and the FTS index in place. An invalid or already staged ID
+    /// aborts the entire batch so the in-memory snapshot can remain unchanged.
+    func stageDeletion(ids: [UUID], batchID: UUID) throws {
+        guard !ids.isEmpty else { return }
+        try inTransaction {
+            let stmt = try prepare("""
+                INSERT INTO clipboard_pending_deletions(item_rowid, batch_id, image_file_name)
+                SELECT rowid, ?, image_file_name FROM clipboard_items WHERE id = ?;
+                """)
+            defer { sqlite3_finalize(stmt) }
+            let batch = batchID.uuidString
+            for id in ids {
+                resetStatement(stmt)
+                bindText(stmt, index: 1, value: batch)
+                bindText(stmt, index: 2, value: id.uuidString)
+                try stepDone(stmt)
+                guard sqlite3_changes(db) == 1 else {
+                    throw ClipboardDatabaseError.executionFailed(message: "Missing clipboard item during deletion")
+                }
+            }
+        }
+    }
+
+    func undoDeletion(
+        batchID: UUID,
+        inlineTextLimit: Int = ClipboardItem.inlineTextPreviewLimit
+    ) throws -> (restored: [ClipboardItem], discardedImages: [String]) {
+        try inTransaction {
+            let stmt = try prepareSearch(
+                query: "", kind: nil, columns: .summary(limit: inlineTextLimit), scope: .pending(batchID)
+            )
+            defer { sqlite3_finalize(stmt) }
+            let restored = try readItems(from: stmt, includesTruncationColumns: true)
+            return (restored, try removeDeletionMarkers(batchID: batchID))
+        }
+    }
+
+    @discardableResult
+    func finalizeDeletion(batchID: UUID) throws -> [String] {
+        try inTransaction {
+            let stmt = try prepare("""
+                DELETE FROM clipboard_items WHERE rowid IN (
+                    SELECT item_rowid FROM clipboard_pending_deletions WHERE batch_id = ?
+                );
+                """)
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: batchID.uuidString)
+            try stepDone(stmt)
+            return try removeDeletionMarkers(batchID: batchID)
+        }
+    }
+
+    /// Missing rows were either finalized above or replaced by a more recent copy.
+    /// Only hand their filenames to the caller after the transaction commits.
+    private func removeDeletionMarkers(batchID: UUID) throws -> [String] {
+        let images = try prepare("""
+            SELECT p.image_file_name FROM clipboard_pending_deletions p
+            WHERE p.batch_id = ? AND p.image_file_name IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM clipboard_items i WHERE i.rowid = p.item_rowid);
+            """)
+        defer { sqlite3_finalize(images) }
+        bindText(images, index: 1, value: batchID.uuidString)
+        var names: [String] = []
+        var result = sqlite3_step(images)
+        while result == SQLITE_ROW {
+            if let name = columnOptionalText(images, index: 0) { names.append(name) }
+            result = sqlite3_step(images)
+        }
+        guard result == SQLITE_DONE else { throw lastExecutionError() }
+
+        let clear = try prepare("DELETE FROM clipboard_pending_deletions WHERE batch_id = ?;")
+        defer { sqlite3_finalize(clear) }
+        bindText(clear, index: 1, value: batchID.uuidString)
+        try stepDone(clear)
+        return names
+    }
+
+    /// A new writer has no undo UI for a previous process. The store's normal
+    /// startup orphan sweep removes the files after the database is consistent.
+    private func discardInterruptedDeletions() throws {
+        try inTransaction {
+            try execute("""
+                DELETE FROM clipboard_items WHERE rowid IN (SELECT item_rowid FROM clipboard_pending_deletions);
+                DELETE FROM clipboard_pending_deletions;
+                """)
         }
     }
 
@@ -545,11 +725,33 @@ final class ClipboardSQLiteDatabase {
                 try execute("INSERT INTO clipboard_items_fts(clipboard_items_fts) VALUES('rebuild');")
             }
 
+            if version < 4 {
+                // AUTOINCREMENT prevents a replacement from reusing the staged rowid.
+                // The marker deliberately outlives its row to retain the old filename.
+                try execute("""
+                    CREATE TABLE IF NOT EXISTS clipboard_pending_deletions (
+                        item_rowid INTEGER PRIMARY KEY,
+                        batch_id TEXT NOT NULL,
+                        image_file_name TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_clipboard_pending_batch
+                        ON clipboard_pending_deletions(batch_id);
+                    CREATE TRIGGER IF NOT EXISTS trg_clipboard_replace_pending
+                    BEFORE INSERT ON clipboard_items
+                    WHEN EXISTS (SELECT 1 FROM clipboard_pending_deletions)
+                    BEGIN
+                        DELETE FROM clipboard_items
+                        WHERE content_hash = new.content_hash
+                          AND rowid IN (SELECT item_rowid FROM clipboard_pending_deletions);
+                    END;
+                    """)
+            }
+
             try execute("PRAGMA user_version = \(Self.currentSchemaVersion);")
         }
 
         // For databases upgraded from v1/v2, enable incremental auto_vacuum and reclaim duplicated FTS space once.
-        if version > 0 && (try? readAutoVacuumMode()) == 0 {
+        if version > 0 && version < 3 && (try? readAutoVacuumMode()) == 0 {
             try? execute("PRAGMA auto_vacuum = INCREMENTAL;")
             try? execute("VACUUM;")
         }
@@ -616,103 +818,99 @@ final class ClipboardSQLiteDatabase {
 
     // MARK: - Private Search Helpers
 
-    private func searchWithFTS(
-        query: String,
-        kind: ClipboardContentKind?,
-        inlineTextLimit: Int
-    ) throws -> [ClipboardItem] {
-        let escapedPhrase = "\"" + query.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-        let kindClause = kind != nil ? "AND i.kind = ?3" : ""
-        let sql = """
-        SELECT
-            i.id,
-            i.kind,
-            i.created_at,
-            i.updated_at,
-            CASE WHEN length(i.text_content) > ?1 THEN substr(i.text_content, 1, ?1) ELSE i.text_content END,
-            i.image_file_name,
-            i.image_width,
-            i.image_height,
-            i.file_paths_json,
-            i.source_app_name,
-            i.source_app_bundle_id,
-            i.content_hash,
-            i.is_pinned,
-            CASE WHEN length(i.ocr_text) > ?1 THEN substr(i.ocr_text, 1, ?1) ELSE i.ocr_text END,
-            i.detected_qr_codes_json,
-            CASE WHEN length(i.text_content) > ?1 THEN 1 ELSE 0 END,
-            CASE WHEN i.text_content IS NOT NULL THEN length(i.text_content) ELSE NULL END,
-            CASE WHEN length(i.ocr_text) > ?1 THEN 1 ELSE 0 END
-        FROM clipboard_items i
-        JOIN clipboard_items_fts ON clipboard_items_fts.rowid = i.rowid
-        WHERE clipboard_items_fts MATCH ?2
-          \(kindClause)
-        ORDER BY i.is_pinned DESC, i.updated_at DESC, i.rowid DESC;
-        """
-
-        let stmt = try prepare(sql)
-        defer { sqlite3_finalize(stmt) }
-
-        sqlite3_bind_int64(stmt, 1, Int64(max(1, inlineTextLimit)))
-        bindText(stmt, index: 2, value: escapedPhrase)
-        if let kind {
-            bindText(stmt, index: 3, value: kind.rawValue)
-        }
-        return try readItems(from: stmt, includesTruncationColumns: true)
+    private enum SearchColumns {
+        case ids
+        case summary(limit: Int)
     }
 
-    private func searchWithLike(
+    private enum SearchScope {
+        case visible
+        case page([UUID])
+        case pending(UUID)
+    }
+
+    private func prepareSearch(
         query: String,
         kind: ClipboardContentKind?,
-        inlineTextLimit: Int
-    ) throws -> [ClipboardItem] {
-        let escaped = query
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-        let pattern = "%\(escaped)%"
+        columns: SearchColumns,
+        scope: SearchScope = .visible
+    ) throws -> OpaquePointer {
+        let projection: String
+        switch columns {
+        case .ids:
+            projection = "i.id"
+        case .summary:
+            projection = """
+                i.id, i.kind, i.created_at, i.updated_at,
+                substr(i.text_content, 1, :limit),
+                i.image_file_name, i.image_width, i.image_height, i.file_paths_json,
+                i.source_app_name, i.source_app_bundle_id, i.content_hash, i.is_pinned,
+                substr(i.ocr_text, 1, :limit),
+                i.detected_qr_codes_json,
+                CASE WHEN length(i.text_content) > :limit THEN 1 ELSE 0 END,
+                length(i.text_content),
+                CASE WHEN length(i.ocr_text) > :limit THEN 1 ELSE 0 END
+                """
+        }
 
-        let kindClause = kind != nil ? "AND kind = ?3" : ""
-        let sql = """
-        SELECT
-            id,
-            kind,
-            created_at,
-            updated_at,
-            CASE WHEN length(text_content) > ?1 THEN substr(text_content, 1, ?1) ELSE text_content END,
-            image_file_name,
-            image_width,
-            image_height,
-            file_paths_json,
-            source_app_name,
-            source_app_bundle_id,
-            content_hash,
-            is_pinned,
-            CASE WHEN length(ocr_text) > ?1 THEN substr(ocr_text, 1, ?1) ELSE ocr_text END,
-            detected_qr_codes_json,
-            CASE WHEN length(text_content) > ?1 THEN 1 ELSE 0 END,
-            CASE WHEN text_content IS NOT NULL THEN length(text_content) ELSE NULL END,
-            CASE WHEN length(ocr_text) > ?1 THEN 1 ELSE 0 END
-        FROM clipboard_items
-        WHERE (
-            text_content LIKE ?2 ESCAPE '\\'
-            OR ocr_text LIKE ?2 ESCAPE '\\'
-            OR qr_codes_text LIKE ?2 ESCAPE '\\'
-            OR source_app_name LIKE ?2 ESCAPE '\\'
-        )
-        \(kindClause)
-        ORDER BY is_pinned DESC, updated_at DESC, rowid DESC;
-        """
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var sql = "SELECT \(projection) FROM clipboard_items i"
+        var predicates = ["i.\(Self.visibleRow)"]
+        switch scope {
+        case .visible:
+            break
+        case .page(let ids):
+            let placeholders = ids.indices.map { ":id\($0)" }.joined(separator: ",")
+            predicates.append("i.id IN (\(placeholders))")
+        case .pending:
+            predicates = ["i.rowid IN (SELECT item_rowid FROM clipboard_pending_deletions WHERE batch_id = :batch)"]
+        }
+        var term: String?
+        if trimmed.unicodeScalars.count >= 3 {
+            sql += " JOIN clipboard_items_fts ON clipboard_items_fts.rowid = i.rowid"
+            predicates.append("clipboard_items_fts MATCH :query")
+            term = "\"" + trimmed.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        } else if !trimmed.isEmpty {
+            // Trigrams cannot match one or two scalars. Treat LIKE wildcards literally.
+            predicates.append("""
+                (i.text_content LIKE :query ESCAPE '\\'
+                 OR i.ocr_text LIKE :query ESCAPE '\\'
+                 OR i.qr_codes_text LIKE :query ESCAPE '\\'
+                 OR i.source_app_name LIKE :query ESCAPE '\\')
+                """)
+            let escaped = trimmed
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            term = "%\(escaped)%"
+        }
+        if kind != nil {
+            predicates.append("i.kind = :kind")
+        }
+        sql += " WHERE " + predicates.joined(separator: " AND ")
+        sql += " ORDER BY i.is_pinned DESC, i.updated_at DESC, i.rowid DESC;"
 
         let stmt = try prepare(sql)
-        defer { sqlite3_finalize(stmt) }
-
-        sqlite3_bind_int64(stmt, 1, Int64(max(1, inlineTextLimit)))
-        bindText(stmt, index: 2, value: pattern)
-        if let kind {
-            bindText(stmt, index: 3, value: kind.rawValue)
+        if case .summary(let limit) = columns {
+            sqlite3_bind_int64(stmt, sqlite3_bind_parameter_index(stmt, ":limit"), Int64(max(1, limit)))
         }
-        return try readItems(from: stmt, includesTruncationColumns: true)
+        if let term {
+            bindText(stmt, index: sqlite3_bind_parameter_index(stmt, ":query"), value: term)
+        }
+        if let kind {
+            bindText(stmt, index: sqlite3_bind_parameter_index(stmt, ":kind"), value: kind.rawValue)
+        }
+        switch scope {
+        case .visible:
+            break
+        case .page(let ids):
+            for (index, id) in ids.enumerated() {
+                bindText(stmt, index: sqlite3_bind_parameter_index(stmt, ":id\(index)"), value: id.uuidString)
+            }
+        case .pending(let batchID):
+            bindText(stmt, index: sqlite3_bind_parameter_index(stmt, ":batch"), value: batchID.uuidString)
+        }
+        return stmt
     }
 
     // MARK: - Private Write Helpers
@@ -859,10 +1057,12 @@ final class ClipboardSQLiteDatabase {
 
     private func readItems(
         from stmt: OpaquePointer,
-        includesTruncationColumns: Bool = false
+        includesTruncationColumns: Bool = false,
+        cancellable: Bool = false
     ) throws -> [ClipboardItem] {
         var result: [ClipboardItem] = []
         while true {
+            if cancellable { try Task.checkCancellation() }
             let stepResult = sqlite3_step(stmt)
             if stepResult == SQLITE_ROW {
                 if let item = decodeItem(from: stmt, includesTruncationColumns: includesTruncationColumns) {

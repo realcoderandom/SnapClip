@@ -3,13 +3,20 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-public struct PermissionStatus: Sendable {
+public struct PermissionStatus: Equatable, Sendable {
     public let screenRecording: Bool
     public let accessibility: Bool
 
     public init(screenRecording: Bool, accessibility: Bool) {
         self.screenRecording = screenRecording
         self.accessibility = accessibility
+    }
+
+    public func clipboardAction(
+        _ preference: ClipboardReturnAction, alternate: Bool = false, hasTarget: Bool = true
+    ) -> ClipboardReturnAction {
+        guard accessibility, hasTarget else { return .copy }
+        return alternate ? preference.alternate : preference
     }
 }
 

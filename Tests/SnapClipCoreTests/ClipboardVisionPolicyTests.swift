@@ -155,6 +155,59 @@ struct ClipboardVisionPolicyTests {
         #expect(completedIDs.isEmpty)
     }
 
+    @Test("A cancelled analyzer must exit before another image can start", arguments: [false, true])
+    func cancellationWaitsForAnalyzer(cancelAll: Bool) async throws {
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        // Model a synchronous Vision call that ignores cancellation until it returns.
+        let held = Task.detached { for await _ in gate.stream { break } }
+        let tracker = ConcurrencyTracker()
+        var started: [UInt8] = []
+        var completed: [String] = []
+        let indexer = ClipboardVisionIndexer(
+            analyzer: { data in
+                let label = data[0]
+                await tracker.enter()
+                await MainActor.run { started.append(label) }
+                if label == 1 { await held.value }
+                await tracker.leave()
+                return VisionAnalysisResult(fullText: "\(label)", textBlocks: [], barcodes: [], processingTimeMs: 1)
+            },
+            onComplete: { _, result in completed.append(result.fullText) }
+        )
+        defer { indexer.cancelAll() }
+        let first = ClipboardItem(kind: .image, contentHash: "first")
+        let second = ClipboardItem(kind: .image, contentHash: "second")
+        #expect(indexer.enqueue(item: first, imageData: Data([1])))
+        #expect(indexer.enqueue(item: second, imageData: Data([2])))
+        for _ in 0..<100 where started.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(started == [1])
+        if cancelAll {
+            indexer.cancelAll()
+            #expect(indexer.pendingCount == 0)
+        } else {
+            indexer.cancel(itemID: first.id)
+            #expect(indexer.pendingCount == 1)
+        }
+        // Resubmitting the same ID while the old call drains must not revive its result.
+        #expect(indexer.enqueue(item: first, imageData: Data([3])))
+        #expect(!indexer.enqueue(item: first, imageData: Data([3])))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(started == [1])
+        #expect(completed.isEmpty)
+        #expect(indexer.pendingCount == (cancelAll ? 1 : 2))
+
+        gate.continuation.finish()
+        for _ in 0..<100 where indexer.pendingCount > 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(indexer.pendingCount == 0)
+        #expect(completed == (cancelAll ? ["3"] : ["2", "3"]))
+        #expect(await tracker.maxObservedConcurrency == 1)
+    }
+
     @Test("Background indexer accepts URL-backed jobs without retaining raw image bytes")
     func backgroundIndexerURLBackedQueue() async throws {
         var analyzedURLs: [URL] = []

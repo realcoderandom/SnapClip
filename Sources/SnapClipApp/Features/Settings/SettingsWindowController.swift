@@ -48,36 +48,18 @@ struct HotKeyConflictNotice: Equatable {
 @Observable
 final class SettingsViewModel {
     var selectedTab: SettingsTab = .general
-    var permissions: PermissionStatus = PermissionsManager.currentStatus()
-    var launchAtLogin: Bool = LaunchAtLoginManager.isEnabled
-    var recordingAction: HotKeyAction?
-    var conflictNotice: HotKeyConflictNotice?
-    var diskUsageBytes: Int64 = 0
-    var isHistoryPresetMenuOpen = false
+    var launchAtLogin = LaunchAtLoginManager.isEnabled
+    private(set) var recordingAction: HotKeyAction?
+    private(set) var conflictNotice: HotKeyConflictNotice?
+    var liveModifiers: NSEvent.ModifierFlags = []
+    private(set) var diskUsageBytes: Int64?
 
-    private var conflictClearTask: Task<Void, Never>?
     private var diskUsageTask: Task<Void, Never>?
 
-    var isRecordingHotKey: Bool {
-        recordingAction != nil
-    }
-
-    var hasMissingPermissions: Bool {
-        !permissions.screenRecording || !permissions.accessibility
-    }
-
-    func refreshStatus(store: ClipboardStore) {
-        permissions = PermissionsManager.currentStatus()
+    func refreshStatus(coordinator: AppCoordinator) {
+        coordinator.refreshPermissions()
         launchAtLogin = LaunchAtLoginManager.isEnabled
-        refreshDiskUsage(store: store, debounce: false)
-    }
-
-    func refreshPermissions() {
-        let latest = PermissionsManager.currentStatus()
-        if latest.screenRecording != permissions.screenRecording ||
-            latest.accessibility != permissions.accessibility {
-            permissions = latest
-        }
+        refreshDiskUsage(store: coordinator.store)
     }
 
     func refreshDiskUsage(store: ClipboardStore, debounce: Bool = false) {
@@ -97,8 +79,6 @@ final class SettingsViewModel {
     }
 
     func cancelPendingTasks() {
-        conflictClearTask?.cancel()
-        conflictClearTask = nil
         diskUsageTask?.cancel()
         diskUsageTask = nil
     }
@@ -108,72 +88,68 @@ final class SettingsViewModel {
             cancelRecording(coordinator: coordinator)
             return
         }
-        clearConflictNotice()
         if recordingAction == nil {
             coordinator.hotKeyManager.unregisterAll()
         }
+        conflictNotice = nil
+        liveModifiers = NSEvent.modifierFlags
         recordingAction = action
     }
 
     func cancelRecording(coordinator: AppCoordinator) {
         guard recordingAction != nil else { return }
         recordingAction = nil
-        clearConflictNotice()
+        conflictNotice = nil
         coordinator.hotKeyManager.registerDefaults(from: coordinator.settings)
     }
 
-    func commitRecording(_ binding: HotKeyBinding, for action: HotKeyAction, coordinator: AppCoordinator) {
-        if let conflict = coordinator.settings.conflictingAction(for: binding, excluding: action) {
-            showConflictNotice(action: action, message: "与「\(conflict.title)」冲突")
-            NSSound.beep()
+    func record(_ key: UInt32, flags: NSEvent.ModifierFlags, coordinator: AppCoordinator) {
+        guard let action = recordingAction, !HotKeyBinding.isModifierKeyCode(key) else { return }
+        if Int(key) == kVK_Escape {
+            cancelRecording(coordinator: coordinator)
             return
         }
-
-        recordingAction = nil
-        clearConflictNotice()
-        coordinator.updateHotKey(binding, for: action)
+        if flags.isEmpty && (Int(key) == kVK_Delete || Int(key) == kVK_ForwardDelete) {
+            clearHotKey(for: action, coordinator: coordinator)
+            return
+        }
+        guard let binding = HotKeyBinding.make(keyCode: key, cocoaModifiers: flags) else {
+            let message = flags.intersection([.command, .control, .option]).isEmpty
+                ? "请搭配 ⌘、⌥ 或 ⌃" : "此按键不可用"
+            conflictNotice = HotKeyConflictNotice(action: action, message: message)
+            return
+        }
+        if let other = coordinator.settings.conflictingAction(for: binding, excluding: action) {
+            conflictNotice = HotKeyConflictNotice(action: action, message: "已用于「\(other.title)」")
+            return
+        }
+        let failure = coordinator.updateHotKey(binding, for: action)
+        finishChange(failure, action: action, proposed: binding)
     }
 
     func clearHotKey(for action: HotKeyAction, coordinator: AppCoordinator) {
-        let wasRecording = recordingAction != nil
-        if recordingAction == action {
-            recordingAction = nil
-        }
-        clearConflictNotice()
-        coordinator.updateHotKey(nil, for: action)
-        if wasRecording && recordingAction != nil {
-            coordinator.hotKeyManager.unregisterAll()
-        }
+        finishChange(coordinator.updateHotKey(nil, for: action), action: action)
     }
 
     func resetHotKey(for action: HotKeyAction, coordinator: AppCoordinator) {
-        if recordingAction == action {
-            recordingAction = nil
-        }
-        clearConflictNotice()
-        coordinator.resetHotKey(for: action)
+        finishChange(coordinator.resetHotKey(for: action), action: action, proposed: action.defaultBinding)
     }
 
     func resetAllHotKeys(coordinator: AppCoordinator) {
+        finishChange(coordinator.resetAllHotKeys())
+    }
+
+    private func finishChange(_ failure: HotKeyChangeFailure?, action: HotKeyAction? = nil, proposed: HotKeyBinding? = nil) {
         recordingAction = nil
-        clearConflictNotice()
-        coordinator.resetAllHotKeys()
-    }
-
-    func showConflictNotice(action: HotKeyAction, message: String) {
-        conflictClearTask?.cancel()
-        conflictNotice = HotKeyConflictNotice(action: action, message: message)
-        conflictClearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
-            guard !Task.isCancelled else { return }
-            self?.conflictNotice = nil
+        switch failure {
+        case .conflict(let other):
+            conflictNotice = HotKeyConflictNotice(action: action ?? other, message: "已用于「\(other.title)」")
+        case .unavailable(let failed):
+            let key = proposed ?? failed.defaultBinding
+            conflictNotice = HotKeyConflictNotice(action: failed, message: "\(key.displayLabel) 不可用")
+        case nil:
+            conflictNotice = nil
         }
-    }
-
-    func clearConflictNotice() {
-        conflictClearTask?.cancel()
-        conflictClearTask = nil
-        conflictNotice = nil
     }
 }
 
@@ -198,13 +174,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.coordinator = coordinator
         self.viewModel = SettingsViewModel()
         self.viewModel.selectedTab = initialTab
-        self.viewModel.refreshStatus(store: coordinator.store)
+        self.viewModel.refreshStatus(coordinator: coordinator)
 
-        let rootView = SettingsView(
-            coordinator: coordinator,
-            viewModel: viewModel,
-            onLayoutNeedsUpdate: {}
-        )
+        let rootView = SettingsView(coordinator: coordinator, viewModel: viewModel)
         self.hostingController = NSHostingController(rootView: rootView)
         self.hostingController.sizingOptions = []
 
@@ -212,14 +184,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         self.toolbar = NSToolbar(identifier: NSToolbar.Identifier("SnapClipSettingsToolbar"))
 
         super.init()
-
-        self.hostingController.rootView = SettingsView(
-            coordinator: coordinator,
-            viewModel: viewModel,
-            onLayoutNeedsUpdate: { [weak self] in
-                self?.scheduleResize(animated: true)
-            }
-        )
 
         configureWindow()
         configureToolbar()
@@ -231,7 +195,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         if let tab, tab != viewModel.selectedTab {
             selectTab(tab, animated: window.isVisible)
         }
-        viewModel.refreshStatus(store: coordinator.store)
+        viewModel.refreshStatus(coordinator: coordinator)
         if !window.isVisible {
             updateWindowSize(animated: false)
             window.center()
@@ -249,14 +213,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     func selectTab(_ tab: SettingsTab, animated: Bool = true) {
         guard viewModel.selectedTab != tab else { return }
         window.makeFirstResponder(nil)
-        viewModel.isHistoryPresetMenuOpen = false
-        if viewModel.isRecordingHotKey {
-            viewModel.cancelRecording(coordinator: coordinator)
-        }
+        viewModel.cancelRecording(coordinator: coordinator)
         viewModel.selectedTab = tab
         toolbar.selectedItemIdentifier = tab.toolbarItemIdentifier
         window.title = tab.title
-        viewModel.refreshStatus(store: coordinator.store)
+        viewModel.refreshStatus(coordinator: coordinator)
         scheduleResize(animated: animated)
         startPermissionPollingIfNeeded()
     }
@@ -290,18 +251,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.window.isVisible else { return }
-                self.viewModel.refreshStatus(store: self.coordinator.store)
-                self.scheduleResize(animated: true)
+                self.viewModel.refreshStatus(coordinator: self.coordinator)
                 self.startPermissionPollingIfNeeded()
             }
         }
 
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             let handled = MainActor.assumeIsolated {
-                guard let self, self.window.isKeyWindow else { return false }
-                if self.viewModel.isRecordingHotKey {
-                    return false
-                }
+                guard let self, self.window.isKeyWindow, self.window.attachedSheet == nil,
+                      event.window == self.window else { return false }
                 return self.handleWindowKeyEvent(event)
             }
             return handled ? nil : event
@@ -309,41 +267,35 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func handleWindowKeyEvent(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-
-        if flags == .command {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "1":
-                selectTab(.general)
-                return true
-            case "2":
-                selectTab(.hotKeys)
-                return true
-            case "3":
-                selectTab(.permissions)
-                return true
-            case "w":
-                close()
-                return true
-            default:
-                break
-            }
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        if event.type == .flagsChanged {
+            if viewModel.recordingAction != nil { viewModel.liveModifiers = flags }
+            return false
         }
-
-        if flags.isEmpty && Int(event.keyCode) == kVK_Escape {
-            if viewModel.isHistoryPresetMenuOpen {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    viewModel.isHistoryPresetMenuOpen = false
-                }
-                return true
-            }
-            if window.firstResponder is NSTextView {
-                return false
-            }
+        // Closing the window always wins over recording a global shortcut.
+        if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "w" {
             close()
             return true
         }
-
+        if viewModel.recordingAction != nil {
+            if !event.isARepeat {
+                viewModel.record(UInt32(event.keyCode), flags: flags, coordinator: coordinator)
+            }
+            return true
+        }
+        if flags == .command {
+            switch event.charactersIgnoringModifiers {
+            case "1": selectTab(.general)
+            case "2": selectTab(.hotKeys)
+            case "3": selectTab(.permissions)
+            default: return false
+            }
+            return true
+        }
+        if flags.isEmpty && Int(event.keyCode) == kVK_Escape {
+            close()
+            return true
+        }
         return false
     }
 
@@ -380,29 +332,25 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
             y: currentFrame.maxY - targetFrameSize.height
         )
         let newFrame = NSRect(origin: newOrigin, size: targetFrameSize)
-        window.setFrame(newFrame, display: true, animate: animated)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window.setFrame(newFrame, display: true, animate: animated && !reduceMotion)
     }
 
     // MARK: - Permission Polling
 
+    private var hasMissingPermissions: Bool {
+        !coordinator.permissions.screenRecording || !coordinator.permissions.accessibility
+    }
+
     private func startPermissionPollingIfNeeded() {
         permissionPollTask?.cancel()
-        guard window.isVisible, viewModel.hasMissingPermissions else {
-            permissionPollTask = nil
-            return
-        }
+        guard window.isVisible, hasMissingPermissions else { return }
         permissionPollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(1200))
                 guard !Task.isCancelled, let self, self.window.isVisible else { break }
-                let hadMissing = self.viewModel.hasMissingPermissions
-                self.viewModel.refreshPermissions()
-                if hadMissing != self.viewModel.hasMissingPermissions {
-                    self.scheduleResize(animated: true)
-                }
-                if !self.viewModel.hasMissingPermissions {
-                    break
-                }
+                self.coordinator.refreshPermissions()
+                if !self.hasMissingPermissions { break }
             }
         }
     }
@@ -410,23 +358,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     // MARK: - NSWindowDelegate
 
     func windowDidBecomeKey(_ notification: Notification) {
-        viewModel.refreshStatus(store: coordinator.store)
+        viewModel.refreshStatus(coordinator: coordinator)
         startPermissionPollingIfNeeded()
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if viewModel.isHistoryPresetMenuOpen {
-            viewModel.isHistoryPresetMenuOpen = false
-        }
-        if viewModel.isRecordingHotKey {
-            viewModel.cancelRecording(coordinator: coordinator)
-        }
+        viewModel.cancelRecording(coordinator: coordinator)
     }
 
     func windowWillClose(_ notification: Notification) {
-        if viewModel.isRecordingHotKey {
-            viewModel.cancelRecording(coordinator: coordinator)
-        }
+        viewModel.cancelRecording(coordinator: coordinator)
         viewModel.cancelPendingTasks()
         permissionPollTask?.cancel()
         permissionPollTask = nil

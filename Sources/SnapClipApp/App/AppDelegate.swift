@@ -3,6 +3,7 @@ import Foundation
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var isTerminating = false
     private var coordinator: AppCoordinator?
     private var statusBarController: StatusBarController?
 
@@ -15,7 +16,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.start()
     }
 
-    public func applicationWillTerminate(_ notification: Notification) {
-        coordinator?.stop()
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let coordinator else { return .terminateNow }
+        guard !isTerminating else { return .terminateLater }
+        isTerminating = true
+        Task { @MainActor in
+            await coordinator.stop()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

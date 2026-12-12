@@ -79,7 +79,7 @@ final class PinWindowViewState {
 }
 
 @MainActor
-private final class PinWindowController {
+private final class PinWindowController: NSObject {
     let item: PinItem
     private unowned let coordinator: AppCoordinator
     private let onClose: (UUID) -> Void
@@ -123,19 +123,18 @@ private final class PinWindowController {
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        // Image pins handle dragging via our tracking loop so resize handles and
-        // drag-move never conflict; text pins keep background drag for interior margins.
-        panel.isMovableByWindowBackground = !self.isImagePin
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.animationBehavior = .none
         panel.acceptsMouseMovedEvents = true
-        panel.isImagePin = self.isImagePin
         self.panel = panel
 
         let containerView = PinWindowContainerView(frame: CGRect(origin: .zero, size: initialRect.size))
         self.containerView = containerView
+        super.init()
+        panel.isImagePin = isImagePin
+        panel.isMovableByWindowBackground = !isImagePin
 
         let contentView = PinContentView(
             item: item,
@@ -171,10 +170,30 @@ private final class PinWindowController {
     }
 
     func show() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screenLayoutChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil
+        )
+        if !NSScreen.screens.contains(where: { $0.frame.intersects(panel.frame) }) {
+            restoreReachability()
+        }
         panel.orderFrontRegardless()
     }
 
+    @objc private func screenLayoutChanged(_ notification: Notification) {
+        guard !viewState.isInteracting else { return }
+        restoreReachability()
+    }
+
+    private func restoreReachability() {
+        let frame = PinWindowGeometry.reachableFrame(panel.frame, visibleScreens: NSScreen.screens.map(\.visibleFrame))
+        if frame.origin != panel.frame.origin { panel.setFrameOrigin(frame.origin) }
+    }
+
     func close() {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        panel.pendingMenu?.cancel()
+        panel.pendingMenu = nil
         zoomBadgeHideTask?.cancel()
         zoomBadgeHideTask = nil
         copiedResetTask?.cancel()
@@ -209,12 +228,12 @@ private final class PinWindowController {
             self.onClose(self.item.id)
         }
 
-        panel.onStartResize = { [weak self] handle in
-            self?.trackResize(handle: handle)
+        panel.onStartResize = { [weak self] handle, pointer in
+            self?.trackResize(handle: handle, startPointer: pointer)
         }
 
-        panel.onStartMove = { [weak self] in
-            self?.trackMove()
+        panel.onStartMove = { [weak self] pointer in
+            self?.trackMove(startPointer: pointer)
         }
 
         panel.onDoubleClick = { [weak self] in
@@ -248,9 +267,8 @@ private final class PinWindowController {
 
     // MARK: - Drag Resize & Move
 
-    private func trackResize(handle: PinResizeHandle) {
+    private func trackResize(handle: PinResizeHandle, startPointer: CGPoint) {
         let initialFrame = panel.frame
-        let startPointer = NSEvent.mouseLocation
         let resizeCursor = PinResizeCursor.cursor(for: handle)
 
         viewState.activeResizeHandle = handle
@@ -270,8 +288,8 @@ private final class PinWindowController {
             }
 
             switch event.type {
-            case .leftMouseDragged, .flagsChanged:
-                let currentPointer = NSEvent.mouseLocation
+            case .leftMouseDragged, .flagsChanged, .leftMouseUp:
+                let currentPointer = event.type == .flagsChanged ? NSEvent.mouseLocation : self.panel.screenPoint(for: event)
                 let centered = event.modifierFlags.contains(.option)
                 self.applyDragResize(
                     initialFrame: initialFrame,
@@ -281,9 +299,7 @@ private final class PinWindowController {
                     centered: centered
                 )
                 resizeCursor.set()
-
-            case .leftMouseUp:
-                stop.pointee = true
+                if event.type == .leftMouseUp { stop.pointee = true }
 
             default:
                 break
@@ -291,6 +307,7 @@ private final class PinWindowController {
         }
 
         viewState.activeResizeHandle = nil
+        restoreReachability()
         shadowInvalidateTask?.cancel()
         shadowInvalidateTask = nil
         panel.invalidateShadow()
@@ -330,10 +347,10 @@ private final class PinWindowController {
         }
     }
 
-    private func trackMove() {
+    private func trackMove(startPointer: CGPoint) {
         let initialOrigin = panel.frame.origin
-        let startPointer = NSEvent.mouseLocation
         var didBeginMoving = false
+        var released = false
 
         panel.trackEvents(
             matching: [.leftMouseDragged, .leftMouseUp],
@@ -346,8 +363,8 @@ private final class PinWindowController {
             }
 
             switch event.type {
-            case .leftMouseDragged:
-                let currentPointer = NSEvent.mouseLocation
+            case .leftMouseDragged, .leftMouseUp:
+                let currentPointer = self.panel.screenPoint(for: event)
                 let dx = currentPointer.x - startPointer.x
                 let dy = currentPointer.y - startPointer.y
                 if !didBeginMoving, hypot(dx, dy) >= 2.0 {
@@ -361,8 +378,10 @@ private final class PinWindowController {
                     NSCursor.closedHand.set()
                 }
 
-            case .leftMouseUp:
-                stop.pointee = true
+                if event.type == .leftMouseUp {
+                    released = true
+                    stop.pointee = true
+                }
 
             default:
                 break
@@ -371,6 +390,20 @@ private final class PinWindowController {
 
         if didBeginMoving {
             viewState.isMoving = false
+            restoreReachability()
+        } else if released && !PinWindowGeometry.fitsInlineControls(panel.frame.size) {
+            if viewState.isScaled {
+                // Give a second click the opportunity to reset a scaled pin.
+                panel.pendingMenu = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+                    guard !Task.isCancelled, let self, self.panel.isKeyWindow,
+                          self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+                    self.panel.pendingMenu = nil
+                    self.showCompactMenu()
+                }
+            } else {
+                showCompactMenu()
+            }
         }
         containerView.refreshHoverStateFromCurrentMouse()
     }
@@ -395,6 +428,7 @@ private final class PinWindowController {
     private func stepZoom(factor: CGFloat) {
         guard isImagePin else { return }
         applyScaleFactor(factor, anchorPoint: nil)
+        restoreReachability()
     }
 
     private func applyScaleFactor(_ factor: CGFloat, anchorPoint: CGPoint?) {
@@ -426,7 +460,7 @@ private final class PinWindowController {
         }
     }
 
-    private func resetSize() {
+    @objc private func resetSize() {
         let oldFrame = panel.frame
         let newOrigin = NSPoint(
             x: oldFrame.midX - baseSize.width / 2,
@@ -437,6 +471,7 @@ private final class PinWindowController {
         shadowInvalidateTask?.cancel()
         shadowInvalidateTask = nil
         panel.setFrame(NSRect(origin: newOrigin, size: baseSize), display: true)
+        restoreReachability()
         panel.invalidateShadow()
         showZoomBadge(keepVisible: false)
     }
@@ -469,46 +504,69 @@ private final class PinWindowController {
         }
     }
 
-    private func copyContent() {
+    /// A tiny image remains fully visible. A click exposes the same primary
+    /// actions without placing buttons over its move and resize targets.
+    private func showCompactMenu() {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, key: String = "") {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
+        add("复制", #selector(copyContent), key: "c")
+        add("保存为 PNG…", #selector(saveImage), key: "s")
+        add("识别文字与二维码", #selector(runVision))
+        if viewState.isScaled { add("重置缩放 (100%)", #selector(resetSize), key: "0") }
+        menu.addItem(.separator())
+        add("关闭贴图", #selector(closeFromMenu))
+        let point = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+        menu.popUp(positioning: nil, at: point, in: containerView)
+    }
+
+    @objc private func closeFromMenu() {
+        onClose(item.id)
+    }
+
+    @objc private func copyContent() {
+        copiedResetTask?.cancel()
+        viewState.justCopied = false
+        let message = isImagePin ? "贴图已复制到剪贴板" : "文本已复制到剪贴板"
+        let complete: @MainActor (ClipboardMonitor.ImageWriteResult) -> Void = { [weak self, coordinator] result in
+            switch result {
+            case .written:
+                self?.showCopyCheckmark()
+                coordinator.showHUD(message, systemImage: "doc.on.doc.fill")
+            case .failed:
+                coordinator.showHUD("复制失败，请重试", systemImage: "exclamationmark.circle")
+            case .superseded:
+                break
+            }
+        }
+
         switch item.content {
         case .image(let data, let size):
-            let width = Int(size.width)
-            let height = Int(size.height)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                _ = await self.coordinator.monitor.writeImagePNGAsync(
-                    data,
-                    width: width,
-                    height: height,
-                    recordInStore: true
-                )
-            }
-            coordinator.showHUD("贴图已复制到剪贴板", systemImage: "doc.on.doc.fill")
+            let ticket = coordinator.monitor.beginCopy()
+            complete(coordinator.publishImagePNG(data, width: Int(size.width), height: Int(size.height), ticket: ticket))
         case .cgImage(let cgImage):
+            let ticket = coordinator.monitor.beginCopy()
             let captureService = coordinator.captureService
-            let width = cgImage.width
-            let height = cgImage.height
-            Task { @MainActor [weak self] in
+            // Closing the pin releases its UI but never abandons a requested copy.
+            Task { @MainActor [coordinator] in
                 let pngData = await Task.detached(priority: .userInitiated) {
                     autoreleasepool {
                         captureService.pngData(from: cgImage)
                     }
                 }.value
-                guard let self, let pngData else { return }
-                _ = await self.coordinator.monitor.writeImagePNGAsync(
-                    pngData,
-                    width: width,
-                    height: height,
-                    recordInStore: true
-                )
-                self.coordinator.showHUD("贴图已复制到剪贴板", systemImage: "doc.on.doc.fill")
+                guard let pngData else {
+                    if coordinator.monitor.isCurrent(ticket) { complete(.failed) }
+                    return
+                }
+                complete(coordinator.publishImagePNG(pngData, width: cgImage.width, height: cgImage.height, ticket: ticket))
             }
         case .text(let text):
-            coordinator.copyTextToClipboard(text)
-            coordinator.showHUD("文本已复制到剪贴板", systemImage: "doc.on.doc.fill")
+            complete(coordinator.copyTextToClipboard(text) ? .written : .failed)
         }
+    }
 
-        copiedResetTask?.cancel()
+    private func showCopyCheckmark() {
         withAnimation(.easeInOut(duration: 0.14)) {
             viewState.justCopied = true
         }
@@ -521,7 +579,7 @@ private final class PinWindowController {
         }
     }
 
-    private func saveImage() {
+    @objc private func saveImage() {
         switch item.content {
         case .image(let data, _):
             coordinator.saveImageData(data)
@@ -532,12 +590,12 @@ private final class PinWindowController {
         }
     }
 
-    private func runVision() {
+    @objc private func runVision() {
         switch item.content {
         case .image(let data, _):
-            coordinator.analyzeAndPresent(imageData: data)
+            coordinator.analyzeAndPresent(imageData: data, sourceScreen: panel.screen)
         case .cgImage(let cgImage):
-            coordinator.analyzeAndPresent(cgImage: cgImage)
+            coordinator.analyzeAndPresent(cgImage: cgImage, sourceScreen: panel.screen)
         case .text:
             break
         }
@@ -586,11 +644,12 @@ private final class PinWindowController {
 
 private final class PinPanel: NSPanel {
     var isImagePin = true
+    var pendingMenu: Task<Void, Never>?
     weak var containerView: PinWindowContainerView?
 
     var onEscape: (() -> Void)?
-    var onStartResize: ((PinResizeHandle) -> Void)?
-    var onStartMove: (() -> Void)?
+    var onStartResize: ((PinResizeHandle, CGPoint) -> Void)?
+    var onStartMove: ((CGPoint) -> Void)?
     var onDoubleClick: (() -> Void)?
     var onScrollZoom: ((CGFloat, Bool, CGPoint) -> Void)?
     var onMagnifyZoom: ((CGFloat, CGPoint) -> Void)?
@@ -611,7 +670,20 @@ private final class PinPanel: NSPanel {
         onEscape?()
     }
 
+    func screenPoint(for event: NSEvent) -> CGPoint {
+        event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if pendingMenu != nil {
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .magnify:
+                pendingMenu?.cancel()
+                pendingMenu = nil
+            default:
+                break
+            }
+        }
         if event.type == .leftMouseDown,
            !event.modifierFlags.contains(.control),
            let containerView {
@@ -627,7 +699,7 @@ private final class PinPanel: NSPanel {
                 if let handle = containerView.resizeHandle(at: localPoint) {
                     makeKey()
                     orderFrontRegardless()
-                    onStartResize?(handle)
+                    onStartResize?(handle, screenPoint(for: event))
                     return
                 }
 
@@ -638,7 +710,7 @@ private final class PinPanel: NSPanel {
                     if event.clickCount == 2 {
                         onDoubleClick?()
                     } else {
-                        onStartMove?()
+                        onStartMove?(screenPoint(for: event))
                     }
                     return
                 }
@@ -659,7 +731,7 @@ private final class PinPanel: NSPanel {
         // Ignore inertial coasting so two-finger scroll zoom stops immediately when fingers lift.
         guard event.momentumPhase.isEmpty else { return }
         guard abs(event.scrollingDeltaY) > 0.05 else { return }
-        onScrollZoom?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, NSEvent.mouseLocation)
+        onScrollZoom?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, screenPoint(for: event))
     }
 
     override func magnify(with event: NSEvent) {
@@ -668,7 +740,7 @@ private final class PinPanel: NSPanel {
             return
         }
         let factor = max(0.5, min(2.0, 1.0 + event.magnification))
-        onMagnifyZoom?(factor, NSEvent.mouseLocation)
+        onMagnifyZoom?(factor, screenPoint(for: event))
     }
 
     override func keyDown(with event: NSEvent) {

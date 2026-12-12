@@ -100,11 +100,15 @@ struct ClipboardGlassTheme: Equatable {
     }
 
     var detailSurface: Color {
-        isDark ? Color.black.opacity(0.14) : Color.white.opacity(0.24)
+        isDark ? Color.white.opacity(0.025) : Color.white.opacity(0.42)
+    }
+
+    var listSurface: Color {
+        isDark ? Color.black.opacity(0.14) : Color.black.opacity(0.026)
     }
 
     var footerTint: Color {
-        isDark ? Color.black.opacity(0.18) : Color.black.opacity(0.03)
+        headerWash
     }
 
     /// ~4.5:1 on the frosted background in both appearances.
@@ -142,7 +146,7 @@ struct ClipboardGlassTheme: Equatable {
     }
 
     var selectedRowBorder: Color {
-        Color.accentColor.opacity(increasedContrast ? 0.85 : (isDark ? 0.45 : 0.38))
+        Color.accentColor.opacity(increasedContrast ? 0.85 : 0.12)
     }
 
     var hoveredRowFill: Color {
@@ -191,10 +195,6 @@ struct ClipboardGlassTheme: Equatable {
 
     var primaryButtonForeground: Color {
         isDark ? Color(white: 0.08) : Color.white
-    }
-
-    var microBadgeFill: Color {
-        isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.055)
     }
 
     var pinTint: Color { .orange }
@@ -264,7 +264,7 @@ struct FilterTabButton: View {
                 }
             }
             .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4.5)
             .background {
                 if isSelected {
@@ -311,6 +311,7 @@ struct MinimalButton: View {
     var keyHint: String? = nil
     var style: MinimalButtonStyleKind = .secondary
     var compact: Bool = false
+    var minimumWidth: CGFloat? = nil
     var isDisabled: Bool = false
     let theme: ClipboardGlassTheme
     let action: () -> Void
@@ -335,6 +336,7 @@ struct MinimalButton: View {
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, compact ? 9 : 12)
             .padding(.vertical, compact ? 4 : 6)
+            .frame(minWidth: minimumWidth)
             .background(backgroundColor, in: RoundedRectangle(cornerRadius: compact ? 6.5 : 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: compact ? 6.5 : 8, style: .continuous)
@@ -376,6 +378,25 @@ struct MinimalButton: View {
         switch style {
         case .primary, .destructive: return .clear
         case .secondary, .subtle: return theme.hairline
+        }
+    }
+}
+
+struct ClipboardSubmitButton: View {
+    let item: ClipboardItem
+    let coordinator: AppCoordinator
+    let theme: ClipboardGlassTheme
+
+    var body: some View {
+        let action = coordinator.effectiveClipboardReturnAction
+        MinimalButton(
+            title: action.shortLabel + (item.kind == .image ? "图片" : ""),
+            keyHint: "↵",
+            style: .primary,
+            minimumWidth: 96,
+            theme: theme
+        ) {
+            coordinator.performClipboardReturnAction(item)
         }
     }
 }

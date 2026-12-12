@@ -2,14 +2,46 @@ import Carbon
 import Foundation
 import Observation
 
+public enum HotKeyChangeFailure: Equatable, Sendable {
+    case conflict(HotKeyAction)
+    case unavailable(HotKeyAction)
+}
+
+protocol HotKeyRegistry: AnyObject {
+    @MainActor func register(_ binding: HotKeyBinding, id: UInt32) -> Bool
+    @MainActor func unregister(id: UInt32)
+}
+
 @MainActor
 @Observable
 public final class HotKeyManager {
     private static let signature: OSType = 0x534E4350 // 'SNCP'
 
-    private final class HandleBox: @unchecked Sendable {
+    private final class HandleBox: HotKeyRegistry, @unchecked Sendable {
         var eventHandlerRef: EventHandlerRef?
         var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
+
+        func register(_ binding: HotKeyBinding, id: UInt32) -> Bool {
+            guard eventHandlerRef != nil else { return false }
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                binding.keyCode,
+                binding.modifiers,
+                EventHotKeyID(signature: HotKeyManager.signature, id: id),
+                GetApplicationEventTarget(),
+                0,
+                &ref
+            )
+            guard status == noErr, let ref else { return false }
+            hotKeyRefs[id] = ref
+            return true
+        }
+
+        func unregister(id: UInt32) {
+            if let ref = hotKeyRefs.removeValue(forKey: id) {
+                UnregisterEventHotKey(ref)
+            }
+        }
 
         deinit {
             for ref in hotKeyRefs.values {
@@ -21,64 +53,125 @@ public final class HotKeyManager {
         }
     }
 
-    private let handles = HandleBox()
-    private var actionMap: [UInt32: HotKeyAction] = [:]
+    private struct Registration {
+        let action: HotKeyAction
+        let binding: HotKeyBinding
+    }
+
+    private let registry: any HotKeyRegistry
+    private var registrations: [UInt32: Registration] = [:]
     private var nextID: UInt32 = 1
 
     public private(set) var failedActions: Set<HotKeyAction> = []
     public var onAction: ((HotKeyAction) -> Void)?
 
     public init() {
-        installEventHandler()
+        let handles = HandleBox()
+        registry = handles
+        installEventHandler(handles)
+    }
+
+    init(registry: any HotKeyRegistry) {
+        self.registry = registry
+    }
+
+    public func activeBinding(for action: HotKeyAction) -> HotKeyBinding? {
+        registrations.values.first { $0.action == action }?.binding
     }
 
     @discardableResult
     public func registerDefaults(from settings: AppSettings) -> Set<HotKeyAction> {
-        unregisterAll()
-        var failures = Set<HotKeyAction>()
-        for action in HotKeyAction.allCases {
-            guard let binding = settings.binding(for: action) else { continue }
-            if !register(action: action, binding: binding) {
-                failures.insert(action)
-            }
+        _ = installBindings(requiring: [], bindingFor: settings.binding(for:))
+        return failedActions
+    }
+
+    public func update(_ binding: HotKeyBinding?, for action: HotKeyAction, in settings: AppSettings) -> HotKeyChangeFailure? {
+        if let binding, let other = settings.conflictingAction(for: binding, excluding: action) {
+            registerDefaults(from: settings)
+            return .conflict(other)
         }
-        failedActions = failures
-        return failures
+        // Recording suspends all registrations. An unrelated unavailable shortcut
+        // must not block editing a working one or disabling a broken one.
+        let failure = installBindings(requiring: [action]) {
+            $0 == action ? binding : settings.binding(for: $0)
+        }
+        if let failure {
+            registerDefaults(from: settings)
+            return .unavailable(failure)
+        }
+        settings.setBinding(binding, for: action)
+        return nil
+    }
+
+    public func resetAll(in settings: AppSettings) -> HotKeyChangeFailure? {
+        if let failure = installBindings(requiring: Set(HotKeyAction.allCases), bindingFor: { $0.defaultBinding }) {
+            registerDefaults(from: settings)
+            return .unavailable(failure)
+        }
+        settings.resetAllBindings()
+        return nil
     }
 
     @discardableResult
     public func register(action: HotKeyAction, binding: HotKeyBinding) -> Bool {
+        if let existing = registrations.first(where: { $0.value.binding.matchesKeyCombination(binding) }) {
+            return existing.value.action == action
+        }
+        guard let id = reserve(binding) else { return false }
+        if let previous = registrations.first(where: { $0.value.action == action }) {
+            registry.unregister(id: previous.key)
+            registrations.removeValue(forKey: previous.key)
+        }
+        registrations[id] = Registration(action: action, binding: binding)
+        failedActions.remove(action)
+        return true
+    }
+
+    /// Hold existing Carbon registrations until every required combination is
+    /// available. Resetting all shortcuts can also swap two existing bindings.
+    private func installBindings(
+        requiring required: Set<HotKeyAction>,
+        bindingFor: (HotKeyAction) -> HotKeyBinding?
+    ) -> HotKeyAction? {
+        var next: [UInt32: Registration] = [:]
+        var failures = Set<HotKeyAction>()
+        for action in HotKeyAction.allCases {
+            guard let binding = bindingFor(action) else { continue }
+            let existing = registrations.first { $0.value.binding.matchesKeyCombination(binding) }
+            if let id = existing?.key ?? reserve(binding), next[id] == nil {
+                next[id] = Registration(action: action, binding: binding)
+            } else if required.contains(action) {
+                for id in next.keys where registrations[id] == nil {
+                    registry.unregister(id: id)
+                }
+                return action
+            } else {
+                failures.insert(action)
+            }
+        }
+
+        for id in registrations.keys where next[id] == nil {
+            registry.unregister(id: id)
+        }
+        registrations = next
+        failedActions = failures
+        return nil
+    }
+
+    private func reserve(_ binding: HotKeyBinding) -> UInt32? {
         let id = nextID
         nextID += 1
-
-        var ref: EventHotKeyRef?
-        let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
-        let status = RegisterEventHotKey(
-            binding.keyCode,
-            binding.modifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &ref
-        )
-
-        if status == noErr, let ref {
-            handles.hotKeyRefs[id] = ref
-            actionMap[id] = action
-            return true
-        }
-        return false
+        return registry.register(binding, id: id) ? id : nil
     }
 
     public func unregisterAll() {
-        for ref in handles.hotKeyRefs.values {
-            UnregisterEventHotKey(ref)
+        for id in registrations.keys {
+            registry.unregister(id: id)
         }
-        handles.hotKeyRefs.removeAll()
-        actionMap.removeAll()
+        registrations.removeAll()
     }
 
-    private func installEventHandler() {
+    private func installEventHandler(_ handles: HandleBox) {
         var eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -120,7 +213,7 @@ public final class HotKeyManager {
     }
 
     private func handleHotKey(id: UInt32) {
-        guard let action = actionMap[id] else { return }
+        guard let action = registrations[id]?.action else { return }
         onAction?(action)
     }
 }

@@ -12,6 +12,10 @@ public enum LaunchAtLoginManager {
         return SMAppService.mainApp.status == .enabled
     }
 
+    public static func openSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
     @discardableResult
     public static func setEnabled(_ enabled: Bool) -> Bool {
         guard isAvailable else { return false }

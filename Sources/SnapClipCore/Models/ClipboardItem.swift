@@ -139,6 +139,8 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         return !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    public var canSubmitText: Bool { kind != .image || hasOCRText }
+
     public var hasQRCodes: Bool {
         !detectedQRCodes.isEmpty
     }

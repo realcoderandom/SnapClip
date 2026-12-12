@@ -2,13 +2,413 @@ import CryptoKit
 import Foundation
 import Observation
 
+public enum HistoryLimitResult: Equatable, Sendable {
+    case invalid
+    case needsConfirmation(Int)
+    case applied
+}
+
+/// The undo payload stays in SQLite. The UI only needs the batch handle and the affected count.
+public struct ClipboardDeletionBatch: Sendable, Equatable {
+    let id: UUID
+    private let isSingle: Bool
+    public let isClear: Bool
+    public internal(set) var count = 0
+
+    init(ids: Set<UUID>?, unpinnedOnly: Bool, extending previous: Self? = nil) {
+        isSingle = !unpinnedOnly && ids?.count == 1
+        isClear = unpinnedOnly
+        if isSingle, let previous, previous.isSingle {
+            id = previous.id
+        } else {
+            id = UUID()
+        }
+    }
+}
+
+/// Only compact, immutable snapshots cross from the serial writer to the UI.
+private struct ClipboardSnapshot: Sendable {
+    let items: [ClipboardItem]
+    let pinnedCount: Int
+    let revision: Int
+    let orderRevision: Int
+}
+
+/// The queue is the sole owner of mutable storage and its prepared statements.
+/// A synchronous caller may join the queue, but the writer never waits for the main actor.
+private final class ClipboardWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "SnapClip.clipboard.writer", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    private let storage: ClipboardStorage
+    private let publicationLock = NSLock()
+    private var pendingSnapshot: ClipboardSnapshot?
+
+    init(directory: URL, maxItems: Int, summaryLimit: Int) {
+        storage = ClipboardStorage(directory: directory, maxItems: maxItems, summaryLimit: summaryLimit)
+    }
+
+    func sync<Value>(_ work: (ClipboardStorage) -> Value) -> (Value, ClipboardSnapshot) {
+        queue.sync { (work(storage), storage.snapshot) }
+    }
+
+    func submit<Value: Sendable>(
+        _ work: @escaping @Sendable (ClipboardStorage) -> Value,
+        completion: @escaping @MainActor (Value, ClipboardSnapshot?) -> Void
+    ) {
+        queue.async { [self] in
+            let value = work(storage)
+            // A busy main thread must not retain an entire array per pending mutation.
+            // Deliver every callback in FIFO order, sharing the newest available snapshot.
+            var next: ClipboardSnapshot? = storage.snapshot
+            publicationLock.withLock { swap(&pendingSnapshot, &next) }
+            DispatchQueue.main.async { [self] in
+                let next = publicationLock.withLock {
+                    defer { pendingSnapshot = nil }
+                    return pendingSnapshot
+                }
+                completion(value, next)
+            }
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class ClipboardStore {
-    public private(set) var items: [ClipboardItem] = []
-    public private(set) var revision: Int = 0
+    // A single assignment publishes both revisions and the items without deep array comparisons.
+    private var snapshot = ClipboardSnapshot(items: [], pinnedCount: 0, revision: -1, orderRevision: -1)
+    public var items: [ClipboardItem] { snapshot.items }
+    public var pinnedCount: Int { snapshot.pinnedCount }
+    public var revision: Int { snapshot.revision }
+    /// Metadata changes affect searches but leave unfiltered row positions intact.
+    public var orderRevision: Int { snapshot.orderRevision }
     public let databaseFileURL: URL
-    public var storageDirectoryURL: URL { storageDirectory }
+    public let storageDirectoryURL: URL
+    public let usesPagedSummaries: Bool
+    private let writer: ClipboardWriter
+    private let reader: ClipboardSearchReader
+
+    /// Synchronous opening is retained for clients that require a populated store on return.
+    /// The desktop app queues opening and migration before the first clipboard event.
+    public init(
+        storageDirectory: URL? = nil, maxItems: Int = 300,
+        loadInBackground: Bool = false, usePagedSummaries: Bool = false
+    ) {
+        let baseDir = storageDirectory ?? (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("SnapClip", isDirectory: true)
+        storageDirectoryURL = baseDir
+        databaseFileURL = baseDir.appendingPathComponent("history.sqlite")
+        usesPagedSummaries = usePagedSummaries
+        writer = ClipboardWriter(
+            directory: baseDir, maxItems: maxItems,
+            summaryLimit: usePagedSummaries ? 128 : ClipboardItem.inlineTextPreviewLimit
+        )
+        reader = ClipboardSearchReader(fileURL: databaseFileURL)
+        if loadInBackground {
+            enqueue { $0.open() }
+        } else {
+            sync { $0.open() }
+        }
+    }
+
+    private func publish(_ next: ClipboardSnapshot) {
+        // A synchronous compatibility call may already have published a newer snapshot.
+        if next.revision > snapshot.revision { snapshot = next }
+    }
+
+    private func sync<Value>(_ work: (ClipboardStorage) -> Value) -> Value {
+        let (value, next) = writer.sync(work)
+        publish(next)
+        return value
+    }
+
+    private func enqueue<Value: Sendable>(
+        _ work: @escaping @Sendable (ClipboardStorage) -> Value,
+        completion: @escaping @MainActor (Value) -> Void
+    ) {
+        writer.submit(work) { [self] result, next in
+            if let next { publish(next) }
+            completion(result)
+        }
+    }
+
+    private func enqueue(_ work: @escaping @Sendable (ClipboardStorage) -> Void) {
+        enqueue(work, completion: { _ in })
+    }
+
+    private func perform<Value: Sendable>(_ work: @escaping @Sendable (ClipboardStorage) -> Value) async -> Value {
+        await withCheckedContinuation { continuation in
+            enqueue(work) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// A FIFO barrier for readers that need to observe all previously submitted changes.
+    public func waitForPendingChanges() async {
+        await perform { _ in () }
+    }
+
+    public func finishPendingChanges() async {
+        await perform { $0.performDatabaseMaintenance(truncateWAL: true) }
+    }
+
+    // MARK: - Nonblocking desktop operations
+
+    public func enqueueText(_ text: String, sourceAppName: String? = nil, sourceAppBundleID: String? = nil) {
+        enqueue { storage in
+            storage.addText(text, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
+        }
+    }
+
+    /// Enqueue preparation itself, so a later text snapshot cannot overtake a slow TIFF conversion.
+    func enqueueImage(
+        sourceAppName: String?, sourceAppBundleID: String?,
+        prepare: @escaping @Sendable () -> (pngData: Data, width: Int, height: Int)?,
+        completion: @escaping @MainActor (ClipboardItem?) -> Void
+    ) {
+        enqueue({ storage -> ClipboardItem? in
+            guard let image = prepare() else { return nil }
+            return storage.addImage(pngData: image.pngData, width: image.width, height: image.height,
+                                    sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
+        }, completion: completion)
+    }
+
+    @discardableResult
+    public func addImageAsync(
+        pngData: Data, width: Int, height: Int, precomputedHash: String? = nil,
+        sourceAppName: String? = nil, sourceAppBundleID: String? = nil
+    ) async -> ClipboardItem? {
+        await perform {
+            $0.addImage(pngData: pngData, width: width, height: height, precomputedHash: precomputedHash,
+                        sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
+        }
+    }
+
+    public func enqueueTogglePin(id: UUID) {
+        enqueue { $0.togglePin(id: id) }
+    }
+
+    public func enqueueVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
+        enqueue { $0.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes) }
+    }
+
+    public func enqueueMaxItems(_ limit: Int) {
+        enqueue { $0.updateMaxItems(limit) }
+    }
+
+    /// Check and apply on the same writer turn. Copies or pins made while the
+    /// confirmation was visible can change how many records would be removed.
+    public func applyHistoryLimit(_ limit: Int, confirmedRemovalCount: Int = 0) async -> HistoryLimitResult {
+        let allowed = AppSettings.maxHistoryCountRange
+        return await perform { storage in
+            guard allowed.contains(limit) else { return .invalid }
+            let removals = storage.unpinnedCount - limit
+            if removals > 0 && removals != confirmedRemovalCount {
+                return .needsConfirmation(removals)
+            }
+            storage.updateMaxItems(limit)
+            return .applied
+        }
+    }
+
+    /// For a clear operation, verify both the confirmed selection and current pin state
+    /// on the writer. A direct delete may also remove a pinned item.
+    public func enqueueDeletion(
+        ids: Set<UUID>?, unpinnedOnly: Bool,
+        completion: @escaping @MainActor (Result<ClipboardDeletionBatch?, Error>) -> Void
+    ) {
+        let batch = ClipboardDeletionBatch(ids: ids, unpinnedOnly: unpinnedOnly)
+        enqueueDeletion(ids: ids, batch: batch, completion: completion)
+    }
+
+    func enqueueDeletion(
+        ids: Set<UUID>?, batch: ClipboardDeletionBatch,
+        completion: @escaping @MainActor (Result<ClipboardDeletionBatch?, Error>) -> Void
+    ) {
+        enqueue({ storage in
+            Result { try storage.stageDeletion(ids: ids, batch: batch) }
+        }, completion: completion)
+    }
+
+    public func enqueueUndo(
+        _ batch: ClipboardDeletionBatch,
+        completion: @escaping @MainActor (Result<[String], Error>) -> Void
+    ) {
+        enqueue({ storage in Result { try storage.undo(batch) } }, completion: completion)
+    }
+
+    public func enqueueFinalize(
+        _ batch: ClipboardDeletionBatch,
+        completion: @escaping @MainActor (Result<[String], Error>) -> Void
+    ) {
+        enqueue({ storage in Result { try storage.finalize(batch) } }, completion: completion)
+    }
+
+    // Compatibility for consumers that need the removed payloads themselves.
+    public func enqueueRemoval(ids: Set<UUID>, completion: @escaping @MainActor ([ClipboardItem]) -> Void) {
+        enqueue({ $0.remove(ids: ids) }, completion: completion)
+    }
+
+    public func enqueueRemoveUnpinned(
+        among confirmedIDs: Set<UUID>? = nil,
+        completion: @escaping @MainActor ([ClipboardItem]) -> Void
+    ) {
+        enqueue({ $0.removeUnpinned(among: confirmedIDs) }, completion: completion)
+    }
+
+    public func enqueueRestore(_ removed: [ClipboardItem]) {
+        enqueue { $0.restore(removed) }
+    }
+
+    public func enqueueDiscardImageFiles(of removed: [ClipboardItem]) {
+        enqueue { $0.discardImageFiles(of: removed) }
+    }
+
+    public func releaseFullTextCache() {
+        enqueue { $0.releaseFullTextCache() }
+        Task { [reader] in await reader.releaseMemory() }
+    }
+
+    /// Read one page by ID, without blocking writes or retaining the expanded summaries in the store.
+    public func loadSummaries(ids: [UUID]) async throws -> [ClipboardItem] {
+        guard !ids.isEmpty else { return [] }
+        try Task.checkCancellation()
+        if revision < 0 { await waitForPendingChanges() }
+        return try await reader.fetchSummaries(ids: ids)
+    }
+
+    /// Request only for visible rows or the selected detail. App and QR matches
+    /// are already available in the summary and are deliberately excluded here.
+    public func loadMatchSnippet(
+        for item: ClipboardItem, query: String, maxLength: Int = 120,
+        leadingContext: Int = 5, preserveFormatting: Bool = false
+    ) async -> ClipboardSearchSnippet? {
+        guard !Task.isCancelled, let request = ClipboardSearchHighlighter.SnippetRequest(
+            query: query, maxLength: min(maxLength, 16_000),
+            leadingContext: leadingContext, preserveFormatting: preserveFormatting
+        ) else { return nil }
+        let ocr = item.kind == .image
+        if !(ocr ? item.isOCRTextTruncated : item.isTextContentTruncated) {
+            return (ocr ? item.ocrText : item.textContent).flatMap { request.snippet(in: $0) }
+        }
+        if revision < 0 { await waitForPendingChanges() }
+        let result = try? await reader.fetchMatchSnippet(id: item.id, ocr: ocr, request: request)
+        return Task.isCancelled ? nil : result
+    }
+
+    public func loadText(for item: ClipboardItem) async -> String? {
+        guard item.isTextContentTruncated else { return item.textContent }
+        guard !Task.isCancelled else { return nil }
+        return await perform { $0.fullTextContent(for: item) }
+    }
+
+    public func loadOCRText(for item: ClipboardItem) async -> String? {
+        guard item.isOCRTextTruncated else { return item.ocrText }
+        guard !Task.isCancelled else { return nil }
+        return await perform { $0.fullOCRText(for: item) }
+    }
+
+    public func loadPreview(for item: ClipboardItem) async -> (text: String, truncated: Bool)? {
+        guard !Task.isCancelled else { return nil }
+        let ocr = item.kind == .image
+        if !(ocr ? item.isOCRTextTruncated : item.isTextContentTruncated) {
+            return (ocr ? item.ocrText : item.textContent).map { ($0, false) }
+        }
+        return await perform { $0.preview(id: item.id, ocr: ocr) }
+    }
+
+    public func imageURL(for item: ClipboardItem) -> URL? {
+        guard let name = item.imageFileName else { return nil }
+        return storageDirectoryURL.appendingPathComponent("Images", isDirectory: true).appendingPathComponent(name)
+    }
+
+    public func loadImageData(for item: ClipboardItem) async -> Data? {
+        guard let url = imageURL(for: item) else { return nil }
+        return await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+    }
+
+    /// Read the last committed WAL snapshot independently of the writer. A new revision
+    /// causes the panel to cancel the old query and refresh against the new snapshot.
+    public func searchIDs(query: String) async throws -> [UUID] {
+        try Task.checkCancellation()
+        if revision < 0 { await waitForPendingChanges() }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return items.map(\.id) }
+        do {
+            return try await reader.searchIDs(query: trimmed)
+        } catch {
+            try Task.checkCancellation()
+            let matches = await perform { storage in
+                storage.items.compactMap { $0.matchesSearchQuery(trimmed) ? $0.id : nil }
+            }
+            try Task.checkCancellation()
+            return matches
+        }
+    }
+
+    public func diskUsageBytesAsync() async -> Int64 {
+        let db = databaseFileURL
+        let images = storageDirectoryURL.appendingPathComponent("Images", isDirectory: true)
+        return await Task.detached(priority: .utility) {
+            ClipboardStorage.calculateDiskUsageBytes(databaseFileURL: db, imagesDirectory: images)
+        }.value
+    }
+
+    // MARK: - Synchronous core API
+
+    public func updateMaxItems(_ limit: Int) { sync { $0.updateMaxItems(limit) } }
+
+    @discardableResult
+    public func addText(_ text: String, sourceAppName: String? = nil, sourceAppBundleID: String? = nil) -> ClipboardItem? {
+        sync { $0.addText(text, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID) }
+    }
+
+    @discardableResult
+    public func addImage(
+        pngData: Data, width: Int, height: Int,
+        sourceAppName: String? = nil, sourceAppBundleID: String? = nil
+    ) -> ClipboardItem? {
+        sync { $0.addImage(pngData: pngData, width: width, height: height,
+                           sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID) }
+    }
+
+    public func updateVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
+        sync { $0.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes) }
+    }
+
+    public func togglePin(id: UUID) { sync { $0.togglePin(id: id) } }
+    public func delete(id: UUID) { sync { $0.delete(id: id) } }
+    public func clearUnpinned() { sync { $0.clearUnpinned() } }
+    @discardableResult public func remove(ids: Set<UUID>) -> [ClipboardItem] { sync { $0.remove(ids: ids) } }
+    @discardableResult public func removeUnpinned() -> [ClipboardItem] { sync { $0.removeUnpinned() } }
+    public func restore(_ items: [ClipboardItem]) { sync { $0.restore(items) } }
+    public func discardImageFiles(of items: [ClipboardItem]) { sync { $0.discardImageFiles(of: items) } }
+    public func imageData(for item: ClipboardItem) -> Data? { sync { $0.imageData(for: item) } }
+    public func fullTextContent(for item: ClipboardItem) -> String? { sync { $0.fullTextContent(for: item) } }
+    public func fullOCRText(for item: ClipboardItem) -> String? { sync { $0.fullOCRText(for: item) } }
+    public func hydratedItem(_ item: ClipboardItem) -> ClipboardItem { sync { $0.hydratedItem(item) } }
+    public func performDatabaseMaintenance(truncateWAL: Bool = false) {
+        sync { $0.performDatabaseMaintenance(truncateWAL: truncateWAL) }
+    }
+    public func diskUsageBytes() -> Int64 { sync { $0.diskUsageBytes() } }
+    public func search(query: String, kind: ClipboardContentKind? = nil) -> [ClipboardItem] {
+        sync { $0.search(query: query, kind: kind) }
+    }
+    public nonisolated static func sha256Hex(_ data: Data) -> String { ClipboardStorage.sha256Hex(data) }
+}
+
+private final class ClipboardStorage {
+    private(set) var items: [ClipboardItem] = []
+    private var revision = 0
+    private var orderRevision = 0
+    var snapshot: ClipboardSnapshot {
+        ClipboardSnapshot(items: items, pinnedCount: pinnedCount, revision: revision, orderRevision: orderRevision)
+    }
+
+    private func recordOrderChange() {
+        revision &+= 1
+        orderRevision = revision
+    }
+
+    private let databaseFileURL: URL
 
     private final class TextCacheBox: NSObject {
         let value: String
@@ -22,8 +422,10 @@ public final class ClipboardStore {
     private let legacyJSONFileURL: URL
     private var database: ClipboardSQLiteDatabase?
     private var maxItems: Int
+    private let summaryLimit: Int
     private var itemIDByHash: [String: UUID] = [:]
     private var pinnedCount: Int = 0
+    var unpinnedCount: Int { max(0, items.count - pinnedCount) }
     private let fullTextCache: NSCache<NSString, TextCacheBox> = {
         let cache = NSCache<NSString, TextCacheBox>()
         cache.totalCostLimit = 4 * 1024 * 1024 // 4 MB
@@ -31,33 +433,27 @@ public final class ClipboardStore {
         return cache
     }()
 
-    public init(storageDirectory: URL? = nil, maxItems: Int = 300) {
-        let baseDir: URL
-        if let storageDirectory {
-            baseDir = storageDirectory
-        } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            baseDir = appSupport.appendingPathComponent("SnapClip", isDirectory: true)
-        }
-
+    init(directory baseDir: URL, maxItems: Int, summaryLimit: Int) {
         self.storageDirectory = baseDir
         self.imagesDirectory = baseDir.appendingPathComponent("Images", isDirectory: true)
         self.databaseFileURL = baseDir.appendingPathComponent("history.sqlite")
         self.legacyJSONFileURL = baseDir.appendingPathComponent("history.json")
         self.maxItems = max(10, maxItems)
+        self.summaryLimit = summaryLimit
+    }
 
+    func open() {
         ensureDirectories()
         openDatabaseAndLoad()
     }
 
-    public func updateMaxItems(_ limit: Int) {
+    func updateMaxItems(_ limit: Int) {
         maxItems = max(10, limit)
         pruneIfNeeded()
     }
 
     @discardableResult
-    public func addText(
+    func addText(
         _ text: String,
         sourceAppName: String? = nil,
         sourceAppBundleID: String? = nil
@@ -88,16 +484,17 @@ public final class ClipboardStore {
     }
 
     @discardableResult
-    public func addImage(
+    func addImage(
         pngData: Data,
         width: Int,
         height: Int,
+        precomputedHash: String? = nil,
         sourceAppName: String? = nil,
         sourceAppBundleID: String? = nil
     ) -> ClipboardItem? {
         guard !pngData.isEmpty else { return nil }
 
-        let hash = Self.sha256Hex(pngData)
+        let hash = precomputedHash ?? Self.sha256Hex(pngData)
         if let existing = bumpExistingIfFound(
             contentHash: hash,
             sourceAppName: sourceAppName,
@@ -128,79 +525,15 @@ public final class ClipboardStore {
         return item
     }
 
-    /// Offloads SHA-256 hashing and atomic PNG disk write off the main actor, then commits
-    /// metadata on `@MainActor`. Deduplicates before writing to disk.
-    @discardableResult
-    public func addImageAsync(
-        pngData: Data,
-        width: Int,
-        height: Int,
-        precomputedHash: String? = nil,
-        sourceAppName: String? = nil,
-        sourceAppBundleID: String? = nil
-    ) async -> ClipboardItem? {
-        guard !pngData.isEmpty else { return nil }
-
-        let hash: String
-        if let precomputedHash {
-            hash = precomputedHash
-        } else {
-            hash = await Task.detached(priority: .userInitiated) {
-                Self.sha256Hex(pngData)
-            }.value
-        }
-
-        if let existing = bumpExistingIfFound(
-            contentHash: hash,
-            sourceAppName: sourceAppName,
-            sourceAppBundleID: sourceAppBundleID
-        ) {
-            return existing
-        }
-
-        ensureDirectories()
-        let fileName = "\(UUID().uuidString).png"
-        let fileURL = imagesDirectory.appendingPathComponent(fileName)
-
-        let writeSucceeded = await Task.detached(priority: .userInitiated) {
-            do {
-                try pngData.write(to: fileURL, options: .atomic)
-                return true
-            } catch {
-                return false
-            }
-        }.value
-        guard writeSucceeded else { return nil }
-
-        if let existing = bumpExistingIfFound(
-            contentHash: hash,
-            sourceAppName: sourceAppName,
-            sourceAppBundleID: sourceAppBundleID
-        ) {
-            removeImageFile(named: fileName)
-            return existing
-        }
-
-        let item = ClipboardItem(
-            kind: .image,
-            imageFileName: fileName,
-            imageWidth: width,
-            imageHeight: height,
-            sourceAppName: sourceAppName,
-            sourceAppBundleID: sourceAppBundleID,
-            contentHash: hash
-        )
-        insertNewItem(item)
-        return item
-    }
-
-    public func updateVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
+    func updateVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        if let ocrText, ocrText.utf8.count > ClipboardItem.inlineTextPreviewLimit,
-           ocrText.count > ClipboardItem.inlineTextPreviewLimit {
-            items[idx].ocrText = String(ocrText.prefix(ClipboardItem.inlineTextPreviewLimit))
+        let saved = (try? database?.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes)) != nil
+        if let ocrText, ocrText.utf8.count > summaryLimit, ocrText.count > summaryLimit {
+            items[idx].ocrText = String(ocrText.prefix(summaryLimit))
             items[idx].isOCRTextTruncated = true
-            cacheFullString(ocrText, key: Self.ocrCacheKey(for: id))
+            let key = Self.ocrCacheKey(for: id)
+            fullTextCache.removeObject(forKey: key)
+            if !saved { cacheFullString(ocrText, key: key) }
         } else {
             items[idx].ocrText = ocrText
             items[idx].isOCRTextTruncated = false
@@ -208,10 +541,9 @@ public final class ClipboardStore {
         }
         items[idx].detectedQRCodes = qrCodes
         revision &+= 1
-        try? database?.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes)
     }
 
-    public func togglePin(id: UUID) {
+    func togglePin(id: UUID) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         var item = items.remove(at: idx)
         if item.isPinned {
@@ -226,11 +558,11 @@ public final class ClipboardStore {
             pinnedCount += 1
         }
         let isPinned = item.isPinned
-        revision &+= 1
+        recordOrderChange()
         try? database?.setPinned(id: id, isPinned: isPinned)
     }
 
-    public func delete(id: UUID) {
+    func delete(id: UUID) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         let removed = items.remove(at: idx)
         if removed.isPinned {
@@ -238,21 +570,21 @@ public final class ClipboardStore {
         }
         itemIDByHash.removeValue(forKey: removed.contentHash)
         evictCachedText(for: id)
-        revision &+= 1
+        recordOrderChange()
         let dbImageFileName = try? database?.delete(id: id)
         if let fileName = dbImageFileName ?? removed.imageFileName {
             removeImageFile(named: fileName)
         }
     }
 
-    public func clearUnpinned() {
+    func clearUnpinned() {
         let removed = items.filter { !$0.isPinned }
         items.removeAll { !$0.isPinned }
         for item in removed {
             evictCachedText(for: item.id)
         }
         rebuildIndexes()
-        revision &+= 1
+        recordOrderChange()
 
         let dbImageFiles = (try? database?.clearUnpinned()) ?? []
         database?.performMaintenance(vacuumPages: 400, truncateWAL: true)
@@ -264,38 +596,90 @@ public final class ClipboardStore {
 
     // MARK: - Undoable Removal
 
+    private func openDatabase() throws -> ClipboardSQLiteDatabase {
+        guard let database else { throw ClipboardDatabaseError.executionFailed(message: "历史数据库不可用") }
+        return database
+    }
+
+    func stageDeletion(ids: Set<UUID>?, batch: ClipboardDeletionBatch) throws -> ClipboardDeletionBatch? {
+        let unpinnedOnly = batch.isClear
+        guard unpinnedOnly || ids != nil else { return nil }
+        let selected = items.compactMap { item -> UUID? in
+            if unpinnedOnly && item.isPinned { return nil }
+            if let ids, !ids.contains(item.id) { return nil }
+            return item.id
+        }
+        guard !selected.isEmpty else { return nil }
+        var batch = batch
+        batch.count = selected.count
+        try openDatabase().stageDeletion(ids: selected, batchID: batch.id)
+        for id in selected { evictCachedText(for: id) }
+        if unpinnedOnly, selected.count == unpinnedCount {
+            items = Array(items.prefix(pinnedCount))
+        } else if let ids {
+            items.removeAll { ids.contains($0.id) && (!unpinnedOnly || !$0.isPinned) }
+        }
+        rebuildIndexes()
+        recordOrderChange()
+        return batch
+    }
+
+    func undo(_ batch: ClipboardDeletionBatch) throws -> [String] {
+        let result = try openDatabase().undoDeletion(batchID: batch.id, inlineTextLimit: summaryLimit)
+        if !result.restored.isEmpty {
+            items.append(contentsOf: result.restored)
+            sortItems()
+            rebuildIndexes()
+            recordOrderChange()
+            pruneIfNeeded()
+        }
+        return discardUnreferencedImages(result.discardedImages)
+    }
+
+    func finalize(_ batch: ClipboardDeletionBatch) throws -> [String] {
+        let db = try openDatabase()
+        let files = try db.finalizeDeletion(batchID: batch.id)
+        if batch.count >= 20 {
+            db.performMaintenance(vacuumPages: 400, truncateWAL: true)
+        }
+        return discardUnreferencedImages(files)
+    }
+
     /// Removes items from memory and the database but keeps their image files on disk,
     /// so the removal can be undone with `restore(_:)`. Call `discardImageFiles(of:)`
     /// once the undo window has elapsed.
     @discardableResult
-    public func remove(ids: Set<UUID>) -> [ClipboardItem] {
+    func remove(ids: Set<UUID>) -> [ClipboardItem] {
         guard !ids.isEmpty else { return [] }
         let matching = items.filter { ids.contains($0.id) }
         guard !matching.isEmpty else { return [] }
         // Hydrate any truncated payloads before removing their SQLite rows so undo restores full content.
-        let removed = matching.map { hydratedItem($0) }
+        guard let removed = hydratedForUndo(matching) else { return [] }
         items.removeAll { ids.contains($0.id) }
         for item in removed {
             evictCachedText(for: item.id)
         }
         rebuildIndexes()
-        revision &+= 1
+        recordOrderChange()
         _ = try? database?.delete(ids: removed.map(\.id))
         return removed
     }
 
-    /// Removes every unpinned item while keeping image files for a possible undo.
+    /// Recheck pins at execution and avoid clearing new records outside the confirmed set.
     @discardableResult
-    public func removeUnpinned() -> [ClipboardItem] {
+    func removeUnpinned(among confirmedIDs: Set<UUID>? = nil) -> [ClipboardItem] {
         let matching = items.filter { !$0.isPinned }
         guard !matching.isEmpty else { return [] }
-        let removed = matching.map { hydratedItem($0) }
+        if let confirmedIDs, !matching.allSatisfy({ confirmedIDs.contains($0.id) }) {
+            return remove(ids: confirmedIDs.intersection(matching.lazy.map(\.id)))
+        }
+        guard let removed = hydratedForUndo(matching) else { return [] }
         items.removeAll { !$0.isPinned }
         for item in removed {
             evictCachedText(for: item.id)
         }
         rebuildIndexes()
-        revision &+= 1
+        recordOrderChange()
         _ = try? database?.clearUnpinned()
         database?.performMaintenance(vacuumPages: 400, truncateWAL: true)
         return removed
@@ -303,7 +687,7 @@ public final class ClipboardStore {
 
     /// Re-inserts previously removed items. Items whose content was copied again in the
     /// meantime (same content hash) are skipped; their image files are discarded.
-    public func restore(_ restoredItems: [ClipboardItem]) {
+    func restore(_ restoredItems: [ClipboardItem]) {
         guard !restoredItems.isEmpty else { return }
         let existingIDs = Set(items.map(\.id))
         var accepted: [ClipboardItem] = []
@@ -319,35 +703,39 @@ public final class ClipboardStore {
         guard !accepted.isEmpty else { return }
 
         try? database?.importItems(accepted)
-        items.append(contentsOf: accepted.map { $0.compactedForMemory() })
+        items.append(contentsOf: accepted.map { $0.compactedForMemory(limit: summaryLimit) })
         sortItems()
         rebuildIndexes()
-        revision &+= 1
+        recordOrderChange()
         pruneIfNeeded()
     }
 
     /// Permanently deletes the image files belonging to removed items.
-    public func discardImageFiles(of removedItems: [ClipboardItem]) {
-        let liveFiles = Set(items.compactMap(\.imageFileName))
-        for fileName in Set(removedItems.compactMap(\.imageFileName)) where !liveFiles.contains(fileName) {
-            removeImageFile(named: fileName)
-        }
+    func discardImageFiles(of removedItems: [ClipboardItem]) {
+        _ = discardUnreferencedImages(removedItems.compactMap(\.imageFileName))
     }
 
-    public func imageData(for item: ClipboardItem) -> Data? {
+    private func discardUnreferencedImages(_ candidates: [String]) -> [String] {
+        guard !candidates.isEmpty else { return [] }
+        let liveFiles = Set(items.compactMap(\.imageFileName))
+        let files = Set(candidates).subtracting(liveFiles)
+        for fileName in files { removeImageFile(named: fileName) }
+        return Array(files)
+    }
+
+    func imageData(for item: ClipboardItem) -> Data? {
         guard let fileName = item.imageFileName else { return nil }
         let fileURL = imagesDirectory.appendingPathComponent(fileName)
         return try? Data(contentsOf: fileURL)
     }
 
-    public func imageURL(for item: ClipboardItem) -> URL? {
-        guard let fileName = item.imageFileName else { return nil }
-        return imagesDirectory.appendingPathComponent(fileName)
+    func preview(id: UUID, ocr: Bool) -> (text: String, truncated: Bool)? {
+        try? database?.fetchPreview(id: id, ocr: ocr, limit: 16_000)
     }
 
     /// Returns the complete text payload for `item`, lazily fetching from SQLite when the
     /// in-memory resident summary was compacted.
-    public func fullTextContent(for item: ClipboardItem) -> String? {
+    func fullTextContent(for item: ClipboardItem) -> String? {
         guard item.isTextContentTruncated else {
             return item.textContent
         }
@@ -359,11 +747,11 @@ public final class ClipboardStore {
             cacheFullString(loaded, key: key)
             return loaded
         }
-        return item.textContent
+        return nil
     }
 
     /// Returns the complete OCR text payload for `item`, lazily fetching from SQLite when needed.
-    public func fullOCRText(for item: ClipboardItem) -> String? {
+    func fullOCRText(for item: ClipboardItem) -> String? {
         guard item.isOCRTextTruncated else {
             return item.ocrText
         }
@@ -375,50 +763,53 @@ public final class ClipboardStore {
             cacheFullString(loaded, key: key)
             return loaded
         }
-        return item.ocrText
+        return nil
     }
 
-    /// Returns a copy of `item` with full `textContent` and `ocrText` loaded.
-    public func hydratedItem(_ item: ClipboardItem) -> ClipboardItem {
+    /// Leave a failed read marked as truncated. A preview must never become an undo payload.
+    func hydratedItem(_ item: ClipboardItem) -> ClipboardItem {
         guard item.isTextContentTruncated || item.isOCRTextTruncated else {
             return item
         }
         var copy = item
-        if copy.isTextContentTruncated {
-            copy.textContent = fullTextContent(for: item)
+        if copy.isTextContentTruncated, let text = fullTextContent(for: item) {
+            copy.textContent = text
             copy.isTextContentTruncated = false
         }
-        if copy.isOCRTextTruncated {
-            copy.ocrText = fullOCRText(for: item)
+        if copy.isOCRTextTruncated, let text = fullOCRText(for: item) {
+            copy.ocrText = text
             copy.isOCRTextTruncated = false
         }
         return copy
     }
 
+    private func hydratedForUndo(_ items: [ClipboardItem]) -> [ClipboardItem]? {
+        var result: [ClipboardItem] = []
+        result.reserveCapacity(items.count)
+        for item in items {
+            let copy = hydratedItem(item)
+            guard !copy.isTextContentTruncated, !copy.isOCRTextTruncated else { return nil }
+            result.append(copy)
+        }
+        return result
+    }
+
     /// Drops cached lazily-loaded full texts (e.g., when the clipboard panel goes dormant).
-    public func releaseFullTextCache() {
+    func releaseFullTextCache() {
         fullTextCache.removeAllObjects()
+        database?.releaseMemory()
     }
 
     /// Reclaims freed SQLite pages incrementally and checkpoints the WAL file.
-    public func performDatabaseMaintenance(truncateWAL: Bool = false) {
+    func performDatabaseMaintenance(truncateWAL: Bool = false) {
         database?.performMaintenance(vacuumPages: 200, truncateWAL: truncateWAL)
     }
 
-    public func diskUsageBytes() -> Int64 {
+    func diskUsageBytes() -> Int64 {
         Self.calculateDiskUsageBytes(databaseFileURL: databaseFileURL, imagesDirectory: imagesDirectory)
     }
 
-    /// Computes total SQLite + Images directory disk usage off the main actor.
-    public func diskUsageBytesAsync() async -> Int64 {
-        let dbURL = databaseFileURL
-        let imagesDir = imagesDirectory
-        return await Task.detached(priority: .utility) {
-            Self.calculateDiskUsageBytes(databaseFileURL: dbURL, imagesDirectory: imagesDir)
-        }.value
-    }
-
-    private nonisolated static func calculateDiskUsageBytes(
+    static func calculateDiskUsageBytes(
         databaseFileURL: URL,
         imagesDirectory: URL
     ) -> Int64 {
@@ -451,7 +842,7 @@ public final class ClipboardStore {
         return total
     }
 
-    public func search(query: String, kind: ClipboardContentKind? = nil) -> [ClipboardItem] {
+    func search(query: String, kind: ClipboardContentKind? = nil) -> [ClipboardItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && kind == nil {
             return items
@@ -479,7 +870,7 @@ public final class ClipboardStore {
             let db = try ClipboardSQLiteDatabase(fileURL: databaseFileURL)
             self.database = db
             migrateLegacyJSONIfNeeded(into: db)
-            self.items = try db.fetchAllItems()
+            self.items = try db.fetchAllItems(inlineTextLimit: summaryLimit)
             rebuildIndexes()
             removeOrphanedImageFiles()
         } catch {
@@ -555,7 +946,7 @@ public final class ClipboardStore {
 
         let targetIndex = existing.isPinned ? 0 : min(pinnedCount, items.count)
         items.insert(existing, at: targetIndex)
-        revision &+= 1
+        recordOrderChange()
 
         try? database?.touchExisting(
             id: existing.id,
@@ -567,13 +958,14 @@ public final class ClipboardStore {
     }
 
     private func insertNewItem(_ item: ClipboardItem) {
-        try? database?.insert(item)
+        let saved = (try? database?.insert(item)) != nil
 
-        let resident = item.compactedForMemory()
-        if resident.isTextContentTruncated, let fullText = item.textContent {
+        // Populate the full-text cache on actual reads, not every clipboard event.
+        let resident = item.compactedForMemory(limit: summaryLimit)
+        if !saved, resident.isTextContentTruncated, let fullText = item.textContent {
             cacheFullString(fullText, key: Self.textCacheKey(for: item.id))
         }
-        if resident.isOCRTextTruncated, let fullOCR = item.ocrText {
+        if !saved, resident.isOCRTextTruncated, let fullOCR = item.ocrText {
             cacheFullString(fullOCR, key: Self.ocrCacheKey(for: item.id))
         }
 
@@ -583,7 +975,7 @@ public final class ClipboardStore {
             pinnedCount += 1
         }
         itemIDByHash[resident.contentHash] = resident.id
-        revision &+= 1
+        recordOrderChange()
         pruneIfNeeded()
     }
 
@@ -625,7 +1017,11 @@ public final class ClipboardStore {
 
     private func cacheFullString(_ value: String, key: NSString) {
         let cost = value.utf8.count
-        guard cost <= Self.maxCachedTextBytes else { return }
+        guard cost <= Self.maxCachedTextBytes else {
+            // A re-recognition can replace a cached OCR result with a larger one.
+            fullTextCache.removeObject(forKey: key)
+            return
+        }
         fullTextCache.setObject(TextCacheBox(value), forKey: key, cost: max(1, cost))
     }
 
@@ -649,20 +1045,25 @@ public final class ClipboardStore {
     }
 
     private func pruneIfNeeded() {
-        let unpinnedCount = max(0, items.count - pinnedCount)
         guard unpinnedCount > maxItems else { return }
 
         if let database,
            let (removedIDs, removedImages) = try? database.pruneUnpinned(maxUnpinnedCount: maxItems) {
             if !removedIDs.isEmpty {
-                let idSet = Set(removedIDs)
-                let removedInMemory = items.filter { idSet.contains($0.id) }
-                items.removeAll { idSet.contains($0.id) }
-                for id in idSet {
-                    evictCachedText(for: id)
+                // The common at-capacity case removes just the tail. Avoid rescanning
+                // and rebuilding the entire hash table on every copy.
+                let removedInMemory: [ClipboardItem]
+                if removedIDs.count == 1, let tail = items.last, tail.id == removedIDs[0] {
+                    removedInMemory = [items.removeLast()]
+                    itemIDByHash.removeValue(forKey: tail.contentHash)
+                } else {
+                    let idSet = Set(removedIDs)
+                    removedInMemory = items.filter { idSet.contains($0.id) }
+                    items.removeAll { idSet.contains($0.id) }
+                    rebuildIndexes()
                 }
-                rebuildIndexes()
-                revision &+= 1
+                for id in removedIDs { evictCachedText(for: id) }
+                recordOrderChange()
                 let allImages = Set(removedImages + removedInMemory.compactMap(\.imageFileName))
                 for fileName in allImages {
                     removeImageFile(named: fileName)
@@ -683,7 +1084,7 @@ public final class ClipboardStore {
             evictCachedText(for: id)
         }
         rebuildIndexes()
-        revision &+= 1
+        recordOrderChange()
         for item in removed {
             if let fileName = item.imageFileName {
                 removeImageFile(named: fileName)
@@ -719,7 +1120,7 @@ public final class ClipboardStore {
         return true
     }
 
-    public nonisolated static func sha256Hex(_ data: Data) -> String {
+    static func sha256Hex(_ data: Data) -> String {
         let digest = SHA256.hash(data: data)
         let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
         var output = [UInt8]()

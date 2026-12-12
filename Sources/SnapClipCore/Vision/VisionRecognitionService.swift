@@ -14,6 +14,40 @@ public enum VisionRecognitionError: Error, LocalizedError, Sendable {
     }
 }
 
+/// Clipboard image files are immutable. Manual recognition can take over the exact
+/// analysis already running for background indexing without keeping a second bitmap.
+actor VisionFileRequests {
+    private struct Key: Hashable {
+        let url: URL
+        let maxDimension: Int
+    }
+
+    // Keep queued file requests as URLs, not decoded images. Decoding and Vision
+    // happen together on this actor so only one full-resolution input is live.
+    private actor Worker {
+        func run(_ operation: @Sendable () throws -> VisionAnalysisResult) throws -> VisionAnalysisResult {
+            try operation()
+        }
+    }
+
+    private let worker = Worker()
+    private var active: [Key: Task<VisionAnalysisResult, Error>] = [:]
+
+    func request(
+        url: URL, maxDimension: Int, priority: TaskPriority,
+        operation: @escaping @Sendable () throws -> VisionAnalysisResult
+    ) -> Task<VisionAnalysisResult, Error> {
+        let key = Key(url: url, maxDimension: maxDimension)
+        if let existing = active[key] { return existing }
+        let task = Task(priority: priority) {
+            defer { active[key] = nil }
+            return try await worker.run(operation)
+        }
+        active[key] = task
+        return task
+    }
+}
+
 public struct VisionRecognitionService: Sendable {
     /// Caps the long edge of images fed to Vision to bound memory/ANE usage while keeping
     /// small UI text and QR codes sharp.
@@ -31,6 +65,8 @@ public struct VisionRecognitionService: Sendable {
         .pdf417
     ]
 
+    private let fileRequests = VisionFileRequests()
+
     public init() {}
 
     public func analyze(
@@ -38,7 +74,8 @@ public struct VisionRecognitionService: Sendable {
         priority: TaskPriority = .userInitiated,
         maxDimension: Int = VisionRecognitionService.defaultMaxAnalysisDimension
     ) async throws -> VisionAnalysisResult {
-        try await Task.detached(priority: priority) {
+        try Task.checkCancellation()
+        let request = await fileRequests.request(url: imageURL, maxDimension: maxDimension, priority: priority) {
             try autoreleasepool {
                 let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
                 guard let source = CGImageSourceCreateWithURL(
@@ -49,7 +86,11 @@ public struct VisionRecognitionService: Sendable {
                 }
                 return try Self.performAnalysis(on: cgImage)
             }
-        }.value
+        }
+        // Cancelling a subscriber must not invalidate another subscriber's work.
+        let result = await request.result
+        try Task.checkCancellation()
+        return try result.get()
     }
 
     public func analyze(

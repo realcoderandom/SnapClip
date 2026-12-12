@@ -1,15 +1,9 @@
 import AppKit
+import Observation
 import SnapClipCore
 import SwiftUI
 
-enum ClipboardRowSection: String, CaseIterable, Identifiable, Hashable {
-    case pinned
-    case today
-    case yesterday
-    case earlier
-
-    var id: String { rawValue }
-
+extension ClipboardRowSection {
     var title: String {
         switch self {
         case .pinned: return "已置顶"
@@ -17,25 +11,6 @@ enum ClipboardRowSection: String, CaseIterable, Identifiable, Hashable {
         case .yesterday: return "昨天"
         case .earlier: return "更早"
         }
-    }
-
-    static func classify(item: ClipboardItem, relativeTo now: Date) -> ClipboardRowSection {
-        let calendar = Calendar.current
-        let startOfToday = calendar.startOfDay(for: now)
-        let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday)
-            ?? startOfToday.addingTimeInterval(-86_400)
-        return classify(item: item, startOfToday: startOfToday, startOfYesterday: startOfYesterday)
-    }
-
-    static func classify(
-        item: ClipboardItem,
-        startOfToday: Date,
-        startOfYesterday: Date
-    ) -> ClipboardRowSection {
-        if item.isPinned { return .pinned }
-        if item.updatedAt >= startOfToday { return .today }
-        if item.updatedAt >= startOfYesterday { return .yesterday }
-        return .earlier
     }
 }
 
@@ -46,13 +21,18 @@ struct ClipboardRowModel: Identifiable, Equatable {
     let title: String
     let titleMatchRanges: [NSRange]
     let subtitle: String
-    let searchMatchSnippet: ClipboardSearchSnippet?
-    let isPinned: Bool
+    let subtitleMatchRanges: [NSRange]
+    let lookup: MatchLookup?
+
+    struct MatchLookup: Equatable {
+        let id: UUID
+        let query: String
+        let revision: Int
+    }
     let hasOCRText: Bool
     let hasQRCodes: Bool
     let imageFileName: String?
     let imageURL: URL?
-    let sourceAppName: String?
     let sourceAppBundleID: String?
     let trait: ClipboardTextTrait
     /// 1...9 when visible in the top nine slots, otherwise `nil`.
@@ -60,81 +40,180 @@ struct ClipboardRowModel: Identifiable, Equatable {
     let accessibilitySummary: String
 }
 
+/// Text content is immutable for a given history ID. Only path existence needs
+/// rechecking between presentations, and only rows that use it need updating.
+@MainActor
+@Observable
+final class ClipboardRowTraits {
+    private(set) var value: ClipboardTextTrait
+    private let path: String?
+    @ObservationIgnored private var lastVerification: Int?
+
+    init(item: ClipboardItem) {
+        guard item.kind == .text, let text = item.textContent else {
+            value = .plain
+            path = nil
+            return
+        }
+        if item.isTextContentTruncated {
+            // A prefix can look like an address, path or color without representing the whole entry.
+            value = ClipboardTextInspector.looksLikeCode(text) ? .code : .plain
+            path = nil
+            return
+        }
+        let trait = ClipboardTextInspector.fastTrait(for: text)
+        value = trait
+        path = trait == .plain ? ClipboardTextInspector.candidateFilePath(for: text) : nil
+    }
+
+    func verifyPath(presentation: Int) async {
+        guard let path, lastVerification != presentation, !Task.isCancelled else { return }
+        lastVerification = presentation
+        // The row and the active detail may share this check. A newer presentation wins.
+        let exists = await Task.detached(priority: .utility) {
+            FileManager.default.fileExists(atPath: path)
+        }.value
+        guard lastVerification == presentation else { return }
+        let result: ClipboardTextTrait = exists ? .filePath(path) : .plain
+        if value != result { value = result }
+    }
+}
+
+@MainActor
+final class ClipboardRowCache {
+    private final class Entry {
+        let item: ClipboardItem
+        let query: String
+        let relativeTime: String
+        let row: ClipboardRowModel
+
+        init(item: ClipboardItem, query: String, relativeTime: String, row: ClipboardRowModel) {
+            self.item = item
+            self.query = query
+            self.relativeTime = relativeTime
+            self.row = row
+        }
+    }
+
+    private let textTraits = NSCache<NSString, ClipboardRowTraits>()
+    private let models = NSCache<NSUUID, Entry>()
+
+    init() {
+        textTraits.countLimit = 256
+        models.countLimit = 96
+    }
+
+    func traits(for item: ClipboardItem) -> ClipboardRowTraits {
+        // The row and detail may request different prefixes of the same immutable text.
+        let length = item.textContent?.utf8.count ?? 0
+        let key = "\(item.id.uuidString):\(length):\(item.isTextContentTruncated)" as NSString
+        if let cached = textTraits.object(forKey: key) { return cached }
+        let traits = ClipboardRowTraits(item: item)
+        textTraits.setObject(traits, forKey: key)
+        return traits
+    }
+
+    func model(
+        for item: ClipboardItem,
+        query: String,
+        revision: Int,
+        section: ClipboardRowSection,
+        trait: ClipboardTextTrait,
+        slot: Int?,
+        relativeTime: String,
+        build: () -> ClipboardRowModel
+    ) -> ClipboardRowModel {
+        let key = item.id as NSUUID
+        if let cached = models.object(forKey: key),
+           cached.query == query, cached.relativeTime == relativeTime, cached.item == item,
+           cached.row.lookup == nil || cached.row.lookup?.revision == revision,
+           cached.row.section == section, cached.row.trait == trait, cached.row.quickSlotIndex == slot {
+            return cached.row
+        }
+        let row = build()
+        models.setObject(Entry(item: item, query: query, relativeTime: relativeTime, row: row), forKey: key)
+        return row
+    }
+
+    func removeModels() {
+        models.removeAllObjects()
+    }
+}
+
 struct ClipboardRowView: View, Equatable {
     let row: ClipboardRowModel
     let isSelected: Bool
     let theme: ClipboardGlassTheme
-    let onTogglePin: () -> Void
+    let loadMatch: (String) async -> ClipboardSearchSnippet?
+    let onSelect: () -> Void
+    let onSubmit: () -> Void
     let onDelete: () -> Void
 
+    @Environment(ClipboardPanelState.self) private var panelState
     @State private var isHovered = false
+    @State private var loaded: (key: ClipboardRowModel.MatchLookup, snippet: ClipboardSearchSnippet)?
 
     nonisolated static func == (lhs: ClipboardRowView, rhs: ClipboardRowView) -> Bool {
         lhs.row == rhs.row && lhs.isSelected == rhs.isSelected && lhs.theme == rhs.theme
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            leadingVisual
-
-            VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 5) {
-                    if row.isPinned {
-                        Image(systemName: ClipboardGlyph.pinToTopActive)
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(theme.pinTint)
-                    }
+        let lookup = panelState.isPresented && panelState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == row.lookup?.query
+            ? row.lookup : nil
+        let match = loaded?.key == lookup ? loaded?.snippet : nil
+        HStack(spacing: 4) {
+            HStack(spacing: 9) {
+                leadingVisual
+                VStack(alignment: .leading, spacing: 2) {
                     highlightedText(
-                        row.title,
-                        ranges: row.titleMatchRanges,
+                        match?.text ?? row.title,
+                        ranges: match?.matchRanges ?? row.titleMatchRanges,
                         font: ClipboardType.body(isSelected ? .medium : .regular),
-                        baseColor: Color.primary.opacity(isSelected ? 1 : 0.90)
+                        baseColor: Color.primary.opacity(isSelected ? 1 : 0.92)
                     )
                     .lineLimit(1)
                     .truncationMode(.tail)
-                }
 
-                if let snippet = row.searchMatchSnippet {
-                    HStack(spacing: 3) {
-                        Text("匹配")
-                            .font(ClipboardType.micro(.medium))
-                            .foregroundStyle(Color.accentColor)
-                        highlightedText(
-                            snippet.text,
-                            ranges: snippet.matchRanges,
-                            font: ClipboardType.caption(),
-                            baseColor: theme.secondaryText
-                        )
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    }
-                } else {
-                    Text(row.subtitle)
-                        .font(ClipboardType.caption())
-                        .foregroundStyle(isSelected ? theme.secondaryText : theme.tertiaryText)
-                        .lineLimit(1)
+                    highlightedText(
+                        row.subtitle,
+                        ranges: row.subtitleMatchRanges,
+                        font: ClipboardType.caption(),
+                        baseColor: theme.secondaryText
+                    )
+                    .lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(height: 46)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture(count: 2).onEnded(onSubmit))
+            .simultaneousGesture(TapGesture(count: 1).onEnded(onSelect))
 
-            Spacer(minLength: 4)
-
+            // Reserve the same slot on hover. The delete button is outside both row gestures.
             trailingAccessory
+                .frame(width: 25)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7.5)
-        .background(rowBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.leading, 9)
+        .padding(.trailing, 7)
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(isSelected ? theme.selectedRowBorder : .clear, lineWidth: 0.75)
+                .allowsHitTesting(false)
         )
-        .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .task(id: lookup) {
+            loaded = nil
+            guard let lookup, !Task.isCancelled,
+                  let snippet = await loadMatch(lookup.query), !Task.isCancelled else { return }
+            loaded = (lookup, snippet)
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilitySummary)
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityAction { onSelect() }
+        .accessibilityAction(named: Text("删除记录")) { onDelete() }
     }
 
     // MARK: - Leading Visual
@@ -148,6 +227,15 @@ struct ClipboardRowView: View, Equatable {
                 isSelected: isSelected,
                 theme: theme
             )
+            .overlay(alignment: .bottomTrailing) {
+                if row.hasOCRText || row.hasQRCodes {
+                    Image(systemName: row.hasQRCodes ? "qrcode" : "text.viewfinder")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 15, height: 15)
+                        .background(Color(nsColor: .controlBackgroundColor), in: Circle())
+                        .offset(x: 3, y: 2)
+                }
+            }
         } else if case .color(let colorValue) = row.trait {
             colorSwatchTile(colorValue)
         } else if let bundleID = row.sourceAppBundleID, !bundleID.isEmpty {
@@ -211,55 +299,22 @@ struct ClipboardRowView: View, Equatable {
     @ViewBuilder
     private var trailingAccessory: some View {
         if isHovered {
-            HStack(spacing: 2) {
-                MinimalIconButton(
-                    systemImage: row.isPinned ? ClipboardGlyph.pinToTopActive : ClipboardGlyph.pinToTop,
-                    accessibilityTitle: row.isPinned ? "取消置顶" : "置顶",
-                    activeColor: row.isPinned ? theme.pinTint : nil,
-                    size: 22,
-                    iconSize: 10.5,
-                    theme: theme,
-                    action: onTogglePin
-                )
-                MinimalIconButton(
-                    systemImage: "trash",
-                    accessibilityTitle: "删除",
-                    destructiveOnHover: true,
-                    size: 22,
-                    iconSize: 10.5,
-                    theme: theme,
-                    action: onDelete
-                )
-            }
+            MinimalIconButton(
+                systemImage: "trash",
+                accessibilityTitle: "删除记录",
+                destructiveOnHover: true,
+                size: 25,
+                iconSize: 11,
+                theme: theme,
+                action: onDelete
+            )
+        } else if let slot = row.quickSlotIndex {
+            Text("⌘\(slot)")
+                .font(ClipboardType.caption(.medium))
+                .monospacedDigit()
+                .foregroundStyle(isSelected ? theme.secondaryText : theme.tertiaryText)
         } else {
-            HStack(spacing: 4) {
-                if row.kind == .image && (row.hasOCRText || row.hasQRCodes) {
-                    if row.hasOCRText {
-                        Text("OCR")
-                            .font(.system(size: ClipboardType.microSize, weight: .medium, design: .rounded))
-                            .foregroundStyle(theme.secondaryText)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1.5)
-                            .background(theme.microBadgeFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                    if row.hasQRCodes {
-                        Image(systemName: "qrcode")
-                            .font(.system(size: ClipboardType.microSize, weight: .regular))
-                            .foregroundStyle(theme.secondaryText)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1.5)
-                            .background(theme.microBadgeFill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                }
-                if let slot = row.quickSlotIndex {
-                    Text("⌘\(slot)")
-                        .font(.system(size: ClipboardType.microSize, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(isSelected ? theme.secondaryText : theme.tertiaryText)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                }
-            }
+            Color.clear.frame(height: 25)
         }
     }
 
@@ -288,7 +343,7 @@ struct ClipboardRowView: View, Equatable {
                   let attrRange = Range(swiftRange, in: attributed) else {
                 continue
             }
-            attributed[attrRange].backgroundColor = Color.accentColor.opacity(theme.isDark ? 0.38 : 0.24)
+            attributed[attrRange].backgroundColor = Color.yellow.opacity(theme.isDark ? 0.34 : 0.52)
             attributed[attrRange].foregroundColor = .primary
         }
         return Text(attributed)
@@ -368,18 +423,8 @@ struct ClipboardRowThumbnail: View {
     let isSelected: Bool
     let theme: ClipboardGlassTheme
 
-    @State private var loadedImage: NSImage?
-    @State private var loadedFileName: String?
-
     var body: some View {
-        let displayImage: NSImage? = {
-            if loadedFileName == fileName, let loadedImage {
-                return loadedImage
-            }
-            return ClipboardImageCache.shared.cachedThumbnail(for: fileName)
-        }()
-
-        Group {
+        ClipboardImageView(fileName: fileName, url: imageURL, size: .thumbnail) { displayImage in
             if let displayImage {
                 Image(nsImage: displayImage)
                     .resizable()
@@ -400,18 +445,6 @@ struct ClipboardRowThumbnail: View {
                         isSelected ? theme.iconTileSelectedFill : theme.iconTileFill,
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
-            }
-        }
-        .task(id: fileName) {
-            if let cached = ClipboardImageCache.shared.cachedThumbnail(for: fileName) {
-                loadedFileName = fileName
-                loadedImage = cached
-                return
-            }
-            let decoded = await ClipboardImageCache.shared.thumbnail(for: fileName, url: imageURL)
-            if !Task.isCancelled {
-                loadedFileName = fileName
-                loadedImage = decoded
             }
         }
     }

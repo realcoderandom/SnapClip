@@ -37,10 +37,48 @@ final class ClipboardPanelState {
     var isDormant: Bool = true
     var isShowingQuickLook: Bool = false
     var isShowingShortcutsHelp: Bool = false
-    var previousAppName: String?
+    var pasteTarget: NSRunningApplication?
+    var searchTask: Task<Void, Never>?
+    var searchQuery = ""
+    var isSearchFocused = false
+    @ObservationIgnored weak var searchField: NSTextField?
+
+    func beginPresentation() {
+        searchQuery = ""
+        isDormant = false
+        isShowingQuickLook = false
+        isShowingShortcutsHelp = false
+        isPresented = true
+        presentationToken &+= 1
+    }
+
+    func focusSearch(selectAll: Bool = false) {
+        guard let searchField, let window = searchField.window else { return }
+        let entering = searchField.currentEditor() == nil
+        if entering { window.makeFirstResponder(searchField) }
+        guard let editor = searchField.currentEditor() else { return }
+        isSearchFocused = true
+        if selectAll {
+            editor.selectAll(nil)
+        } else if entering {
+            editor.selectedRange = NSRange(location: editor.string.utf16.count, length: 0)
+        }
+    }
+
+    func focusList() {
+        if let field = searchField, field.currentEditor() != nil {
+            field.window?.makeFirstResponder(nil)
+        }
+        isSearchFocused = false
+    }
 
     @ObservationIgnored
     var onKeyCommand: ((ClipboardPanelCommand) -> Bool)?
+
+    func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+    }
 }
 
 @MainActor
@@ -59,7 +97,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
     private nonisolated(unsafe) var idleCleanupTask: Task<Void, Never>?
 
     /// The application that was frontmost right before the clipboard panel appeared.
-    public private(set) var previousFrontmostApp: NSRunningApplication?
+    public var previousFrontmostApp: NSRunningApplication? { panelState.pasteTarget }
 
     public init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -92,7 +130,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             panelState: panelState,
             onDismiss: { [weak self] in self?.hide() }
         )
-        let hostingView = NSHostingView(rootView: rootView)
+        let hostingView = NSHostingView(rootView: rootView.environment(panelState))
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -107,6 +145,14 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
 
         panel.contentView = effectView
         panel.invalidateShadow()
+        ClipboardImageCache.shared.onMemoryPressure = { [weak self] in
+            guard let self else { return }
+            if self.panelState.isPresented {
+                self.coordinator.store.releaseFullTextCache()
+            } else {
+                self.releaseCachedResourcesImmediately()
+            }
+        }
     }
 
     deinit {
@@ -137,18 +183,16 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
     public func show() {
         idleCleanupTask?.cancel()
         idleCleanupTask = nil
+        coordinator.cancelClipboardTransfer()
+        coordinator.refreshPastePermission()
 
-        if let frontmost = NSWorkspace.shared.frontmostApplication,
-           frontmost != NSRunningApplication.current {
-            previousFrontmostApp = frontmost
-            panelState.previousAppName = frontmost.localizedName
+        // A panel opened from our own settings has no external paste destination.
+        panelState.pasteTarget = NSWorkspace.shared.frontmostApplication.flatMap { app in
+            guard app != .current, !app.isTerminated, app.processIdentifier > 0 else { return nil }
+            return app
         }
 
-        panelState.isDormant = false
-        panelState.isShowingQuickLook = false
-        panelState.isShowingShortcutsHelp = false
-        panelState.isPresented = true
-        panelState.presentationToken &+= 1
+        panelState.beginPresentation()
         effectView.setActive(true)
 
         applyFrameForPresentation()
@@ -156,21 +200,38 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         // canBecomeKey = true, so makeKeyAndOrderFront gives us keyboard focus without
         // stealing app activation.
         panel.makeKeyAndOrderFront(nil)
+        panelState.focusSearch()
         panel.invalidateShadow()
         startEventMonitors()
     }
 
     public func hide(restoreFocus: Bool = true) {
+        coordinator.cancelClipboardTransfer()
+        dismiss(restoreFocus: restoreFocus)
+    }
+
+    /// A successful copy dismisses the panel but keeps its cancellable paste alive.
+    func dismissAfterTransfer() {
+        dismiss(restoreFocus: true)
+    }
+
+    private func dismiss(restoreFocus: Bool) {
+        let target = panelState.pasteTarget
+        panelState.pasteTarget = nil
         stopEventMonitors()
+        panelState.focusList()
+        panelState.cancelSearch()
+        panelState.onKeyCommand = nil
         panelState.isShowingQuickLook = false
         panelState.isShowingShortcutsHelp = false
         panelState.isPresented = false
+        ClipboardImageCache.shared.panelDidHide()
         effectView.setActive(false)
         if panel.isVisible {
             panel.orderOut(nil)
         }
         if restoreFocus {
-            PasteService.shared.restoreFocus(to: previousFrontmostApp)
+            PasteService.shared.restoreFocus(to: target)
         }
         scheduleIdleCleanup()
     }
@@ -200,7 +261,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     public func windowDidResignKey(_ notification: Notification) {
-        guard panel.isVisible else { return }
+        guard panelState.isPresented, panel.isVisible else { return }
         if let keyWindow = NSApp.keyWindow, isOwnedAuxiliaryWindow(keyWindow) {
             return
         }
@@ -277,8 +338,26 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             return false
         }
 
+        let overlay = panelState.isShowingQuickLook || panelState.isShowingShortcutsHelp
+        if !overlay, ClipboardSearchField.handleEditingKey(event, state: panelState) { return true }
         guard let command = Self.mapKeyEventToCommand(event) else {
+            // Let AppKit send the first keystroke (including IME input) to the editor.
+            if !overlay, panelState.searchField?.currentEditor() == nil,
+               event.modifierFlags.intersection([.command, .control, .function]).isEmpty,
+               let character = event.charactersIgnoringModifiers?.unicodeScalars.first,
+               !CharacterSet.controlCharacters.contains(character) {
+                panelState.focusSearch()
+            }
             return false
+        }
+        if !overlay, panelState.searchField?.currentEditor() != nil {
+            switch command {
+            case .deleteSelected, .undo:
+                return false
+            case .previousTab, .nextTab:
+                if event.modifierFlags.contains(.command) { return false }
+            default: break
+            }
         }
         return panelState.onKeyCommand?(command) ?? false
     }

@@ -128,6 +128,67 @@ struct CaptureAnnotationRendererTests {
         #expect(freehandStroke.b > 220 && freehandStroke.r < 40)
     }
 
+    @Test("Rendered annotations align with the rounded, clipped crop origin")
+    func rendersClippedFractionalSelection() throws {
+        let image = try #require(makeTestBackdrop(width: 400, height: 400))
+        let selection = CGRect(x: -10.25, y: 90.75, width: 30.5, height: 40.75)
+        let dot = CaptureAnnotation(kind: .freehand(
+            points: [CGPoint(x: 10.25, y: 100.75)], color: .green, lineWidth: 2
+        ))
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: image,
+            selectionRectInView: selection,
+            viewSize: CGSize(width: 200, height: 200),
+            annotations: [dot]
+        )
+        #expect(rendered.width == 41)
+        #expect(rendered.height == 82)
+        // Top edge rounds down to row 181. The red/blue boundary is row 200 of the original.
+        let upper = try #require(pixelRGBA(in: rendered, x: 4, y: 18))
+        let lower = try #require(pixelRGBA(in: rendered, x: 4, y: 19))
+        let stroke = try #require(pixelRGBA(in: rendered, x: 20, y: 20))
+        #expect(upper.r > 230 && lower.b > 230)
+        #expect(stroke.g > 170 && stroke.r < 90)
+    }
+
+    @Test("An unavailable redaction effect blocks the entire export", arguments: CaptureBlurMode.allCases)
+    func failsWhenRedactionCannotRender(failingMode: CaptureBlurMode) throws {
+        let image = try #require(makeTestBackdrop(width: 100, height: 100))
+        let strokes = CaptureBlurMode.allCases.map { mode in
+            // The brush overlaps the crop even though its center is outside.
+            CaptureAnnotation(kind: .redact(points: [CGPoint(x: 18, y: 50)], mode: mode, brushWidth: 16))
+        }
+        #expect(throws: ScreenCaptureError.redactionFailed) {
+            try CaptureAnnotationRenderer.render(
+                displayImage: image,
+                selectionRectInView: CGRect(x: 20, y: 20, width: 60, height: 60),
+                viewSize: CGSize(width: 100, height: 100),
+                annotations: strokes
+            ) { mode, source, _, _ in
+                mode == failingMode ? nil : source
+            }
+        }
+    }
+
+    @Test("Redaction strokes fully outside the crop require no effect image")
+    func skipsOffscreenRedactions() throws {
+        let image = try #require(makeTestBackdrop(width: 100, height: 100))
+        let strokes = CaptureBlurMode.allCases.map { mode in
+            CaptureAnnotation(kind: .redact(points: [CGPoint(x: 5, y: 5)], mode: mode, brushWidth: 8))
+        }
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: image,
+            selectionRectInView: CGRect(x: 20, y: 20, width: 60, height: 60),
+            viewSize: CGSize(width: 100, height: 100),
+            annotations: strokes
+        ) { _, _, _, _ in
+            Issue.record("Expected no effect generation outside the crop")
+            return nil
+        }
+        #expect(rendered.width == 60)
+        #expect(rendered.height == 60)
+    }
+
     @Test("Renders pixelate mosaic and Gaussian blur strictly within painted brush strokes")
     func rendersMosaicAndGaussianBlur() throws {
         guard let backdrop = makeTestBackdrop(width: 200, height: 200) else {
@@ -179,6 +240,26 @@ struct CaptureAnnotationRendererTests {
         // Untouched stripe in bottom half at y=120 must remain pure white.
         let untouchedBottomStripe = try #require(pixelRGBA(in: rendered, x: 100, y: 120))
         #expect(untouchedBottomStripe.r == 255 && untouchedBottomStripe.g == 255 && untouchedBottomStripe.b == 255)
+    }
+
+    @Test("Export covers the sampled tip of a fast redaction reversal", arguments: CaptureBlurMode.allCases)
+    func redactionReversal(mode: CaptureBlurMode) throws {
+        let backdrop = try #require(makeTestBackdrop(width: 400, height: 400))
+        let start = CGPoint(x: 20, y: 60)
+        let turn = CGPoint(x: 100, y: 60)
+        let annotation = CaptureAnnotation(kind: .redact(points: [start, turn, start], mode: mode, brushWidth: 24))
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: backdrop,
+            selectionRectInView: CGRect(x: 10, y: 10, width: 160, height: 140),
+            viewSize: CGSize(width: 200, height: 200),
+            annotations: [annotation]
+        )
+        // The white stripe at x=200 lies at the turn. Before the fix the mask
+        // stopped well short of it. The same stripe outside the brush must stay intact.
+        let tip = try #require(pixelRGBA(in: rendered, x: 179, y: 100))
+        let untouched = try #require(pixelRGBA(in: rendered, x: 179, y: 150))
+        #expect(tip.r > 200 && tip.g < 230 && tip.b < 230)
+        #expect(untouched.r == 255 && untouched.g == 255 && untouched.b == 255)
     }
 
     @Test("Generates valid arrow geometry and rejects degenerate zero-length arrows")

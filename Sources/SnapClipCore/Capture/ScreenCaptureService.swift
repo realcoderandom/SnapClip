@@ -10,6 +10,20 @@ public enum ScreenCaptureError: Error, LocalizedError, Sendable {
     case displayNotFound
     case captureFailed
     case invalidSelection
+    case redactionFailed
+
+    /// Keep OS errors that require a retry separate from errors requiring user authorization.
+    public static func classify(_ error: Error) -> ScreenCaptureError {
+        if let error = error as? ScreenCaptureError { return error }
+        let failure = error as NSError
+        guard failure.domain == SCStreamErrorDomain else { return .captureFailed }
+        switch failure.code {
+        case SCStreamError.Code.userDeclined.rawValue: return .permissionDenied
+        case SCStreamError.Code.noDisplayList.rawValue, SCStreamError.Code.noCaptureSource.rawValue:
+            return .displayNotFound
+        default: return .captureFailed
+        }
+    }
 
     public var errorDescription: String? {
         switch self {
@@ -21,6 +35,8 @@ public enum ScreenCaptureError: Error, LocalizedError, Sendable {
             return "截屏失败。"
         case .invalidSelection:
             return "所选区域过小，无法截取。"
+        case .redactionFailed:
+            return "打码处理失败，已停止导出。请重试。"
         }
     }
 }
@@ -87,42 +103,51 @@ public struct ScreenCaptureService: Sendable {
 
     public func captureDisplaySnapshot(
         displayID: CGDirectDisplayID,
-        scaleFactor: CGFloat
+        scaleFactor: CGFloat,
+        excludingWindowIDs: Set<CGWindowID> = []
     ) async throws -> DisplayCaptureSnapshot {
-        guard CGPreflightScreenCaptureAccess() else {
-            CGRequestScreenCaptureAccess()
+        try Task.checkCancellation()
+        guard Self.hasCaptureAccess(preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess) else {
             throw ScreenCaptureError.permissionDenied
         }
-
+        try Task.checkCancellation()
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: true
         )
+        try Task.checkCancellation()
 
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw ScreenCaptureError.displayNotFound
         }
 
         let displayFrame = display.frame
-        let windows = Self.detectOnScreenWindows(in: displayFrame)
-
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excluded = excludingWindowIDs.isEmpty ? [] : content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+        let filter = SCContentFilter(display: display, excludingWindows: excluded)
         let config = SCStreamConfiguration()
         config.width = Int((CGFloat(display.width) * scaleFactor).rounded())
         config.height = Int((CGFloat(display.height) * scaleFactor).rounded())
         config.scalesToFit = false
         config.showsCursor = false
 
+        // Collect hit-test information alongside the image request.
+        async let windows = Self.detectOnScreenWindows(in: displayFrame)
+
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter,
             configuration: config
         )
-
+        let orderedWindows = await windows
+        try Task.checkCancellation()
         return DisplayCaptureSnapshot(
             image: image,
             displayFrame: displayFrame,
-            windows: windows
+            windows: orderedWindows
         )
+    }
+
+    static func hasCaptureAccess(preflight: () -> Bool, request: () -> Bool) -> Bool {
+        preflight() || request() || preflight()
     }
 
     /// Detects visible application windows intersecting `displayFrame` (Quartz global top-left coordinates),
@@ -196,31 +221,64 @@ public struct ScreenCaptureService: Sendable {
         return results
     }
 
+    /// The HUD and export use the same top-left pixel edges, including fractional Retina selections.
+    /// A live drag can have a valid pixel footprint before reaching the minimum size for export.
+    public static func pixelRect(
+        displayImage: CGImage,
+        selectionRectInView: CGRect,
+        viewSize: CGSize
+    ) -> CGRect? {
+        let rect = selectionRectInView
+        guard viewSize.width.isFinite, viewSize.height.isFinite, viewSize.width > 0, viewSize.height > 0,
+              !rect.isInfinite, rect.size.width > 0, rect.size.height > 0,
+              rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite,
+              rect.minX < viewSize.width, rect.minY < viewSize.height, rect.maxX > 0, rect.maxY > 0 else {
+            return nil
+        }
+
+        let width = CGFloat(displayImage.width)
+        let height = CGFloat(displayImage.height)
+        let scaleX = width / viewSize.width
+        let scaleY = height / viewSize.height
+        guard scaleX.isFinite, scaleY.isFinite else { return nil }
+
+        let left = max(0, floor(rect.minX * scaleX))
+        let top = max(0, floor(rect.minY * scaleY))
+        let right = min(width, ceil(rect.maxX * scaleX))
+        let bottom = min(height, ceil(rect.maxY * scaleY))
+        guard right > left, bottom > top else { return nil }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
+    static func cropWithPixelRect(
+        displayImage: CGImage,
+        selectionRectInView: CGRect,
+        viewSize: CGSize
+    ) throws -> (image: CGImage, pixelRect: CGRect) {
+        guard selectionRectInView.width >= 4, selectionRectInView.height >= 4,
+              let pixelRect = pixelRect(
+                displayImage: displayImage,
+                selectionRectInView: selectionRectInView,
+                viewSize: viewSize
+              ) else {
+            throw ScreenCaptureError.invalidSelection
+        }
+        guard let cropped = displayImage.cropping(to: pixelRect) else {
+            throw ScreenCaptureError.captureFailed
+        }
+        return (cropped, pixelRect)
+    }
+
     public func crop(
         displayImage: CGImage,
         selectionRectInView: CGRect,
         viewSize: CGSize
     ) throws -> CGImage {
-        guard selectionRectInView.width >= 4, selectionRectInView.height >= 4,
-              viewSize.width > 0, viewSize.height > 0 else {
-            throw ScreenCaptureError.invalidSelection
-        }
-
-        let scaleX = CGFloat(displayImage.width) / viewSize.width
-        let scaleY = CGFloat(displayImage.height) / viewSize.height
-
-        // SwiftUI / flipped view coordinates have origin at top-left, matching CGImage pixel coordinates.
-        let pixelRect = CGRect(
-            x: max(0, selectionRectInView.origin.x * scaleX),
-            y: max(0, selectionRectInView.origin.y * scaleY),
-            width: min(CGFloat(displayImage.width), selectionRectInView.width * scaleX),
-            height: min(CGFloat(displayImage.height), selectionRectInView.height * scaleY)
-        ).integral
-
-        guard let cropped = displayImage.cropping(to: pixelRect) else {
-            throw ScreenCaptureError.captureFailed
-        }
-        return cropped
+        try Self.cropWithPixelRect(
+            displayImage: displayImage,
+            selectionRectInView: selectionRectInView,
+            viewSize: viewSize
+        ).image
     }
 
     public func pngData(from cgImage: CGImage) -> Data? {

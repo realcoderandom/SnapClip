@@ -24,7 +24,7 @@
    - Low-overhead `NSPasteboard` monitoring that automatically ignores concealed/transient entries from password managers (such as 1Password).
    - Persistent SQLite storage with **FTS5 trigram full-text search**, content-hash deduplication, pinning/favorites, category filtering, direct paste or copy, and undoable deletion (`⌘Z`).
    - **Smart semantic recognition** for copied text: HEX/RGB color swatches, email addresses, phone numbers, local file paths (reveal in Finder), and code snippets.
-   - Keyboard-first panel with Quick Look (`Space` / `⌘Y`), instant top-9 selection (`⌘1–⌘9`), configurable Return-key behavior, resizable window, and an in-app shortcuts cheatsheet (`⌘/`).
+   - Choose whether Return, double-click, and `⌘1–⌘9` copy or paste a record. The resizable panel also includes Quick Look (`Space` / `⌘Y`) and a shortcuts guide (`⌘/`).
    - **On-device OCR & QR indexing** for clipboard images (on-demand by default for low power usage, or optional low-priority background indexing), allowing you to search past screenshots by their text content.
 
 2. **Smart Screenshot & Annotation (`⌥⇧A`)**
@@ -54,34 +54,37 @@
 | --- | --- |
 | `⌥⇧V` | Toggle Clipboard History |
 | `⌥⇧A` | Start Smart Screenshot (Window / Region / Annotate / OCR) |
-| `⌥⇧P` | Pin Latest Clipboard Item |
+| `⌥⇧P` | Pin the first clipboard history item to the screen |
 
 ### Screenshot Overlay
 
 | Shortcut | Action |
 | --- | --- |
 | `1` / `2` / `3` / `4` | Toggle Rectangle / Arrow / Freehand / Mosaic & Blur tool |
-| `⌘Z` | Undo last annotation |
-| `↵` | Copy selection to clipboard |
+| `⌘Z` | Cancel the current drag, restore the previous selection before reselecting, or undo the last stroke |
+| `↵` | Lock the hovered window or copy an existing selection |
 | `P` | Pin selection to screen |
 | `O` | Run on-device OCR / QR recognition |
 | `S` | Save selection as PNG |
-| `Esc` | Reset selection / Cancel capture |
+| `Esc` | Cancel a drag, leave the current tool, return to selection, or exit capture |
+
+Moving or resizing the crop keeps annotations anchored to the captured image. Switching between mosaic and Gaussian blur affects new strokes only. Cancelling a save or encountering a write error preserves the selection and annotations.
 
 ### Clipboard History Panel
 
 | Shortcut | Action |
 | --- | --- |
-| `↑` / `↓` (`⌘↑` / `⌘↓`) | Navigate items (jump to top / bottom) |
-| `Tab` / `⇧Tab` or `⌘←` / `⌘→` | Switch category filter |
-| `⌘F` | Focus search bar |
-| `↵` / `⌘↵` / `⇧↵` | Default action (Paste or Copy) / Alternate action / Plain text |
-| `⌘1` – `⌘9` | Jump directly to items 1–9 |
-| `Space` / `⌘Y` | Quick Look preview |
+| `↑` / `↓` (`⌘↑` / `⌘↓`) | Focus and navigate the list (jump to top / bottom) |
+| `Tab` / `⇧Tab` | Switch category. In the list, `⌘←` / `⌘→` work too |
+| `⌘F` | Focus the search field and select the query |
+| `↵` / `⌘↵` | Default action (Paste or Copy) / Alternate action. Both copy when paste is unavailable |
+| `⇧↵` | Use the default action with plain text. Images require recognized text |
+| `⌘1` – `⌘9` | Perform the default action on the numbered item |
+| `Space` / `⌘Y` | Quick Look preview. Use `⌘Y` while editing a query |
 | `⌘P` / `⌘E` / `⌘O` | Pin item / Pin to screen / Open link, email, or file path |
-| `⌘⌫` / `⌘Z` | Delete item / Undo recent deletion |
+| `⌘⌫` / `⌘Z` | In the list, delete the selection / undo consecutive deletions together within 8 seconds of the last deletion |
 | `⌘/` | Toggle shortcuts cheatsheet |
-| `Esc` | Clear search / Close panel |
+| `Esc` | Dismiss preview or shortcuts / Clear search / Close panel |
 
 ## Project Structure
 
@@ -109,6 +112,7 @@ SnapClip/
 │   └── SnapClipCoreTests/             # Unit tests for storage, text inspection, capture & Vision
 └── scripts/
     ├── bundle_app.sh                  # Builds via SwiftPM and packages a signed .app bundle
+    ├── package_dmg.sh                 # Creates a DMG in a temporary directory
     └── generate_app_icon.swift        # Generates AppIcon assets
 ```
 
@@ -142,6 +146,13 @@ make dmg-all
 make run
 ```
 
+### Local files and cleanup
+
+- Use `make run` for development and `make test` for tests. `make app`, `make release`, and `make run` share `build/SnapClip.app`. Running with ⌘R in Xcode creates a separate copy in DerivedData.
+- `make dmg` and `make dmg-all` write `build/SnapClip-<version>-<arch>.dmg`. The script removes the temporary app when it exits.
+- `make clean-cache` removes the project's `.build/` directory and keeps the app and DMGs in `build/`. `make clean` removes both directories. Both commands leave Xcode caches outside the project untouched.
+- Clipboard history and images live in `~/Library/Application Support/SnapClip/`. Open it with the folder button in Settings → General → History. Both cleanup commands preserve this data.
+
 ### Prebuilt DMG Releases
 
 Prebuilt `arm64` (Apple Silicon) and `x86_64` (Intel) `.dmg` packages are built automatically via GitHub Actions on tagged releases (`v*`). Because releases currently use free ad-hoc signing without Apple notarization, if macOS Gatekeeper blocks the first launch after dragging `SnapClip.app` into `/Applications`, run:
@@ -159,9 +170,9 @@ make xcode
 
 ## Permissions & Code Signing
 
-- **Screen Recording** (Required for screenshots, pinning captures, and OCR):
+- **Screen Recording** (for capturing a window or selected area):
   Go to **System Settings → Privacy & Security → Screen & System Audio Recording** and allow `SnapClip`.
-- **Accessibility** (Optional, for direct auto-paste on `↵`):
+- **Accessibility** (optional, for direct paste):
   Go to **System Settings → Privacy & Security → Accessibility** and allow `SnapClip`. Without it, SnapClip gracefully falls back to copying to the clipboard.
 - **Code Signing Tip**:
   By default, `scripts/bundle_app.sh` and `SnapClip.xcodeproj` use ad-hoc signing (`-`), or automatically pick a local `"SnapClip Dev"` certificate if present in your keychain. Because macOS resets Screen Recording / Accessibility permissions whenever an ad-hoc-signed binary is rebuilt, you can optionally create a self-signed code-signing certificate named `SnapClip Dev` in Keychain Access (or pass `SIGN_IDENTITY="Your Certificate" make app`) to keep permissions across rebuilds.

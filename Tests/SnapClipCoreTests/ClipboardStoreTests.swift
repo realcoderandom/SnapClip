@@ -245,7 +245,7 @@ struct ClipboardStoreTests {
     }
 
     @Test("ClipboardMonitor ignores file copies even when pasteboard also carries plain text")
-    func monitorIgnoresFileCopies() throws {
+    func monitorIgnoresFileCopies() async throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -262,6 +262,7 @@ struct ClipboardStoreTests {
             sourceAppName: "Finder",
             sourceAppBundleID: "com.apple.finder"
         )
+        await store.waitForPendingChanges()
         #expect(store.items.isEmpty)
 
         // Normal plain text copy should still be recorded
@@ -273,6 +274,7 @@ struct ClipboardStoreTests {
             sourceAppName: "Notes",
             sourceAppBundleID: "com.apple.Notes"
         )
+        await store.waitForPendingChanges()
         #expect(store.items.count == 1)
         #expect(store.items.first?.textContent == "Hello plain text")
     }

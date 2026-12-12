@@ -63,6 +63,43 @@ struct ClipboardTextInspectorTests {
         #expect(ClipboardTextInspector.candidateFilePath(for: "plain text") == nil)
     }
 
+    @Test("Fast classification preserves trimmed colours, contacts and the 64-character limit")
+    func fastSingleLineTraits() {
+        let red = ClipboardTextTrait.color(ClipboardColorValue(red: 1, green: 0, blue: 0))
+        #expect(ClipboardTextInspector.fastTrait(for: " \tRGB(255, 0, 0)\n") == red)
+        #expect(ClipboardTextInspector.fastTrait(for: "#f00") == red)
+        let address = "MAILTO:hello@example.com"
+        #expect(ClipboardTextInspector.fastTrait(for: " \(address) ") == .email(address))
+        #expect(ClipboardTextInspector.fastTrait(for: " +86 138-0013-8000 ") == .phone("+86 138-0013-8000"))
+        let email = String(repeating: "a", count: 52) + "@example.com"
+        #expect(ClipboardTextInspector.fastTrait(for: email) == .email(email))
+        #expect(ClipboardTextInspector.fastTrait(for: "a" + email) == .plain)
+    }
+
+    @Test("Path candidates require a supported prefix and at most 1024 characters on one line")
+    func pathCandidates() {
+        let url = " \nfile:///tmp/My%20Report.pdf\t"
+        #expect(ClipboardTextInspector.fastTrait(for: url) == .plain)
+        #expect(ClipboardTextInspector.candidateFilePath(for: url) == "/tmp/My Report.pdf")
+        #expect(ClipboardTextInspector.candidateFilePath(for: " ~/test ") == ("~/test" as NSString).expandingTildeInPath)
+        #expect(ClipboardTextInspector.candidateFilePath(for: "relative/path") == nil)
+        #expect(ClipboardTextInspector.candidateFilePath(for: "/") == nil)
+        #expect(ClipboardTextInspector.candidateFilePath(for: "/tmp/a\u{2028}b") == nil)
+        let path = "/" + String(repeating: "图", count: 1023)
+        #expect(ClipboardTextInspector.candidateFilePath(for: path) == path)
+        #expect(ClipboardTextInspector.candidateFilePath(for: path + "片") == nil)
+    }
+
+    @Test("Code scoring needs two nonempty lines within the sample")
+    func codeLineBoundaries() {
+        let line = "func greeting() { return 42; }"
+        #expect(!ClipboardTextInspector.looksLikeCode(line))
+        #expect(!ClipboardTextInspector.looksLikeCode("\n\(line)\n\n"))
+        #expect(ClipboardTextInspector.fastTrait(for: "let answer = 42\n\nreturn answer;") == .code)
+        let longLine = String(repeating: "x", count: 16_384)
+        #expect(!ClipboardTextInspector.looksLikeCode(longLine + "\nreturn answer;"))
+    }
+
     @Test("Highlights matches and builds centred snippets")
     func highlightsAndSnippets() {
         let ranges = ClipboardSearchHighlighter.matchRanges(of: "clip", in: "SnapClip clipboard clip")

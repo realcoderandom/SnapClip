@@ -5,971 +5,459 @@ import SwiftUI
 struct SettingsView: View {
     let coordinator: AppCoordinator
     let viewModel: SettingsViewModel
-    let onLayoutNeedsUpdate: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var confirmedItems: Set<UUID> = []
     @State private var showClearConfirmation = false
-    @State private var maxHistoryInput = ""
-    @State private var suppressNextHistoryCommit = false
-    @State private var isPresetButtonHovered = false
-    @FocusState private var isMaxHistoryFocused: Bool
-
-    private static let historyCountPresets = [100, 300, 500, 1000, 2000]
+    @State private var showResetConfirmation = false
+    @State private var launchFailed = false
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 15) {
             switch viewModel.selectedTab {
-            case .general:
-                generalTab
-            case .hotKeys:
-                hotKeysTab
-            case .permissions:
-                permissionsTab
+            case .general: generalTab
+            case .hotKeys: hotKeysTab
+            case .permissions: permissionsTab
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, 22)
+        .padding(.top, 15)
+        .padding(.bottom, 20)
         .frame(width: SettingsWindowController.windowWidth, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
-        .overlayPreferenceValue(HistoryComboAnchorKey.self) { anchor in
-            GeometryReader { proxy in
-                ZStack(alignment: .topLeading) {
-                    if viewModel.isHistoryPresetMenuOpen {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                setPresetDropdownOpen(false)
-                            }
-                    }
-
-                    if viewModel.isHistoryPresetMenuOpen, let anchor {
-                        let rect = proxy[anchor]
-                        HistoryPresetDropdown(
-                            presets: Self.historyCountPresets,
-                            selectedValue: coordinator.settings.maxHistoryCount,
-                            width: rect.width
-                        ) { preset in
-                            if isMaxHistoryFocused {
-                                suppressNextHistoryCommit = true
-                                isMaxHistoryFocused = false
-                            }
-                            applyMaxHistoryCount(preset)
-                            setPresetDropdownOpen(false)
-                        }
-                        .offset(x: rect.minX, y: rect.maxY + 5)
-                        .transition(dropdownTransition)
-                    }
-                }
-                .animation(
-                    reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.86),
-                    value: viewModel.isHistoryPresetMenuOpen
-                )
-            }
-        }
-        .onChange(of: coordinator.settings.clipboardReturnAction) { _, _ in
-            onLayoutNeedsUpdate()
-        }
-        .onChange(of: coordinator.settings.clipboardPanelSize != nil) { _, _ in
-            onLayoutNeedsUpdate()
-        }
-        .onChange(of: coordinator.settings.hasCustomHotKeyBindings) { _, _ in
-            onLayoutNeedsUpdate()
-        }
-        .onChange(of: viewModel.conflictNotice) { _, _ in
-            onLayoutNeedsUpdate()
-        }
         .onChange(of: coordinator.store.revision) { _, _ in
             viewModel.refreshDiskUsage(store: coordinator.store, debounce: true)
         }
-        .onAppear {
-            maxHistoryInput = "\(coordinator.settings.maxHistoryCount)"
+        .onChange(of: coordinator.clipboardDeletionToken) { _, _ in
+            // A clear keeps its images on disk until the undo period ends.
+            viewModel.refreshDiskUsage(store: coordinator.store, debounce: true)
         }
-        .onChange(of: coordinator.settings.maxHistoryCount) { _, newValue in
-            if !isMaxHistoryFocused {
-                maxHistoryInput = "\(newValue)"
-            }
-        }
-        .onDisappear {
-            viewModel.isHistoryPresetMenuOpen = false
-            if isMaxHistoryFocused {
-                commitMaxHistoryInput()
-            }
-        }
-        .alert("清空未置顶记录？", isPresented: $showClearConfirmation) {
+        .alert("清空 \(confirmedItems.count) 条未置顶记录？", isPresented: $showClearConfirmation) {
             Button("清空", role: .destructive) {
-                coordinator.clearUnpinnedClipboardItems()
-                viewModel.refreshDiskUsage(store: coordinator.store)
+                coordinator.clearUnpinnedClipboardItems(among: confirmedItems)
+                confirmedItems = []
             }
+            Button("取消", role: .cancel) { confirmedItems = [] }
+        }
+        .alert("恢复全部默认快捷键？", isPresented: $showResetConfirmation) {
+            Button("恢复默认") { viewModel.resetAllHotKeys(coordinator: coordinator) }
             Button("取消", role: .cancel) {}
         }
     }
 
-    private var dropdownTransition: AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-        return .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.96, anchor: .top))
-                .combined(with: .offset(y: -4)),
-            removal: .opacity
-                .combined(with: .scale(scale: 0.97, anchor: .top))
-                .combined(with: .offset(y: -2))
-        )
-    }
-
     // MARK: - General
 
+    @ViewBuilder
     private var generalTab: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            SettingsCard {
-                SettingsRow("开机启动", symbol: "power") {
-                    Toggle("", isOn: Binding(
-                        get: { viewModel.launchAtLogin },
-                        set: { enabled in
-                            _ = LaunchAtLoginManager.setEnabled(enabled)
-                            viewModel.launchAtLogin = LaunchAtLoginManager.isEnabled
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(!LaunchAtLoginManager.isAvailable)
+        @Bindable var settings = coordinator.settings
+        SettingsGroup {
+            SettingsRow {
+                SettingsToggle(title: "登录时启动", isOn: Binding(
+                    get: { viewModel.launchAtLogin },
+                    set: { enabled in
+                        launchFailed = !LaunchAtLoginManager.setEnabled(enabled)
+                        viewModel.launchAtLogin = LaunchAtLoginManager.isEnabled
+                    }
+                ))
+                .disabled(!LaunchAtLoginManager.isAvailable)
+                .alert("无法更改登录启动项", isPresented: $launchFailed) {
+                    Button("打开登录项设置") { LaunchAtLoginManager.openSettings() }
+                    Button("取消", role: .cancel) {}
                 }
             }
+        }
 
-            SettingsCard(title: "剪贴板") {
-                SettingsRow("回车操作", symbol: "return") {
-                    SettingsSegmentedControl(
-                        options: ClipboardReturnAction.allCases,
-                        selection: Binding(
-                            get: { coordinator.settings.clipboardReturnAction },
-                            set: { coordinator.settings.clipboardReturnAction = $0 }
-                        ),
-                        label: \.title
-                    )
-                    .frame(width: 172)
-                }
-
-                if coordinator.settings.clipboardReturnAction == .paste && !viewModel.permissions.accessibility {
-                    SettingsDivider(inset: 42)
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.orange)
-                        Text("需辅助功能权限")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        SettingsCompactButton("前往授权", systemImage: "arrow.up.forward", kind: .standard) {
-                            PermissionsManager.requestAccessibilityPrompt()
-                            PermissionsManager.openAccessibilitySettings()
-                        }
-                    }
-                    .padding(.leading, 42)
-                    .padding(.trailing, 14)
-                    .padding(.vertical, 8)
-                    .background(Color.orange.opacity(colorScheme == .dark ? 0.07 : 0.045))
-                }
-
-                SettingsDivider(inset: 42)
-
-                SettingsRow("弹出位置", symbol: "macwindow") {
-                    SettingsSegmentedControl(
-                        options: ClipboardPanelPlacement.allCases,
-                        selection: Binding(
-                            get: { coordinator.settings.clipboardPanelPlacement },
-                            set: { coordinator.settings.clipboardPanelPlacement = $0 }
-                        ),
-                        label: \.title
-                    )
-                    .frame(width: 172)
-                }
-
-                SettingsDivider(inset: 42)
-
-                SettingsRow("保留上限", symbol: "square.stack") {
-                    historyLimitControl
-                }
-
-                SettingsDivider(inset: 42)
-
-                SettingsRow("图片识别", symbol: "text.viewfinder") {
-                    SettingsSegmentedControl(
-                        options: ClipboardImageOCRMode.allCases,
-                        selection: Binding(
-                            get: { coordinator.settings.clipboardImageOCRMode },
-                            set: { coordinator.setClipboardImageOCRMode($0) }
-                        ),
-                        label: \.title
-                    )
-                    .frame(width: 172)
-                }
-
-                SettingsDivider(inset: 42)
-
-                SettingsRow("忽略敏感内容", symbol: "eye.slash") {
-                    Toggle("", isOn: Binding(
-                        get: { coordinator.settings.ignoreConcealedPasteboard },
-                        set: { coordinator.settings.ignoreConcealedPasteboard = $0 }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
-
-                if let panelSize = coordinator.settings.clipboardPanelSize {
-                    SettingsDivider(inset: 42)
-                    SettingsRow("面板尺寸", symbol: "aspectratio") {
+        SettingsGroup(title: "剪贴板面板") {
+            SettingsRow(height: 54) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("默认操作")
+                    if settings.clipboardReturnAction == .paste && !coordinator.permissions.accessibility {
                         HStack(spacing: 8) {
-                            SettingsMetaBadge("\(Int(panelSize.width)) × \(Int(panelSize.height))")
-                            SettingsCompactButton("重置", systemImage: "arrow.uturn.backward") {
-                                coordinator.settings.clipboardPanelSize = nil
+                            Text("当前仅复制").foregroundStyle(.secondary)
+                            Button(action: authorizePaste) {
+                                HStack(spacing: 2) {
+                                    Text("授权辅助功能")
+                                    Image(systemName: "arrow.up.right").imageScale(.small)
+                                }
                             }
+                            .buttonStyle(.link)
                         }
+                        .font(.callout)
                     }
                 }
+                Spacer()
+                Picker("默认操作", selection: $settings.clipboardReturnAction) {
+                    ForEach(ClipboardReturnAction.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 172, alignment: .trailing)
             }
-
-            SettingsCard(title: "存储") {
-                SettingsRow("历史数据", symbol: "internaldrive") {
-                    HStack(spacing: 7) {
-                        SettingsMetaBadge(storageSummary)
-
-                        SettingsCompactButton("打开", systemImage: "folder") {
-                            NSWorkspace.shared.open(coordinator.store.storageDirectoryURL)
-                        }
-
-                        SettingsCompactButton(
-                            "清空",
-                            systemImage: "trash",
-                            kind: .destructiveOnHover,
-                            isDisabled: unpinnedCount == 0
-                        ) {
-                            showClearConfirmation = true
-                        }
-                    }
+            Divider()
+            SettingsRow {
+                Text("弹出位置")
+                Spacer()
+                Picker("弹出位置", selection: $settings.clipboardPanelPlacement) {
+                    ForEach(ClipboardPanelPlacement.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 172, alignment: .trailing)
+            }
+            Divider()
+            SettingsRow {
+                Text("面板大小")
+                Spacer()
+                if let size = settings.clipboardPanelSize {
+                    Text("\(Int(size.width)) × \(Int(size.height))")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Button("恢复默认") { settings.clipboardPanelSize = nil }
+                } else {
+                    Text("自动").foregroundStyle(.secondary)
                 }
             }
         }
-    }
 
-    private var historyLimitControl: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 0) {
-                TextField("", text: $maxHistoryInput)
-                    .labelsHidden()
-                    .textFieldStyle(.plain)
-                    .multilineTextAlignment(.trailing)
-                    .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                    .padding(.horizontal, 8)
-                    .frame(width: 74, height: 26)
-                    .focused($isMaxHistoryFocused)
-                    .onChange(of: maxHistoryInput) { _, newValue in
-                        let digitsOnly = String(newValue.filter(\.isASCII).filter(\.isNumber).prefix(5))
-                        if digitsOnly != newValue {
-                            maxHistoryInput = digitsOnly
-                        }
-                    }
-                    .onSubmit {
-                        commitMaxHistoryInput()
-                        if isMaxHistoryFocused {
-                            suppressNextHistoryCommit = true
-                            isMaxHistoryFocused = false
-                        }
-                    }
-                    .onExitCommand {
-                        maxHistoryInput = "\(coordinator.settings.maxHistoryCount)"
-                        if isMaxHistoryFocused {
-                            suppressNextHistoryCommit = true
-                            isMaxHistoryFocused = false
-                        }
-                    }
-                    .onChange(of: isMaxHistoryFocused) { wasFocused, isFocused in
-                        if isFocused && viewModel.isHistoryPresetMenuOpen {
-                            setPresetDropdownOpen(false)
-                        }
-                        guard wasFocused && !isFocused else { return }
-                        if suppressNextHistoryCommit {
-                            suppressNextHistoryCommit = false
-                        } else {
-                            commitMaxHistoryInput()
-                        }
-                    }
-
-                Rectangle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.09))
-                    .frame(width: 0.5, height: 15)
-
-                Button {
-                    if isMaxHistoryFocused {
-                        commitMaxHistoryInput()
-                        suppressNextHistoryCommit = true
-                        isMaxHistoryFocused = false
-                    }
-                    setPresetDropdownOpen(!viewModel.isHistoryPresetMenuOpen)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(
-                            viewModel.isHistoryPresetMenuOpen || isPresetButtonHovered ? .primary : .secondary
-                        )
-                        .rotationEffect(.degrees(viewModel.isHistoryPresetMenuOpen ? 180 : 0))
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82),
-                            value: viewModel.isHistoryPresetMenuOpen
-                        )
-                        .frame(width: 26, height: 26)
-                        .background(
-                            viewModel.isHistoryPresetMenuOpen || isPresetButtonHovered
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                : Color.clear
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        isPresetButtonHovered = hovering
-                    }
-                }
-                .accessibilityLabel("预设上限")
+        SettingsGroup(title: "历史记录") {
+            SettingsRow {
+                SettingsToggle(title: "自动识别新图片", isOn: Binding(
+                    get: { settings.clipboardImageOCRMode == .automaticBackground },
+                    set: { coordinator.setClipboardImageOCRMode($0 ? .automaticBackground : .manual) }
+                ))
             }
-            .background(
-                colorScheme == .dark
-                    ? Color.white.opacity(0.055)
-                    : Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(
-                        isComboActive
-                            ? Color.accentColor.opacity(0.85)
-                            : Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.13),
-                        lineWidth: isComboActive ? 1.2 : 0.75
-                    )
-            )
-            .shadow(
-                color: isComboActive ? Color.accentColor.opacity(0.18) : .clear,
-                radius: isComboActive ? 3 : 0
-            )
-            .animation(.easeOut(duration: 0.14), value: isComboActive)
-            .anchorPreference(key: HistoryComboAnchorKey.self, value: .bounds) { $0 }
-
-            Text("条")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+            Divider()
+            SettingsRow {
+                SettingsToggle(title: "跳过应用标记的敏感内容", isOn: $settings.ignoreConcealedPasteboard)
+                    .help("也会跳过标记为临时或自动生成的内容")
+            }
+            Divider()
+            SettingsRow {
+                Text("未置顶记录上限")
+                Spacer()
+                HistoryLimitControl(settings: settings, store: coordinator.store)
+            }
+            Divider()
+            storageRow
         }
     }
 
-    private var isComboActive: Bool {
-        isMaxHistoryFocused || viewModel.isHistoryPresetMenuOpen
+    private var storageRow: some View {
+        let pinned = coordinator.store.pinnedCount
+        let unpinned = coordinator.store.items.count - pinned
+        let canUndo = coordinator.pendingDeletion?.isClear == true
+        return SettingsRow(height: 58) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("未置顶 \(unpinned) 条 · 置顶 \(pinned) 条")
+                Text(viewModel.diskUsageBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+            Spacer()
+            Button {
+                NSWorkspace.shared.open(coordinator.store.storageDirectoryURL)
+            } label: {
+                Label("在访达中显示", systemImage: "folder")
+            }
+            .labelStyle(.iconOnly)
+            .help("在访达中显示")
+            Button(canUndo ? "撤销清空" : "清空未置顶…") {
+                if canUndo {
+                    coordinator.undoLastClipboardDeletion()
+                } else {
+                    confirmedItems = Set(coordinator.store.items.lazy.filter { !$0.isPinned }.map(\.id))
+                    showClearConfirmation = true
+                }
+            }
+            .disabled(coordinator.pendingRemovalCount > 0 || (!canUndo && unpinned == 0))
+        }
     }
 
-    // MARK: - HotKeys
+    // MARK: - Shortcuts
 
     private var hotKeysTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SettingsCard(title: "全局快捷键") {
-                ForEach(Array(HotKeyAction.allCases.enumerated()), id: \.element.id) { index, action in
-                    if index > 0 {
-                        SettingsDivider(inset: 42)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 10) {
-                            SettingsRowIcon(symbol: action.symbolName)
+        VStack(spacing: 6) {
+            HStack {
+                Text("全局快捷键").settingsHeading()
+                Spacer()
+                Button("全部恢复默认") {
+                    viewModel.cancelRecording(coordinator: coordinator)
+                    showResetConfirmation = true
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+                .disabled(!coordinator.settings.hasCustomHotKeyBindings)
+            }
+            .padding(.horizontal, 4)
 
-                            Text(action.title)
-                                .font(.system(size: 13))
-                                .foregroundStyle(.primary)
-
-                            Spacer(minLength: 12)
-
-                            HotKeyRecorderControl(
-                                binding: coordinator.settings.binding(for: action),
-                                isRecording: viewModel.recordingAction == action,
-                                isCustom: coordinator.settings.isCustomBinding(for: action),
-                                isRegistrationFailed: coordinator.hotKeyManager.failedActions.contains(action),
-                                onToggleRecording: {
-                                    viewModel.beginRecording(action: action, coordinator: coordinator)
-                                },
-                                onRecord: { binding in
-                                    viewModel.commitRecording(binding, for: action, coordinator: coordinator)
-                                },
-                                onClear: {
-                                    viewModel.clearHotKey(for: action, coordinator: coordinator)
-                                },
-                                onReset: {
-                                    viewModel.resetHotKey(for: action, coordinator: coordinator)
-                                },
-                                onCancel: {
-                                    viewModel.cancelRecording(coordinator: coordinator)
-                                }
-                            )
-                        }
-
-                        if let notice = viewModel.conflictNotice, notice.action == action {
-                            HStack(spacing: 5) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 10.5))
-                                Text(notice.message)
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                            .foregroundStyle(.orange)
-                            .padding(.leading, 28)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+            SettingsGroup {
+                ForEach(HotKeyAction.allCases) { action in
+                    if action != HotKeyAction.allCases.first { Divider() }
+                    hotKeyRow(action)
                 }
             }
+        }
+    }
 
-            if coordinator.settings.hasCustomHotKeyBindings {
-                HStack {
-                    Spacer()
-                    SettingsCompactButton("恢复默认", systemImage: "arrow.uturn.backward") {
-                        viewModel.resetAllHotKeys(coordinator: coordinator)
-                    }
+    private func hotKeyRow(_ action: HotKeyAction) -> some View {
+        let isRecording = viewModel.recordingAction == action
+        let failed = coordinator.hotKeyManager.failedActions.contains(action)
+        let notice = viewModel.conflictNotice
+        let error = notice?.action == action ? notice?.message : (failed && !isRecording ? "快捷键不可用" : nil)
+        return SettingsRow(height: 54) {
+            Image(systemName: action.symbolName)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.title)
+                if let error {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
                 }
             }
+            Spacer()
+            HotKeyRecorderControl(
+                action: action,
+                binding: coordinator.settings.binding(for: action),
+                isRecording: isRecording,
+                isCustom: coordinator.settings.isCustomBinding(for: action),
+                hasError: error != nil,
+                modifiers: isRecording ? viewModel.liveModifiers : [],
+                onToggleRecording: { viewModel.beginRecording(action: action, coordinator: coordinator) },
+                onClear: { viewModel.clearHotKey(for: action, coordinator: coordinator) },
+                onReset: { viewModel.resetHotKey(for: action, coordinator: coordinator) }
+            )
         }
     }
 
     // MARK: - Permissions
 
     private var permissionsTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SettingsCard(title: "系统权限") {
-                permissionRow(
-                    title: "屏幕录制",
-                    symbol: "display",
-                    granted: viewModel.permissions.screenRecording,
-                    prominent: true
-                ) {
-                    PermissionsManager.requestScreenRecording()
+        SettingsGroup {
+            permissionRow("截屏", permission: "屏幕录制", symbol: "viewfinder",
+                          granted: coordinator.permissions.screenRecording) {
+                PermissionsManager.requestScreenRecording()
+                coordinator.refreshPermissions()
+                if !coordinator.permissions.screenRecording {
                     PermissionsManager.openScreenRecordingSettings()
                 }
-
-                SettingsDivider(inset: 42)
-
-                permissionRow(
-                    title: "辅助功能",
-                    symbol: "hand.raised",
-                    granted: viewModel.permissions.accessibility,
-                    prominent: false
-                ) {
-                    PermissionsManager.requestAccessibilityPrompt()
-                    PermissionsManager.openAccessibilitySettings()
-                }
             }
+            Divider()
+            permissionRow("直接粘贴", permission: "辅助功能", symbol: "doc.on.clipboard",
+                          granted: coordinator.permissions.accessibility, action: authorizePaste)
         }
+    }
+
+    private func authorizePaste() {
+        PermissionsManager.requestAccessibilityPrompt()
+        PermissionsManager.openAccessibilitySettings()
     }
 
     private func permissionRow(
-        title: String,
-        symbol: String,
-        granted: Bool,
-        prominent: Bool,
+        _ feature: String, permission: String, symbol: String, granted: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 10) {
-            SettingsRowIcon(symbol: symbol)
-
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary)
-
+        SettingsRow(height: 60) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .frame(width: 23)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(feature)
+                Text(permission).font(.callout).foregroundStyle(.secondary)
+            }
             Spacer()
-
             if granted {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 6.5, height: 6.5)
-                    Text("已授权")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                    Text("已授权").foregroundStyle(.secondary)
                 }
-                .padding(.trailing, 2)
+                .font(.callout)
+                .accessibilityElement(children: .combine)
             } else {
-                SettingsCompactButton(
-                    "前往授权",
-                    systemImage: "arrow.up.forward",
-                    kind: prominent ? .prominent : .standard,
-                    action: action
-                )
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-    }
-
-    // MARK: - Helpers
-
-    private func setPresetDropdownOpen(_ open: Bool) {
-        if reduceMotion {
-            viewModel.isHistoryPresetMenuOpen = open
-        } else {
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                viewModel.isHistoryPresetMenuOpen = open
+                Button(action: action) {
+                    HStack(spacing: 4) {
+                        Text("前往授权")
+                        Image(systemName: "arrow.up.right").imageScale(.small)
+                    }
+                }
+                .accessibilityLabel("授权\(permission)")
             }
         }
     }
-
-    private func commitMaxHistoryInput() {
-        guard let parsed = Int(maxHistoryInput) else {
-            maxHistoryInput = "\(coordinator.settings.maxHistoryCount)"
-            return
-        }
-        applyMaxHistoryCount(parsed)
-    }
-
-    private func applyMaxHistoryCount(_ rawValue: Int) {
-        let clamped = AppSettings.clampMaxHistoryCount(rawValue)
-        maxHistoryInput = "\(clamped)"
-        guard clamped != coordinator.settings.maxHistoryCount else { return }
-        coordinator.settings.maxHistoryCount = clamped
-        coordinator.store.updateMaxItems(clamped)
-        viewModel.refreshDiskUsage(store: coordinator.store)
-    }
-
-    private var unpinnedCount: Int {
-        coordinator.store.items.reduce(into: 0) { count, item in
-            if !item.isPinned { count += 1 }
-        }
-    }
-
-    private var storageSummary: String {
-        let count = coordinator.store.items.count
-        let formattedSize = ByteCountFormatter.string(
-            fromByteCount: viewModel.diskUsageBytes,
-            countStyle: .file
-        )
-        return "\(count) 条 · \(formattedSize)"
-    }
 }
 
-// MARK: - Preset Dropdown Anchor & Menu
+// MARK: - History retention
 
-private struct HistoryComboAnchorKey: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
-    }
-}
+private struct HistoryLimitControl: View {
+    let settings: AppSettings
+    let store: ClipboardStore
 
-private struct HistoryPresetDropdown: View {
-    let presets: [Int]
-    let selectedValue: Int
-    let width: CGFloat
-    let onSelect: (Int) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var hoveredPreset: Int?
+    private static let presets = [100, 300, 500, 1_000, 2_000]
+    @State private var showEditor = false
+    @State private var draft = ""
+    @State private var removalCount = 0
+    @State private var invalid = false
+    @State private var applying = false
+    @FocusState private var inputFocused: Bool
 
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach(presets, id: \.self) { preset in
-                let isSelected = preset == selectedValue
-                let isHovered = hoveredPreset == preset
-
+        Menu {
+            ForEach(Self.presets, id: \.self) { preset in
                 Button {
-                    onSelect(preset)
+                    propose(preset)
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.accentColor : .clear)
-                            .frame(width: 12, alignment: .leading)
-
-                        Spacer(minLength: 4)
-
-                        Text("\(preset)")
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular).monospacedDigit())
-                            .foregroundStyle(isSelected ? .primary : (isHovered ? .primary : Color.primary.opacity(0.84)))
-
-                        Text("条")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(
-                        rowFill(isSelected: isSelected, isHovered: isHovered),
-                        in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    withAnimation(.easeOut(duration: 0.1)) {
-                        hoveredPreset = hovering ? preset : (hoveredPreset == preset ? nil : hoveredPreset)
+                    if preset == settings.maxHistoryCount {
+                        Label("\(preset) 条", systemImage: "checkmark")
+                    } else {
+                        Text("\(preset) 条")
                     }
                 }
             }
+            Divider()
+            Button("自定…") {
+                draft = String(settings.maxHistoryCount)
+                removalCount = 0
+                invalid = false
+                showEditor = true
+            }
+        } label: {
+            Text("\(settings.maxHistoryCount) 条").monospacedDigit()
         }
-        .padding(4)
-        .frame(width: width)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-        .background(menuTint, in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .strokeBorder(menuBorder, lineWidth: 0.6)
-        )
-        .shadow(
-            color: colorScheme == .dark
-                ? Color.black.opacity(0.45)
-                : Color.black.opacity(0.14),
-            radius: colorScheme == .dark ? 14 : 10,
-            x: 0,
-            y: 5
-        )
+        .frame(width: 108, alignment: .trailing)
+        .accessibilityLabel("未置顶记录上限")
+        .accessibilityValue("\(settings.maxHistoryCount) 条")
+        .disabled(applying || store.revision < 0)
+        .sheet(isPresented: $showEditor) {
+            editor
+        }
     }
 
-    private func rowFill(isSelected: Bool, isHovered: Bool) -> Color {
-        if isHovered {
-            return colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.06)
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if removalCount > 0 {
+                Text("将上限改为 \(draft) 条？").font(.headline)
+                Text("将删除最早的 \(removalCount) 条未置顶记录。")
+            } else {
+                Text("未置顶记录上限").font(.headline)
+                HStack {
+                    TextField("记录上限", text: $draft)
+                        .labelsHidden()
+                        .focused($inputFocused)
+                        .onSubmit { submitDraft() }
+                        .onChange(of: draft) { _, _ in invalid = false }
+                        .disabled(applying)
+                    Text("条")
+                }
+                if invalid {
+                    Text("请输入 10 到 10,000 之间的整数").foregroundStyle(.red).font(.callout)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("取消") { showEditor = false }
+                    .keyboardShortcut(.cancelAction)
+                if removalCount > 0 {
+                    Button("删除并更改", role: .destructive) { submitDraft() }
+                } else {
+                    Button("确定") { submitDraft() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .disabled(applying)
         }
-        if isSelected {
-            return colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.035)
-        }
-        return .clear
+        .padding(20)
+        .frame(width: 324)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { inputFocused = removalCount == 0 }
+        .interactiveDismissDisabled(applying)
     }
 
-    private var menuTint: Color {
-        colorScheme == .dark
-            ? Color(white: 0.14, opacity: 0.65)
-            : Color.white.opacity(0.82)
+    private func submitDraft() {
+        guard let value = Int(draft.trimmingCharacters(in: .whitespacesAndNewlines)),
+              AppSettings.maxHistoryCountRange.contains(value) else {
+            invalid = true
+            inputFocused = true
+            return
+        }
+        propose(value, confirmed: removalCount)
     }
 
-    private var menuBorder: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.14)
-            : Color.black.opacity(0.10)
+    private func propose(_ limit: Int, confirmed: Int = 0) {
+        guard !applying else { return }
+        guard limit != settings.maxHistoryCount else {
+            showEditor = false
+            return
+        }
+        applying = true
+        Task { @MainActor in
+            defer { applying = false }
+            switch await store.applyHistoryLimit(limit, confirmedRemovalCount: confirmed) {
+            case .invalid:
+                invalid = true
+            case .needsConfirmation(let count):
+                draft = String(limit)
+                removalCount = count
+                showEditor = true
+            case .applied:
+                settings.maxHistoryCount = limit
+                showEditor = false
+            }
+        }
     }
 }
 
-// MARK: - Design System Primitives
+// MARK: - Shared layout
 
-private struct SettingsCard<Content: View>: View {
+private struct SettingsGroup<Content: View>: View {
     var title: String? = nil
     @ViewBuilder let content: () -> Content
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             if let title {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 6)
+                Text(title).settingsHeading().padding(.leading, 4)
             }
-
-            VStack(spacing: 0) {
-                content()
-            }
-            .background(cardFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(borderGradient, lineWidth: 0.6)
-            )
-            .shadow(
-                color: colorScheme == .dark
-                    ? Color.black.opacity(0.22)
-                    : Color.black.opacity(0.04),
-                radius: colorScheme == .dark ? 5 : 2.5,
-                x: 0,
-                y: colorScheme == .dark ? 2 : 1
-            )
+            VStack(spacing: 0, content: content)
+                .padding(.horizontal, 14)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.separator, lineWidth: 0.5))
+                .controlSize(.regular)
         }
-    }
-
-    private var cardFill: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.05)
-            : Color.white.opacity(0.84)
-    }
-
-    private var borderGradient: LinearGradient {
-        if colorScheme == .dark {
-            return LinearGradient(
-                colors: [Color.white.opacity(0.12), Color.white.opacity(0.055)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        return LinearGradient(
-            colors: [Color.black.opacity(0.055), Color.black.opacity(0.085)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
     }
 }
 
-private struct SettingsRow<Control: View>: View {
+private struct SettingsToggle: View {
     let title: String
-    let symbol: String
-    @ViewBuilder let control: () -> Control
-
-    init(_ title: String, symbol: String, @ViewBuilder control: @escaping () -> Control) {
-        self.title = title
-        self.symbol = symbol
-        self.control = control
-    }
+    @Binding var isOn: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            SettingsRowIcon(symbol: symbol)
-
-            Text(title)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary)
-
-            Spacer(minLength: 12)
-
-            control()
+        Toggle(isOn: $isOn) {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(minHeight: 26)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9.5)
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 }
 
-private struct SettingsRowIcon: View {
-    let symbol: String
-    @Environment(\.colorScheme) private var colorScheme
+private struct SettingsRow<Content: View>: View {
+    var height: CGFloat = 43
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 13, weight: .regular))
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.55) : Color.black.opacity(0.48))
-            .frame(width: 18, height: 18, alignment: .center)
+        HStack(spacing: 9, content: content)
+            .font(.body)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
     }
 }
 
-private struct SettingsDivider: View {
-    var inset: CGFloat = 14
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(colorScheme == .dark ? 0.085 : 0.065))
-            .frame(height: 0.5)
-            .padding(.leading, inset)
-    }
-}
-
-private struct SettingsMetaBadge: View {
-    let text: String
-    @Environment(\.colorScheme) private var colorScheme
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+private extension Text {
+    func settingsHeading() -> some View {
+        self.font(.callout.weight(.medium))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.045),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-    }
-}
-
-private enum SettingsCompactButtonKind {
-    case standard
-    case prominent
-    case destructiveOnHover
-}
-
-private struct SettingsCompactButton: View {
-    let title: String
-    var systemImage: String? = nil
-    var kind: SettingsCompactButtonKind = .standard
-    var isDisabled: Bool = false
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    init(
-        _ title: String,
-        systemImage: String? = nil,
-        kind: SettingsCompactButtonKind = .standard,
-        isDisabled: Bool = false,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.kind = kind
-        self.isDisabled = isDisabled
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 10, weight: .medium))
-                }
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(backgroundColor, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: 0.5)
-            )
-            .opacity(isDisabled ? 0.42 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.12)) {
-                isHovered = hovering
-            }
-        }
-    }
-
-    private var foregroundColor: Color {
-        switch kind {
-        case .standard:
-            return isHovered ? .primary : Color.primary.opacity(0.84)
-        case .prominent:
-            return .white
-        case .destructiveOnHover:
-            return isHovered ? Color.red : Color.primary.opacity(0.84)
-        }
-    }
-
-    private var backgroundColor: Color {
-        switch kind {
-        case .standard:
-            if isHovered {
-                return colorScheme == .dark ? Color.white.opacity(0.13) : Color.black.opacity(0.08)
-            }
-            return colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)
-        case .prominent:
-            return isHovered ? Color.accentColor.opacity(0.92) : Color.accentColor
-        case .destructiveOnHover:
-            if isHovered {
-                return Color.red.opacity(colorScheme == .dark ? 0.16 : 0.10)
-            }
-            return colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)
-        }
-    }
-
-    private var borderColor: Color {
-        switch kind {
-        case .standard:
-            return colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)
-        case .prominent:
-            return Color.white.opacity(0.18)
-        case .destructiveOnHover:
-            if isHovered {
-                return Color.red.opacity(0.28)
-            }
-            return colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)
-        }
-    }
-}
-
-private struct SettingsSegmentedControl<Option: Identifiable & Hashable>: View {
-    let options: [Option]
-    @Binding var selection: Option
-    let label: (Option) -> String
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var thumbNamespace
-    @State private var hoveredOption: Option?
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options) { option in
-                let isSelected = option == selection
-                let isHovered = hoveredOption == option
-
-                Button {
-                    if selection != option {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
-                            selection = option
-                        }
-                    }
-                } label: {
-                    Text(label(option))
-                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(isSelected ? .primary : (isHovered ? Color.primary.opacity(0.82) : .secondary))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                    .fill(thumbFill)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                            .strokeBorder(thumbBorder, lineWidth: 0.5)
-                                    )
-                                    .shadow(
-                                        color: colorScheme == .dark
-                                            ? Color.black.opacity(0.28)
-                                            : Color.black.opacity(0.08),
-                                        radius: 1.5,
-                                        x: 0,
-                                        y: 0.5
-                                    )
-                                    .matchedGeometryEffect(
-                                        id: "SettingsSegmentThumb",
-                                        in: thumbNamespace,
-                                        isSource: !reduceMotion
-                                    )
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    hoveredOption = hovering ? option : (hoveredOption == option ? nil : hoveredOption)
-                }
-            }
-        }
-        .padding(2)
-        .frame(height: 26)
-        .background(trackFill, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .strokeBorder(trackBorder, lineWidth: 0.5)
-        )
-    }
-
-    private var trackFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.055)
-    }
-
-    private var trackBorder: Color {
-        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
-    }
-
-    private var thumbFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.16) : Color.white
-    }
-
-    private var thumbBorder: Color {
-        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.06)
+            .accessibilityAddTraits(.isHeader)
     }
 }

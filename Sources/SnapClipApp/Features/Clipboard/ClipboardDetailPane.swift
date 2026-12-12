@@ -2,79 +2,159 @@ import AppKit
 import SnapClipCore
 import SwiftUI
 
-struct ClipboardDetailPane: View {
-    private static let previewTextCharacterLimit = 16_000
+/// Keep a truncated display string separate from the complete payload used for actions.
+struct ClipboardTextPreview: Sendable {
+    struct Key: Equatable, Sendable {
+        let itemID: UUID
+        var countLines = false
+        var ocrRevision: Int?
+        var expanded = false
+        var query = ""
+    }
 
+    let key: Key
+    let fullText: String?
+    let excerpt: String?
+    let lines: Int?
+    let linkURL: URL?
+
+    var visibleText: String? { excerpt ?? fullText }
+
+    // SwiftUI lays out the entire selectable text, including off-screen lines.
+    // Bound the initial layout for dense code and OCR even within the DB preview.
+    nonisolated private static func displayPrefix(_ text: String) -> Substring {
+        var lines = 1
+        return text.prefix(4096).prefix { character in
+            if character.isNewline { lines += 1 }
+            return lines <= 128
+        }
+    }
+
+    nonisolated static func load(_ item: ClipboardItem, key: Key, store: ClipboardStore) async -> Self? {
+        guard !Task.isCancelled else { return nil }
+        let text: String?
+        if key.expanded {
+            text = item.kind == .image ? await store.loadOCRText(for: item) : await store.loadText(for: item)
+        } else {
+            guard let preview = await store.loadPreview(for: item) else {
+                guard !Task.isCancelled else { return nil }
+                return Self(key: key, fullText: nil, excerpt: nil, lines: nil, linkURL: nil)
+            }
+            guard !Task.isCancelled else { return nil }
+            let prefix = item.kind == .link ? preview.text[...] : displayPrefix(preview.text)
+            if preview.truncated || prefix.endIndex < preview.text.endIndex {
+                var excerpt = String(prefix)
+                // Fetch only the matching context, preserving indentation and line breaks.
+                if !key.query.isEmpty, ClipboardSearchHighlighter.matchRanges(of: key.query, in: excerpt).isEmpty,
+                   let snippet = await store.loadMatchSnippet(
+                       for: item, query: key.query, maxLength: 1000, leadingContext: 100, preserveFormatting: true
+                   ) {
+                    excerpt = snippet.text
+                }
+                return Self(key: key, fullText: nil, excerpt: excerpt, lines: nil, linkURL: nil)
+            }
+            text = preview.text
+        }
+        guard !Task.isCancelled else { return nil }
+        var lines: Int?
+        var linkURL: URL?
+        if let text {
+            if key.countLines {
+                var count = 1
+                for byte in text.utf8 where byte == 0x0A {
+                    count += 1
+                }
+                lines = count
+            }
+            if item.kind == .link {
+                linkURL = ClipboardDetailPane.openableURL(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+        return Self(key: key, fullText: text, excerpt: nil, lines: lines, linkURL: linkURL)
+    }
+}
+
+struct ClipboardTextPreviewNotice: View {
+    let preview: ClipboardTextPreview?
+    let theme: ClipboardGlassTheme
+    let onExpand: () -> Void
+
+    var body: some View {
+        if preview?.excerpt != nil {
+            MinimalButton(title: "展开全文", style: .secondary, compact: true, theme: theme, action: onExpand)
+        } else if preview?.fullText == nil {
+            Text(preview == nil ? "加载中…" : "无法加载全文")
+                .font(ClipboardType.caption())
+                .foregroundStyle(theme.secondaryText)
+        }
+    }
+}
+
+struct ClipboardDetailPane: View {
     let item: ClipboardItem
     let trait: ClipboardTextTrait
     let imageURL: URL?
-    let relativeTime: String
+    let query: String
     let coordinator: AppCoordinator
     let theme: ClipboardGlassTheme
     let onOpenQuickLook: () -> Void
-    let onShowToast: (String) -> Void
+    let onShowToast: @MainActor (String) -> Void
+    let onDelete: () -> Void
 
-    @State private var showFullText = false
-    @State private var headerAppIcon: NSImage?
-    @State private var headerAppIconBundleID: String?
-    @State private var cachedCodeLineCount: (itemID: UUID, lines: Int)?
+    @Environment(ClipboardPanelState.self) private var panelState
+    @State private var loadedPreview: ClipboardTextPreview?
+    @State private var expandedSelection: Selection?
+
+    private struct Selection: Hashable {
+        let item: UUID
+        let query: String
+    }
+
+    private var selection: Selection { Selection(item: item.id, query: query) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             metadataHeader
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch item.kind {
-                    case .image:
-                        imageDetailContent
-                    case .link:
-                        linkDetailContent
-                    case .text:
-                        textVariantDetailContent
+            GeometryReader { bounds in
+                ScrollViewReader { proxy in
+                    ScrollView(trait == .code ? [.horizontal, .vertical] : .vertical) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            switch item.kind {
+                            case .image:
+                                imageDetailContent(availableHeight: bounds.size.height)
+                            case .text, .link:
+                                textDetailContent(availableWidth: bounds.size.width)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 18)
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
+                        .frame(minWidth: bounds.size.width, minHeight: bounds.size.height, alignment: .topLeading)
+                        .coordinateSpace(name: DetailMatchAnchor.content)
+                    }
+                    .onPreferenceChange(DetailMatchPosition.self) { point in
+                        if point != nil { proxy.scrollTo(DetailMatchAnchor.first, anchor: .center) }
+                    }
+                    .id(selection)
+                    .task(id: panelState.isPresented ? previewKey : nil) {
+                        guard !Task.isCancelled else { return }
+                        loadedPreview = nil
+                        guard panelState.isPresented else {
+                            expandedSelection = nil
+                            return
+                        }
+                        let key = previewKey
+                        if item.isTextContentTruncated || item.isOCRTextTruncated || key.countLines {
+                            let result = await ClipboardTextPreview.load(item, key: key, store: coordinator.store)
+                            guard !Task.isCancelled, panelState.isPresented, key == previewKey else { return }
+                            loadedPreview = result
+                        }
                     }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
             }
-            .onChange(of: item.id) { _, _ in
-                showFullText = false
-                cachedCodeLineCount = nil
-            }
-            .task(id: item.sourceAppBundleID) {
-                guard let bundleID = item.sourceAppBundleID, !bundleID.isEmpty else {
-                    headerAppIconBundleID = nil
-                    headerAppIcon = nil
-                    return
-                }
-                if let cached = AppIconProvider.shared.cachedIcon(forBundleID: bundleID) {
-                    headerAppIconBundleID = bundleID
-                    headerAppIcon = cached
-                    return
-                }
-                let loaded = await AppIconProvider.shared.loadIcon(forBundleID: bundleID)
-                if !Task.isCancelled {
-                    headerAppIconBundleID = bundleID
-                    headerAppIcon = loaded
-                }
-            }
-            .task(id: item.id) {
-                guard item.kind == .text, case .code = trait else {
-                    cachedCodeLineCount = nil
-                    return
-                }
-                let text = resolvedText
-                let lines = Self.countLines(in: text)
-                cachedCodeLineCount = (item.id, lines)
-            }
-
-            Rectangle()
-                .fill(theme.hairline)
-                .frame(height: 0.5)
-
-            actionBar
         }
+        .onChange(of: selection) { expandedSelection = nil }
     }
 
     // MARK: - Metadata Header
@@ -101,22 +181,35 @@ struct ClipboardDetailPane: View {
 
             Spacer(minLength: 8)
 
-            if let appIcon = currentHeaderAppIcon {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: 14, height: 14)
+            // Keep the expansion action reachable even when code is scrolled horizontally.
+            if item.isTextContentTruncated || item.isOCRTextTruncated || currentPreview?.excerpt != nil {
+                ClipboardTextPreviewNotice(preview: currentPreview, theme: theme) {
+                    expandedSelection = selection
+                }
+                .fixedSize()
             }
 
-            Text(sourceAndTimeSummary)
-                .font(ClipboardType.caption())
-                .foregroundStyle(theme.tertiaryText)
-                .lineLimit(1)
+            MinimalIconButton(
+                systemImage: item.isPinned ? ClipboardGlyph.pinToTopActive : ClipboardGlyph.pinToTop,
+                accessibilityTitle: item.isPinned ? "取消置顶 (⌘P)" : "置顶 (⌘P)",
+                activeColor: item.isPinned ? theme.pinTint : nil,
+                theme: theme
+            ) {
+                coordinator.store.enqueueTogglePin(id: item.id)
+            }
+            MinimalIconButton(
+                systemImage: "trash",
+                accessibilityTitle: "删除记录",
+                destructiveOnHover: true,
+                theme: theme,
+                action: onDelete
+            )
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 13)
-        .padding(.bottom, 8)
+        .lineLimit(1)
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .padding(.top, 9)
+        .padding(.bottom, 6)
     }
 
     private var headerSymbol: String {
@@ -151,178 +244,145 @@ struct ClipboardDetailPane: View {
             }
             return nil
         case .link:
-            if let text = item.textContent?.trimmingCharacters(in: .whitespacesAndNewlines),
-               let host = URL(string: text)?.host {
-                return host
-            }
             return nil
         case .text:
-            if case .color(let c) = trait {
-                return c.hexString
-            }
-            if case .code = trait {
-                let count = item.fullTextCharacterCount ?? resolvedText.count
-                guard count > 0 else { return nil }
-                let lines: Int
-                if let cached = cachedCodeLineCount, cached.itemID == item.id {
-                    lines = cached.lines
-                } else {
-                    lines = Self.countLines(in: resolvedText)
-                }
-                return "\(lines) 行 · \(count) 字"
-            }
+            if case .color = trait { return nil }
             let count = item.fullTextCharacterCount ?? (item.textContent?.count ?? 0)
             guard count > 0 else { return nil }
+            if let lines = currentPreview?.lines {
+                return "\(lines) 行 · \(count) 字"
+            }
             return "\(count) 字"
         }
     }
 
-    private var currentHeaderAppIcon: NSImage? {
-        guard let bundleID = item.sourceAppBundleID, !bundleID.isEmpty else { return nil }
-        if headerAppIconBundleID == bundleID, let headerAppIcon {
-            return headerAppIcon
-        }
-        return AppIconProvider.shared.cachedIcon(forBundleID: bundleID)
+    private var previewKey: ClipboardTextPreview.Key {
+        // Re-recognition can replace OCR without changing the image ID or the inline prefix.
+        ClipboardTextPreview.Key(
+            itemID: item.id,
+            countLines: item.kind == .text && trait == .code,
+            ocrRevision: item.isOCRTextTruncated ? coordinator.store.revision : nil,
+            expanded: expandedSelection == selection,
+            query: query
+        )
     }
 
-    private static func countLines(in text: String) -> Int {
-        var count = 1
-        for byte in text.utf8 where byte == 0x0A {
-            count += 1
-        }
-        return count
+    private var currentPreview: ClipboardTextPreview? {
+        loadedPreview?.key == previewKey ? loadedPreview : nil
     }
 
-    private var resolvedText: String {
-        coordinator.store.fullTextContent(for: item) ?? ""
-    }
-
-    private var resolvedOCRText: String? {
-        coordinator.store.fullOCRText(for: item)
-    }
-
-    private var sourceAndTimeSummary: String {
-        if let app = item.sourceAppName, !app.isEmpty {
-            return "\(app) · \(relativeTime)"
-        }
-        return relativeTime
+    private var linkURL: URL? {
+        if item.isTextContentTruncated { return currentPreview?.linkURL }
+        guard let text = item.textContent else { return nil }
+        return Self.openableURL(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: - Image Detail
 
     @ViewBuilder
-    private var imageDetailContent: some View {
-        let ocrState = coordinator.inlineOCRState(for: item.id)
+    private func imageDetailContent(availableHeight: CGFloat) -> some View {
+        let state = coordinator.inlineOCRState(for: item.id)
+        let ocr = currentPreview?.visibleText ?? item.ocrText ?? ""
+        let ocrMatch = !ClipboardSearchHighlighter.matchRanges(of: query, in: ocr).isEmpty
+        let matchingCode = item.detectedQRCodes.firstIndex {
+            !ClipboardSearchHighlighter.matchRanges(of: query, in: $0).isEmpty
+        }
 
         if let fileName = item.imageFileName, let imageURL {
+            // Leave room for two OCR lines and the first QR action in a short panel.
+            let reserve: CGFloat = if item.hasOCRText && item.hasQRCodes { 196 }
+                else if item.hasVisionMetadata { 154 }
+                else { 78 }
             ClipboardPreviewImageView(
-                fileName: fileName,
-                imageURL: imageURL,
-                theme: theme,
-                onTapExpand: onOpenQuickLook
+                fileName: fileName, imageURL: imageURL, width: item.imageWidth, height: item.imageHeight,
+                theme: theme, maxHeight: max(90, availableHeight - reserve), onTapExpand: onOpenQuickLook
             )
         }
 
-        if ocrState == .recognizing {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("正在本地识别文字与二维码…")
+        if state == .recognizing {
+            HStack(spacing: 7) {
+                ProgressView().controlSize(.small)
+                Text("识别中…")
                     .font(ClipboardType.callout())
                     .foregroundStyle(theme.secondaryText)
-                Spacer()
             }
-            .clipboardCard(theme)
-        } else if case .failed(let message) = ocrState {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.orange)
-                Text(message)
-                    .font(ClipboardType.caption())
-                    .foregroundStyle(theme.secondaryText)
-                    .lineLimit(2)
-                Spacer()
-                MinimalButton(title: "重新识别", style: .secondary, compact: true, theme: theme) {
-                    coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
+        } else if case .failed(let message) = state {
+            retryRecognition(message)
+        } else if !item.hasVisionMetadata {
+            if state == .empty {
+                retryRecognition("未检测到文字或二维码")
+            } else {
+                MinimalButton(title: "提取文字", systemImage: "text.viewfinder", theme: theme) {
+                    coordinator.recognizeClipboardItemInline(item)
                 }
             }
-            .clipboardCard(theme)
-        } else if ocrState == .empty && !item.hasVisionMetadata {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundStyle(theme.tertiaryText)
-                Text("未检测到文字或二维码")
-                    .font(ClipboardType.caption())
-                    .foregroundStyle(theme.secondaryText)
-                Spacer()
-                MinimalButton(title: "重新识别", style: .secondary, compact: true, theme: theme) {
-                    coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
+        }
+
+        if item.hasOCRText {
+            VStack(alignment: .leading, spacing: 8) {
+                Rectangle().fill(theme.hairline).frame(height: 0.5)
+                HStack(spacing: 6) {
+                    Label("识别文字", systemImage: "text.viewfinder")
+                        .font(ClipboardType.callout(.medium))
+                        .foregroundStyle(theme.secondaryText)
+                    Spacer()
+                    Button {
+                        coordinator.copyRecognizedText(item, onResult: onShowToast)
+                    } label: {
+                        Label("复制文字", systemImage: "doc.on.doc")
+                            .font(ClipboardType.callout(.medium))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    visionOverflowMenu(isRecognizing: state == .recognizing)
                 }
+                DetailText(text: ocr, query: query)
             }
-            .clipboardCard(theme)
         }
 
         if !item.detectedQRCodes.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
+                Rectangle().fill(theme.hairline).frame(height: 0.5)
                 HStack(spacing: 6) {
                     Label("二维码", systemImage: "qrcode")
-                        .font(ClipboardType.caption(.medium))
+                        .font(ClipboardType.callout(.medium))
                         .foregroundStyle(theme.secondaryText)
                     Spacer()
                     if !item.hasOCRText {
-                        visionOverflowMenu(isRecognizing: ocrState == .recognizing)
+                        visionOverflowMenu(isRecognizing: state == .recognizing)
                     }
                 }
-                ForEach(item.detectedQRCodes, id: \.self) { code in
+                ForEach(item.detectedQRCodes.indices, id: \.self) { index in
+                    let code = item.detectedQRCodes[index]
                     HStack(alignment: .center, spacing: 6) {
-                        Text(code)
-                            .font(ClipboardType.mono(ClipboardType.calloutSize))
-                            .foregroundStyle(.primary.opacity(0.92))
-                            .textSelection(.enabled)
+                        DetailText(text: code, query: query, anchor: !ocrMatch && index == matchingCode)
                             .frame(maxWidth: .infinity, alignment: .leading)
-
                         if let url = Self.openableURL(from: code) {
-                            MinimalButton(title: "打开", style: .primary, compact: true, theme: theme) {
+                            MinimalButton(title: "打开", compact: true, theme: theme) {
                                 NSWorkspace.shared.open(url)
                             }
                         }
-
-                        MinimalButton(title: "复制", style: .secondary, compact: true, theme: theme) {
+                        MinimalButton(title: "复制", compact: true, theme: theme) {
                             coordinator.copyTextToClipboard(code)
                             onShowToast("已复制二维码内容")
                         }
                     }
                 }
             }
-            .clipboardCard(theme)
         }
+    }
 
-        if item.hasOCRText, let ocr = resolvedOCRText {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Label("识别文字", systemImage: "text.viewfinder")
-                        .font(ClipboardType.caption(.medium))
-                        .foregroundStyle(theme.secondaryText)
-                    Spacer()
-                    MinimalButton(title: "复制", style: .secondary, compact: true, theme: theme) {
-                        coordinator.copyTextToClipboard(ocr)
-                        onShowToast("已复制识别文字")
-                    }
-                    MinimalButton(title: "贴到屏幕", style: .secondary, compact: true, theme: theme) {
-                        coordinator.pinTextToScreen(ocr)
-                        onShowToast("已贴到屏幕")
-                    }
-                    visionOverflowMenu(isRecognizing: ocrState == .recognizing)
-                }
-                Text(ocr)
-                    .font(ClipboardType.body())
-                    .lineSpacing(3.5)
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .textSelection(.enabled)
+    private func retryRecognition(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Text(message)
+                .font(ClipboardType.caption())
+                .foregroundStyle(theme.secondaryText)
+                .lineLimit(2)
+            Spacer()
+            MinimalButton(title: "重新识别", compact: true, theme: theme) {
+                coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
             }
-            .clipboardCard(theme)
+            .fixedSize()
         }
     }
 
@@ -334,6 +394,21 @@ struct ClipboardDetailPane: View {
             iconSize: 11,
             theme: theme
         ) {
+            if item.hasOCRText {
+                Button {
+                    Task { @MainActor in
+                        guard let text = await coordinator.store.loadOCRText(for: item) else {
+                            onShowToast("无法读取识别文字")
+                            return
+                        }
+                        coordinator.pinTextToScreen(text)
+                        onShowToast("已贴到屏幕")
+                    }
+                } label: {
+                    Label("将文字贴到屏幕", systemImage: ClipboardGlyph.pinToScreen)
+                }
+            }
+
             Button {
                 coordinator.presentCachedVisionResult(for: item)
             } label: {
@@ -359,51 +434,22 @@ struct ClipboardDetailPane: View {
         }
     }
 
-    // MARK: - Link Detail
+    // MARK: - Text & links
 
     @ViewBuilder
-    private var linkDetailContent: some View {
-        let raw = resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: raw), let host = url.host {
-            HStack(spacing: 10) {
-                Image(systemName: "globe")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 34, height: 34)
-                    .background(Color.accentColor.opacity(theme.isDark ? 0.18 : 0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(host)
-                        .font(ClipboardType.body(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if !url.path.isEmpty && url.path != "/" {
-                        Text(url.path)
-                            .font(ClipboardType.caption())
-                            .foregroundStyle(theme.secondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                Spacer(minLength: 4)
-            }
-            .clipboardCard(theme)
-        }
-
-        plainTextCard(text: resolvedText, isMonospace: false)
-    }
-
-    // MARK: - Text Variants
-
-    @ViewBuilder
-    private var textVariantDetailContent: some View {
-        switch trait {
-        case .color(let colorValue):
+    private func textDetailContent(availableWidth: CGFloat) -> some View {
+        if case .color(let colorValue) = trait {
             colorDetailContent(colorValue)
-        case .code:
-            plainTextCard(text: resolvedText, isMonospace: true)
-        case .email, .phone, .filePath, .plain:
-            plainTextCard(text: resolvedText, isMonospace: false)
+        } else {
+            let text = currentPreview?.visibleText ?? item.textContent ?? ""
+            if trait == .code {
+                DetailText(text: text, query: query, code: true)
+                    .frame(minWidth: max(0, availableWidth - 60), alignment: .leading)
+                    .clipboardCard(theme, padding: 12)
+            } else {
+                DetailText(text: text, query: query)
+            }
+            contextSpecificAction
         }
     }
 
@@ -430,20 +476,19 @@ struct ClipboardDetailPane: View {
     }
 
     private func colorValueRow(label: String, value: String) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             Text(label)
                 .font(ClipboardType.caption(.medium))
                 .foregroundStyle(theme.tertiaryText)
-                .frame(width: 34, alignment: .leading)
+                .frame(width: 28, alignment: .leading)
 
-            Text(value)
-                .font(ClipboardType.mono(ClipboardType.bodySize))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
+            DetailText(text: value, query: query, code: true, anchor: false)
 
-            Spacer()
+            Spacer(minLength: 0)
 
-            MinimalButton(title: "复制", style: .secondary, compact: true, theme: theme) {
+            MinimalIconButton(
+                systemImage: "doc.on.doc", accessibilityTitle: "复制 \(label) 色值", size: 26, theme: theme
+            ) {
                 coordinator.copyTextToClipboard(value)
                 onShowToast("已复制 \(label) 色值")
             }
@@ -451,142 +496,14 @@ struct ClipboardDetailPane: View {
     }
 
     @ViewBuilder
-    private func plainTextCard(text fullText: String, isMonospace: Bool) -> some View {
-        let isTruncated = !showFullText && fullText.count > Self.previewTextCharacterLimit
-        let visibleText = isTruncated
-            ? String(fullText.prefix(Self.previewTextCharacterLimit))
-            : fullText
-
-        if isMonospace {
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(visibleText)
-                    .font(ClipboardType.mono(ClipboardType.calloutSize))
-                    .lineSpacing(4)
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .clipboardCard(theme, padding: 14)
-        } else {
-            Text(visibleText)
-                .font(ClipboardType.body())
-                .lineSpacing(4.5)
-                .foregroundStyle(.primary.opacity(0.92))
-                .textSelection(.enabled)
-                .clipboardCard(theme, padding: 14)
-        }
-
-        if isTruncated {
-            HStack(spacing: 8) {
-                Text("已截取前 \(Self.previewTextCharacterLimit) 字符预览（复制保留完整内容）")
-                    .font(ClipboardType.caption())
-                    .foregroundStyle(theme.secondaryText)
-                Spacer()
-                MinimalButton(title: "展开全文", style: .secondary, compact: true, theme: theme) {
-                    showFullText = true
-                }
-            }
-            .clipboardCard(theme, radius: 10, padding: 10)
-        }
-    }
-
-    // MARK: - Bottom Action Bar
-
-    private var actionBar: some View {
-        let returnAction = coordinator.settings.clipboardReturnAction
-        let primaryTitle = returnAction.shortLabel
-        let primaryIcon = returnAction == .paste ? "arrow.turn.down.left" : "doc.on.doc"
-
-        return HStack(spacing: 8) {
-            MinimalButton(
-                title: primaryTitle,
-                systemImage: primaryIcon,
-                keyHint: "↵",
-                style: .primary,
-                theme: theme
-            ) {
-                coordinator.performClipboardReturnAction(item)
-            }
-
-            MinimalButton(
-                title: "贴到屏幕",
-                systemImage: ClipboardGlyph.pinToScreen,
-                style: .secondary,
-                theme: theme
-            ) {
-                coordinator.pinClipboardItem(item)
-                onShowToast("已贴到屏幕")
-            }
-
-            contextSpecificAction
-
-            Spacer()
-
-            MinimalIconButton(
-                systemImage: "eye",
-                accessibilityTitle: "快速预览 (Space)",
-                theme: theme,
-                action: onOpenQuickLook
-            )
-
-            MinimalIconButton(
-                systemImage: item.isPinned ? ClipboardGlyph.pinToTopActive : ClipboardGlyph.pinToTop,
-                accessibilityTitle: item.isPinned ? "取消置顶 (⌘P)" : "置顶条目 (⌘P)",
-                activeColor: item.isPinned ? theme.pinTint : nil,
-                theme: theme
-            ) {
-                coordinator.store.togglePin(id: item.id)
-            }
-
-            MinimalIconButton(
-                systemImage: "trash",
-                accessibilityTitle: "删除条目 (⌘⌫)",
-                destructiveOnHover: true,
-                theme: theme
-            ) {
-                coordinator.deleteClipboardItem(item)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder
     private var contextSpecificAction: some View {
-        if item.kind == .link,
-           let url = Self.openableURL(from: resolvedText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            MinimalButton(title: "打开", systemImage: "arrow.up.right", style: .secondary, theme: theme) {
-                NSWorkspace.shared.open(url)
-            }
-        } else if item.kind == .image {
-            let ocrState = coordinator.inlineOCRState(for: item.id)
-            if ocrState == .recognizing {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("识别中…")
-                        .font(ClipboardType.callout())
-                        .foregroundStyle(theme.secondaryText)
+        if item.kind == .link {
+            if let url = linkURL {
+                MinimalButton(title: "打开链接", systemImage: "arrow.up.right", style: .secondary, theme: theme) {
+                    NSWorkspace.shared.open(url)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(theme.subtleSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(theme.hairline, lineWidth: 0.5)
-                )
-            } else if !item.hasVisionMetadata {
-                MinimalButton(
-                    title: "提取文字",
-                    systemImage: "text.viewfinder",
-                    style: .secondary,
-                    theme: theme
-                ) {
-                    coordinator.recognizeClipboardItemInline(item)
-                }
-                .help("按需识别图片中的文字与二维码，并本地缓存供搜索")
             }
-        } else {
+        } else if !item.isTextContentTruncated {
             switch trait {
             case .email(let email):
                 let addr = email.lowercased().hasPrefix("mailto:") ? email : "mailto:\(email)"
@@ -603,7 +520,7 @@ struct ClipboardDetailPane: View {
                     }
                 }
             case .filePath:
-                MinimalButton(title: "在 Finder 中显示", systemImage: "folder", style: .secondary, theme: theme) {
+                MinimalButton(title: "在访达中显示", systemImage: "folder", style: .secondary, theme: theme) {
                     coordinator.revealClipboardItemInFinder(item)
                 }
             case .color, .code, .plain:
@@ -612,7 +529,7 @@ struct ClipboardDetailPane: View {
         }
     }
 
-    static func openableURL(from payload: String) -> URL? {
+    nonisolated static func openableURL(from payload: String) -> URL? {
         guard let candidate = URL(string: payload),
               let scheme = candidate.scheme?.lowercased(),
               ["http", "https", "mailto", "tel"].contains(scheme) else {
@@ -622,31 +539,98 @@ struct ClipboardDetailPane: View {
     }
 }
 
+private enum DetailMatchAnchor { case content, first }
+
+/// Use content coordinates so an asynchronously loaded preview can move the hit,
+/// while a user scrolling the viewport never causes another automatic scroll.
+private struct DetailMatchPosition: PreferenceKey {
+    static var defaultValue: CGPoint? { nil }
+    static func reduce(value: inout CGPoint?, nextValue: () -> CGPoint?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// Keep a single selectable string. Only measure a prefix when scrolling to a
+/// search hit, so a selection can extend across the highlighted range unchanged.
+private struct DetailText: View {
+    let text: String
+    let query: String
+    var code = false
+    var anchor = true
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var font: Font {
+        code ? ClipboardType.mono(ClipboardType.bodySize) : .system(size: 14)
+    }
+
+    var body: some View {
+        let matches = ClipboardSearchHighlighter.matchRanges(of: query, in: text)
+        ZStack(alignment: .topLeading) {
+            highlightedText(matches)
+                .textSelection(.enabled)
+            if anchor, let first = matches.first, let range = Range(first, in: text) {
+                let prefix = text[..<range.upperBound]
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: String(prefix)).hidden()
+                    HStack(spacing: 0) {
+                        if code {
+                            let newline = prefix.lastIndex(where: \.isNewline)
+                            let start = newline.map { prefix.index(after: $0) } ?? prefix.startIndex
+                            Text(verbatim: String(prefix[start...])).hidden()
+                        }
+                        GeometryReader { geometry in
+                            Color.clear.preference(
+                                key: DetailMatchPosition.self,
+                                value: geometry.frame(in: .named(DetailMatchAnchor.content)).origin
+                            )
+                        }
+                        .frame(width: 1, height: 1)
+                        .id(DetailMatchAnchor.first)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .font(font)
+        .lineSpacing(4)
+        .foregroundStyle(.primary)
+        .fixedSize(horizontal: code, vertical: true)
+    }
+
+    private func highlightedText(_ matches: [NSRange]) -> Text {
+        guard !matches.isEmpty else { return Text(verbatim: text) }
+        var value = AttributedString(text)
+        for match in matches {
+            guard let range = Range(match, in: text), let span = Range(range, in: value) else { continue }
+            value[span].backgroundColor = .yellow.opacity(colorScheme == .dark ? 0.34 : 0.52)
+        }
+        return Text(value)
+    }
+}
+
 // MARK: - Preview Image View
 
 struct ClipboardPreviewImageView: View {
     let fileName: String
     let imageURL: URL
+    let width: Int?
+    let height: Int?
     let theme: ClipboardGlassTheme
-    var maxHeight: CGFloat = 248
-    var onTapExpand: (() -> Void)? = nil
+    let maxHeight: CGFloat
+    let onTapExpand: () -> Void
 
-    @State private var loadedImage: NSImage?
-    @State private var loadedFileName: String?
+    @Environment(ClipboardPanelState.self) private var panelState
     @State private var isHovered = false
 
     var body: some View {
-        let currentImage: NSImage? = {
-            if loadedFileName == fileName, let loadedImage {
-                return loadedImage
-            }
-            if let cachedPreview = ClipboardImageCache.shared.cachedPreview(for: fileName) {
-                return cachedPreview
-            }
-            return ClipboardImageCache.shared.cachedThumbnail(for: fileName)
-        }()
-
-        Group {
+        let size = ClipboardImageCache.Size.preview.fitting(width: width, height: height)
+        ClipboardImageView(
+            fileName: fileName,
+            url: imageURL,
+            size: size,
+            deferUnderQuickLook: max(width ?? 0, height ?? 0) > ClipboardImageCache.Size.preview.pixels
+        ) { currentImage in
             if let currentImage {
                 ZStack(alignment: .bottomTrailing) {
                     ZStack {
@@ -662,11 +646,10 @@ struct ClipboardPreviewImageView: View {
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                                     .strokeBorder(theme.imageFrameBorder, lineWidth: 0.5)
                             )
-                            .shadow(color: theme.imageShadow, radius: 10, x: 0, y: 4)
-                            .padding(12)
+                            .padding(6)
                     }
 
-                    if onTapExpand != nil && isHovered {
+                    if isHovered {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 10, weight: .medium))
@@ -689,35 +672,25 @@ struct ClipboardPreviewImageView: View {
                 .onHover { hovering in
                     if isHovered != hovering { isHovered = hovering }
                 }
-                .onTapGesture {
-                    onTapExpand?()
-                }
-                .accessibilityLabel("图片预览，点击或按空格放大查看")
+                .onTapGesture(perform: onTapExpand)
+                .accessibilityLabel("预览图片")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onTapExpand() }
             } else {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(theme.imageBackdropFill)
-                    .frame(height: 190)
+                    .frame(height: maxHeight)
                     .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .strokeBorder(theme.cardBorder, lineWidth: 0.5)
                     )
                     .overlay {
-                        ProgressView()
-                            .controlSize(.small)
+                        if panelState.isPresented, !panelState.isShowingQuickLook {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
                     }
                     .frame(maxWidth: .infinity)
-            }
-        }
-        .task(id: fileName) {
-            if let cached = ClipboardImageCache.shared.cachedPreview(for: fileName) {
-                loadedFileName = fileName
-                loadedImage = cached
-                return
-            }
-            let decoded = await ClipboardImageCache.shared.preview(for: fileName, url: imageURL)
-            if !Task.isCancelled {
-                loadedFileName = fileName
-                loadedImage = decoded
             }
         }
     }

@@ -4,6 +4,23 @@ import Foundation
 import Testing
 @testable import SnapClipCore
 
+@MainActor
+private final class TestHotKeyRegistry: HotKeyRegistry {
+    var unavailable: [HotKeyBinding] = []
+    private(set) var active: [UInt32: HotKeyBinding] = [:]
+
+    func register(_ binding: HotKeyBinding, id: UInt32) -> Bool {
+        guard !unavailable.contains(where: binding.matchesKeyCombination),
+              !active.values.contains(where: binding.matchesKeyCombination) else { return false }
+        active[id] = binding
+        return true
+    }
+
+    func unregister(id: UInt32) {
+        active.removeValue(forKey: id)
+    }
+}
+
 @Suite("AppSettings HotKeys & Storage")
 @MainActor
 struct AppSettingsHotKeyTests {
@@ -83,6 +100,94 @@ struct AppSettingsHotKeyTests {
         )
         #expect(allMods?.displayLabel == "⌃⌥⇧⌘Space")
         #expect(allMods?.keycapTokens == ["⌃", "⌥", "⇧", "⌘", "Space"])
+    }
+
+    @Test("A failed recording restores suspended shortcuts without changing stored bindings")
+    func failedRecording() throws {
+        let suiteName = "SnapClipTests.HotKeyRecording.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        let registry = TestHotKeyRegistry()
+        let manager = HotKeyManager(registry: registry)
+        let oldKey = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_F7), cocoaModifiers: []))
+        let newKey = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_F8), cocoaModifiers: []))
+        #expect(manager.update(oldKey, for: .captureRegion, in: settings) == nil)
+        manager.unregisterAll()
+        #expect(manager.activeBinding(for: .captureRegion) == nil)
+        registry.unavailable = [newKey]
+        #expect(manager.update(newKey, for: .captureRegion, in: settings) == .unavailable(.captureRegion))
+        #expect(manager.activeBinding(for: .captureRegion) == oldKey)
+        #expect(AppSettings(defaults: defaults).binding(for: .captureRegion) == oldKey)
+        #expect(registry.active.count == HotKeyAction.allCases.count)
+        #expect(manager.failedActions.isEmpty)
+
+        // A different app can also take the original combination while recording.
+        manager.unregisterAll()
+        registry.unavailable = [newKey, oldKey]
+        #expect(manager.update(newKey, for: .captureRegion, in: settings) == .unavailable(.captureRegion))
+        #expect(manager.activeBinding(for: .captureRegion) == nil)
+        #expect(manager.failedActions == [.captureRegion])
+        #expect(settings.binding(for: .captureRegion) == oldKey)
+        #expect(manager.update(nil, for: .toggleClipboard, in: settings) == nil)
+        #expect(manager.activeBinding(for: .toggleClipboard) == nil)
+        #expect(manager.failedActions == [.captureRegion])
+    }
+
+    @Test("Resetting a single shortcut preserves the old binding for both system and local conflicts")
+    func failedSingleReset() throws {
+        let suiteName = "SnapClipTests.HotKeySingleReset.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        let registry = TestHotKeyRegistry()
+        let manager = HotKeyManager(registry: registry)
+        let oldKey = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_F8), cocoaModifiers: []))
+        let original = HotKeyAction.captureRegion.defaultBinding
+        settings.setBinding(oldKey, for: .captureRegion)
+        registry.unavailable = [original]
+        manager.registerDefaults(from: settings)
+        let previous = registry.active
+        #expect(manager.update(original, for: .captureRegion, in: settings) == .unavailable(.captureRegion))
+        #expect(registry.active == previous)
+        #expect(settings.binding(for: .captureRegion) == oldKey)
+        registry.unavailable = []
+        #expect(manager.update(original, for: .toggleClipboard, in: settings) == nil)
+        #expect(manager.update(original, for: .captureRegion, in: settings) == .conflict(.toggleClipboard))
+        #expect(manager.activeBinding(for: .toggleClipboard) == original)
+        #expect(manager.activeBinding(for: .captureRegion) == oldKey)
+        #expect(AppSettings(defaults: defaults).binding(for: .captureRegion) == oldKey)
+    }
+
+    @Test("Reset all is atomic and can return a borrowed default to the original action")
+    func atomicResetAll() throws {
+        let suiteName = "SnapClipTests.HotKeyResetAll.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        let registry = TestHotKeyRegistry()
+        let manager = HotKeyManager(registry: registry)
+        let borrowed = HotKeyAction.captureRegion.defaultBinding
+        settings.setBinding(borrowed, for: .toggleClipboard)
+        settings.setBinding(nil, for: .captureRegion)
+        settings.setBinding(nil, for: .pinLatestClipboard)
+        manager.registerDefaults(from: settings)
+        let previous = registry.active
+        registry.unavailable = [HotKeyAction.pinLatestClipboard.defaultBinding]
+        #expect(manager.resetAll(in: settings) == .unavailable(.pinLatestClipboard))
+        #expect(registry.active == previous)
+        #expect(manager.activeBinding(for: .toggleClipboard) == borrowed)
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.binding(for: .toggleClipboard) == borrowed)
+        #expect(reloaded.binding(for: .captureRegion) == nil)
+        #expect(reloaded.binding(for: .pinLatestClipboard) == nil)
+
+        registry.unavailable = []
+        #expect(manager.resetAll(in: settings) == nil)
+        #expect(!AppSettings(defaults: defaults).hasCustomHotKeyBindings)
+        for action in HotKeyAction.allCases {
+            #expect(manager.activeBinding(for: action) == action.defaultBinding)
+        }
     }
 
     @Test("ClipboardStore reports disk usage for database and images")

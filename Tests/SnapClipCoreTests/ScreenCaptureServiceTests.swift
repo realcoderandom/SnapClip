@@ -4,22 +4,73 @@ import Testing
 
 @Suite("ScreenCaptureService")
 struct ScreenCaptureServiceTests {
-    @Test("Picks the frontmost window by Z-order at a given point")
-    func picksFrontmostWindow() throws {
+    private func makeImage(width: Int, height: Int) throws -> CGImage {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
+        let context = try #require(CGContext(
             data: nil,
-            width: 100,
-            height: 100,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ), let image = context.makeImage() else {
-            Issue.record("Failed to create test CGImage")
-            return
-        }
+        ))
+        return try #require(context.makeImage())
+    }
 
+    @Test("HUD pixel dimensions match crops at fractional and clipped edges")
+    func selectionPixelRectMatchesCrop() throws {
+        let image = try makeImage(width: 300, height: 200)
+        let view = CGSize(width: 200, height: 100)
+        let cases = [
+            (CGRect(x: 20.4, y: 10.5, width: 10.3, height: 12.9), CGRect(x: 30, y: 21, width: 17, height: 26)),
+            (CGRect(x: -4.25, y: -2.25, width: 20.5, height: 20.375), CGRect(x: 0, y: 0, width: 25, height: 37)),
+            (CGRect(x: 180.5, y: 92.25, width: 100, height: 40), CGRect(x: 270, y: 184, width: 30, height: 16))
+        ]
+        for (rect, expected) in cases {
+            let pixels = ScreenCaptureService.pixelRect(displayImage: image, selectionRectInView: rect, viewSize: view)
+            #expect(pixels == expected)
+            let crop = try ScreenCaptureService().crop(displayImage: image, selectionRectInView: rect, viewSize: view)
+            #expect(crop.width == Int(expected.width))
+            #expect(crop.height == Int(expected.height))
+        }
+    }
+
+    @Test("Empty intersections, invalid dimensions and non-finite selections cannot be exported")
+    func invalidSelections() throws {
+        let image = try makeImage(width: 200, height: 200)
+        let view = CGSize(width: 100, height: 100)
+        for rect in [
+            CGRect(x: -10, y: 5, width: 10, height: 8),
+            CGRect(x: 20, y: 101, width: 10, height: 8),
+            CGRect(x: 10, y: 10, width: -5, height: 8),
+            CGRect.infinite,
+            CGRect(x: CGFloat.nan, y: 10, width: 5, height: 8)
+        ] {
+            #expect(ScreenCaptureService.pixelRect(displayImage: image, selectionRectInView: rect, viewSize: view) == nil)
+            #expect(throws: ScreenCaptureError.invalidSelection) {
+                try ScreenCaptureService().crop(displayImage: image, selectionRectInView: rect, viewSize: view)
+            }
+        }
+        // For this scale, 102 * (105 / 102) rounds just below 105. There is still no overlap.
+        let fractionalScaleImage = try makeImage(width: 105, height: 105)
+        let outside = ScreenCaptureService.pixelRect(
+            displayImage: fractionalScaleImage,
+            selectionRectInView: CGRect(x: 102, y: 4, width: 12, height: 12),
+            viewSize: CGSize(width: 102, height: 102)
+        )
+        #expect(outside == nil)
+        let liveDrag = CGRect(x: 0, y: 0, width: 2, height: 4)
+        #expect(ScreenCaptureService.pixelRect(displayImage: image, selectionRectInView: liveDrag, viewSize: .zero) == nil)
+        #expect(ScreenCaptureService.pixelRect(displayImage: image, selectionRectInView: liveDrag, viewSize: view)?.width == 4)
+        #expect(throws: ScreenCaptureError.invalidSelection) {
+            try ScreenCaptureService().crop(displayImage: image, selectionRectInView: liveDrag, viewSize: view)
+        }
+    }
+
+    @Test("Picks the frontmost window by Z-order at a given point")
+    func picksFrontmostWindow() throws {
+        let image = try makeImage(width: 100, height: 100)
         let frontWindow = CapturedWindowInfo(
             id: 101,
             frameInDisplay: CGRect(x: 100, y: 100, width: 400, height: 300),

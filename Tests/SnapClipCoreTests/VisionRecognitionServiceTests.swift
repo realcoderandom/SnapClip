@@ -8,6 +8,32 @@ import Testing
 struct VisionRecognitionServiceTests {
     private let service = VisionRecognitionService()
 
+    @Test("Concurrent file analyses share a decode, separate dimensions and release completed results")
+    func coalescedAnalysis() async throws {
+        let requests = VisionFileRequests()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gate = DispatchSemaphore(value: 0)
+        let first = await requests.request(url: url, maxDimension: 2560, priority: .utility) {
+            guard gate.wait(timeout: .now() + 5) == .success else { throw VisionRecognitionError.invalidImageData }
+            return VisionAnalysisResult(fullText: "shared", textBlocks: [], barcodes: [], processingTimeMs: 0)
+        }
+        let manual = await requests.request(url: url, maxDimension: 2560, priority: .userInitiated) {
+            throw VisionRecognitionError.invalidImageData
+        }
+        let smaller = await requests.request(url: url, maxDimension: 640, priority: .utility) {
+            return VisionAnalysisResult(fullText: "small", textBlocks: [], barcodes: [], processingTimeMs: 0)
+        }
+        gate.signal()
+        #expect(first == manual)
+        #expect(first != smaller)
+        #expect(try await manual.value.fullText == "shared")
+        #expect(try await smaller.value.fullText == "small")
+        let refresh = await requests.request(url: url, maxDimension: 2560, priority: .userInitiated) {
+            return VisionAnalysisResult(fullText: "fresh", textBlocks: [], barcodes: [], processingTimeMs: 0)
+        }
+        #expect(try await refresh.value.fullText == "fresh")
+    }
+
     @Test("Detects QR code payload on-device")
     func detectsQRCode() async throws {
         let expected = "https://snapclip.local/demo-qr"

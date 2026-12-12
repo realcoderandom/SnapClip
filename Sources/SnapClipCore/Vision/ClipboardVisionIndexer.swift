@@ -134,10 +134,8 @@ public final class ClipboardVisionIndexer {
             queue.removeAll { $0.itemID == itemID }
         }
         if activeItemID == itemID {
-            workerTask?.cancel()
-            workerTask = nil
             activeItemID = nil
-            startWorkerIfNeeded()
+            workerTask?.cancel()
         }
     }
 
@@ -146,7 +144,6 @@ public final class ClipboardVisionIndexer {
         queuedIDs.removeAll()
         activeItemID = nil
         workerTask?.cancel()
-        workerTask = nil
     }
 
     private func isEligibleForBackgroundIndexing(width: Int?, height: Int?) -> Bool {
@@ -163,6 +160,12 @@ public final class ClipboardVisionIndexer {
 
         workerTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            // Cancelling hides the job immediately, but its analyzer may still hold a
+            // decoded image. Keep the worker slot until the awaited call has returned.
+            defer {
+                self.workerTask = nil
+                self.startWorkerIfNeeded()
+            }
             while !Task.isCancelled, !self.queue.isEmpty {
                 let job = self.queue.removeFirst()
                 self.queuedIDs.remove(job.itemID)
@@ -178,22 +181,14 @@ public final class ClipboardVisionIndexer {
                     result = try? await dataAnalyzer(data)
                 }
 
-                let wasCancelled = Task.isCancelled || self.activeItemID != job.itemID
-                if self.activeItemID == job.itemID {
-                    self.activeItemID = nil
-                }
-
-                guard !wasCancelled else { break }
+                self.activeItemID = nil
+                guard !Task.isCancelled else { break }
 
                 if let result {
                     self.onComplete(job.itemID, result)
                 }
 
                 await Task.yield()
-            }
-
-            if !Task.isCancelled {
-                self.workerTask = nil
             }
         }
     }
