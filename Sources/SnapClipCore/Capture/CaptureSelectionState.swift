@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 public enum CaptureAction: Sendable {
-    case copy, pin, ocr, save
+    case copy, pin, ocr, qrCode, save
 }
 
 public enum CaptureSelectionDragMode: Equatable {

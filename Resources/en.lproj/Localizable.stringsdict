@@ -146,21 +146,5 @@
 			<string>%lld items</string>
 		</dict>
 	</dict>
-	<key>vision.barcodes</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>lld</string>
-			<key>one</key>
-			<string>Barcode (%lld)</string>
-			<key>other</key>
-			<string>Barcodes (%lld)</string>
-		</dict>
-	</dict>
 </dict>
 </plist>

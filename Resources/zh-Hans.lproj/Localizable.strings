@@ -29,22 +29,19 @@
 "capture.copyHelp" = "复制到剪贴板 (↵)";
 "capture.copying" = "复制中…";
 "capture.creatingPin" = "生成贴图…";
-"capture.discard" = "放弃当前截屏并退出";
 "capture.freehand" = "自由画笔标注 (3)";
 "capture.fullWindow" = "⌥ 选整窗";
 "capture.fullWindowHelp" = "按住 Option 选取整个窗口";
 "capture.lineWidth" = "线宽 %@ pt";
 "capture.loadingPreview" = "%@预览加载中";
-"capture.more" = "更多截屏操作";
-"capture.moreCompactHelp" = "更多操作（重新框选、识别、保存、贴图）";
-"capture.moreHelp" = "更多操作（重新框选、识别文字与二维码）";
 "capture.moveBottomRight" = "移动工具栏到右下角";
 "capture.moveTopLeft" = "移动工具栏到左上角";
 "capture.pin" = "贴图到桌面 (P)";
 "capture.preparingRecognition" = "准备识别…";
 "capture.preparingSave" = "准备保存…";
 "capture.previewFailed" = "%@预览失败，暂以实色覆盖";
-"capture.recognize" = "识别文字与二维码 (O)";
+"capture.recognizeCodes" = "识别二维码 (Q)";
+"capture.recognizeText" = "识别文字 (O)";
 "capture.rectangle" = "矩形框标注 (1)";
 "capture.redact" = "马赛克 / 高斯模糊 (4)";
 "capture.reselect" = "重新框选";
@@ -87,7 +84,6 @@
 "clipboard.emptyLinks" = "暂无链接记录";
 "clipboard.emptyText" = "暂无文本记录";
 "clipboard.expandText" = "展开全文";
-"clipboard.extractText" = "提取文字";
 "clipboard.filterSummary" = "%@，%@";
 "clipboard.focusSearch" = "聚焦搜索框";
 "clipboard.imagePreview" = "图片预览";
@@ -99,7 +95,6 @@
 "clipboard.moreOptions" = "更多选项";
 "clipboard.navigation" = "导航与筛选";
 "clipboard.noMatches" = "无匹配记录";
-"clipboard.noResults" = "未检测到文字或二维码";
 "clipboard.open" = "打开";
 "clipboard.openInBrowser" = "在浏览器中打开";
 "clipboard.openItem" = "打开链接 / 邮箱 / 路径";
@@ -121,11 +116,11 @@
 "clipboard.quickLook" = "快速预览";
 "clipboard.recognitionOptions" = "更多识别操作";
 "clipboard.recognizedText" = "识别文字";
-"clipboard.recognizing" = "识别中…";
 "clipboard.requiresPermission" = "%@（需授权）";
 "clipboard.rescan" = "重新识别";
 "clipboard.restored" = "已恢复";
 "clipboard.resultsCleared" = "已清除识别结果";
+"clipboard.resultsUpdateFailed" = "无法更新识别结果，请重试";
 "clipboard.rowSummary" = "%@，%@，%@";
 "clipboard.searchFailed" = "搜索失败";
 "clipboard.searchLabel" = "搜索剪贴板历史";
@@ -147,6 +142,7 @@
 "clipboard.undoDelete" = "列表中撤销删除";
 "clipboard.unpin" = "取消置顶";
 "clipboard.unpinShortcut" = "取消置顶 (⌘P)";
+"clipboard.viewQR" = "查看二维码内容";
 "clipboard.yesterday" = "昨天";
 
 /* Common */
@@ -165,7 +161,8 @@
 "common.panelPlacement" = "弹出位置";
 "common.pinToScreen" = "贴到屏幕";
 "common.pinnedToScreen" = "已贴到屏幕";
-"common.recognize" = "识别文字与二维码";
+"common.recognizeQR" = "识别二维码";
+"common.recognizeText" = "识别文字";
 "common.retry" = "重试";
 "common.savePNG" = "保存为 PNG…";
 "common.settings" = "设置…";
@@ -242,8 +239,6 @@
 "pin.copy" = "复制 (⌘C)";
 "pin.imageCopied" = "贴图已复制到剪贴板";
 "pin.opacity" = "透明度";
-"pin.recognize" = "端侧识别 (OCR / 二维码)";
-"pin.recognizeHelp" = "OCR / 二维码识别";
 "pin.resetSize" = "重置默认尺寸";
 "pin.resetZoom" = "重置缩放 (%@)";
 "pin.resetZoomFrom" = "重置为 %@ (当前 %@)";
@@ -260,7 +255,7 @@
 "settings.bindingUnavailable" = "%@ 不可用";
 "settings.cancelRecording" = "取消录制";
 "settings.cancelRecordingHelp" = "取消录制 (Esc)";
-"settings.captureActions" = "保存、贴图、识别文字与二维码";
+"settings.captureActions" = "保存、贴图、识别文字、识别二维码";
 "settings.clear" = "清空";
 "settings.clearShortcut" = "清除快捷键";
 "settings.clearUnpinned" = "清空未置顶…";
@@ -275,7 +270,7 @@
 "settings.deleteAndChange" = "删除并更改";
 "settings.duringCapture" = "截屏时";
 "settings.enableAccessibility" = "授权辅助功能";
-"settings.escape" = "取消当前操作、退出工具、返回框选或退出截屏";
+"settings.escape" = "取消当前操作 → 退出标注工具 → 重新框选 → 退出截屏";
 "settings.general" = "通用";
 "settings.globalShortcuts" = "全局快捷键";
 "settings.grantAccess" = "前往授权";
@@ -316,7 +311,7 @@
 "settings.skipSensitiveHelp" = "也会跳过标记为临时或自动生成的内容";
 "settings.storageSummary" = "未置顶 %lld 条　置顶 %lld 条";
 "settings.unavailable" = "快捷键不可用";
-"settings.undo" = "撤销标注、取消拖动或在重新框选前恢复原选区";
+"settings.undo" = "撤销标注、取消拖动或在确认新选区前恢复原选区";
 "settings.undoClear" = "撤销清空";
 "settings.unit" = "条";
 "settings.useModifier" = "请搭配 ⌘、⌥ 或 ⌃";
@@ -329,16 +324,17 @@
 "vision.cached" = "已缓存";
 "vision.close" = "关闭识别结果";
 "vision.closeHelp" = "关闭 (Esc)";
-"vision.copyAllBarcodes" = "复制全部条码";
-"vision.copyBarcode" = "复制条码";
+"vision.copyAllQRCodes" = "复制全部二维码内容";
 "vision.copyFailed" = "无法写入剪贴板，请重试";
 "vision.copyItem" = "复制此条";
+"vision.copyQRCode" = "复制二维码内容";
 "vision.copyText" = "复制文本";
 "vision.duration" = "%@ ms";
 "vision.editableText" = "可编辑的识别文字";
-"vision.empty" = "未检测到文字或条码";
+"vision.emptyQR" = "未检测到二维码";
+"vision.emptyText" = "未检测到文字";
 "vision.openFailed" = "无法打开链接，请复制后重试";
-"vision.recognizing" = "正在本机识别文字与条码…";
-"vision.resultType" = "结果类型";
-"vision.text" = "文字";
-"vision.title" = "识别文字与条码";
+"vision.qrCodeTitle" = "二维码识别";
+"vision.recognizingQRCode" = "正在本机识别二维码…";
+"vision.recognizingText" = "正在本机识别文字…";
+"vision.textTitle" = "文字识别";

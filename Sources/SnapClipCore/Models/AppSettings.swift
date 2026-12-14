@@ -308,6 +308,8 @@ private enum StoredHotKeyOverride: Codable, Equatable, Sendable {
 public final class AppSettings {
     private let defaults: UserDefaults
 
+    public static let maxHistoryCountOptions = [30, 50, 100, 200, 500]
+    // Custom limits are independent of the menu presets.
     public static let maxHistoryCountRange: ClosedRange<Int> = 10...10_000
     public static let menuRecentCountOptions = [0, 3, 5, 8]
 
@@ -389,10 +391,18 @@ public final class AppSettings {
         static let hotKeyBindings = "snapclip.hotKeyBindings"
     }
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, hasExistingHistory: @autoclosure () -> Bool = false) {
         self.defaults = defaults
         let storedMax = defaults.integer(forKey: Keys.maxHistoryCount)
-        self.maxHistoryCount = storedMax > 0 ? Self.clampMaxHistoryCount(storedMax) : 300
+        if storedMax > 0 {
+            self.maxHistoryCount = Self.clampMaxHistoryCount(storedMax)
+        } else {
+            // The old 300-item default was never written. Lowering it on upgrade
+            // would silently prune history on the next copy.
+            let initialLimit = hasExistingHistory() ? 300 : 100
+            self.maxHistoryCount = initialLimit
+            defaults.set(initialLimit, forKey: Keys.maxHistoryCount)
+        }
         self.storedMenuRecentCount = Self.validatedMenuRecentCount(defaults.object(forKey: Keys.menuRecentCount) as? Int)
 
         if let rawMode = defaults.string(forKey: Keys.clipboardImageOCRMode),

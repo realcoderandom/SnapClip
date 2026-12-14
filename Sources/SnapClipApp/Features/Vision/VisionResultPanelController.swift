@@ -16,7 +16,6 @@ public final class VisionResultPanelController: NSObject, NSWindowDelegate {
         )
         super.init()
         panel.delegate = self
-        panel.title = L10n.Vision.title
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 370, height: 280)
         panel.animationBehavior = .none
@@ -43,10 +42,11 @@ public final class VisionResultPanelController: NSObject, NSWindowDelegate {
     }
 
     func show(
-        sourceScreen: NSScreen?, analyze: @escaping VisionResultSession.Analysis,
-        onResult: @escaping VisionResultSession.Completion
+        sourceScreen: NSScreen?, mode: VisionRecognitionMode,
+        analyze: @escaping VisionResultSession.Analysis
     ) {
-        session.start(analyze: analyze, onResult: onResult)
+        panel.title = mode.resultTitle
+        session.start(mode: mode, analyze: analyze)
         if !isVisible || (sourceScreen != nil && panel.screen != sourceScreen) {
             center(on: sourceScreen)
         }

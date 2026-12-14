@@ -85,6 +85,24 @@ struct CaptureInteractionTests {
         #expect(state.annotations == marks)
     }
 
+    @Test("Escape leaves the tool, returns to selection, then lets the overlay close")
+    func escapeThroughSelection() {
+        let state = selection(withMark: true)
+        let marks = state.annotations
+        state.toggleTool(.arrow)
+        #expect(state.handleEscape())
+        #expect(state.activeTool == nil)
+        #expect(state.finalizedRect == window.frameInDisplay)
+        #expect(state.handleEscape())
+        #expect(state.finalizedRect == nil)
+        #expect(state.canRestoreSelection)
+        #expect(state.undoLastAnnotation())
+        #expect(state.finalizedRect == window.frameInDisplay)
+        #expect(state.annotations == marks)
+        #expect(state.handleEscape())
+        #expect(!state.handleEscape())
+    }
+
     @Test("Escape while explicitly reselecting restores the original tool and annotations")
     func cancelExplicitReselection() {
         let state = selection(withMark: true)
@@ -174,7 +192,7 @@ struct CaptureInteractionTests {
     }
 
     @Test("The first finish command runs once after committing the original tool",
-          arguments: [CaptureAction.copy, .save, .pin, .ocr])
+          arguments: [CaptureAction.copy, .save, .pin, .ocr, .qrCode])
     func finishWhileDrawing(action: CaptureAction) {
         let state = selection()
         state.toggleTool(.redact)

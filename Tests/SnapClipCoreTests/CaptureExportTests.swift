@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import ImageIO
 import Testing
 @testable import SnapClipCore
@@ -22,8 +23,8 @@ struct CaptureExportTests {
         )
     }
 
-    @Test("All four actions deliver the marked retina crop, including OCR",
-          arguments: [CaptureAction.copy, .save, .pin, .ocr])
+    @Test("All actions deliver the marked retina crop, including both recognition modes",
+          arguments: [CaptureAction.copy, .save, .pin, .ocr, .qrCode])
     func markedOutput(action: CaptureAction) async throws {
         let output = try await request(action).prepare()
         let image: CGImage
@@ -43,6 +44,9 @@ struct CaptureExportTests {
         case .ocr(let rendered):
             #expect(action == .ocr)
             image = rendered
+        case .qrCode(let rendered):
+            #expect(action == .qrCode)
+            image = rendered
         }
         #expect(image.width == 120 && image.height == 80)
         let center = try #require(image.cropping(to: CGRect(x: 60, y: 40, width: 1, height: 1)))
@@ -53,6 +57,54 @@ struct CaptureExportTests {
         pixel.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let bytes = try #require(pixel.data).assumingMemoryBound(to: UInt8.self)
         #expect(bytes[0] < 80 && bytes[2] > 180)
+    }
+
+    @Test("Only small, unmarked recognition crops release their display pixels before use",
+          arguments: [CaptureAction.ocr, .qrCode, .pin], [true, false])
+    func recognitionCropLifetime(action: CaptureAction, small: Bool) async throws {
+        let display = CGRect(x: 0, y: 0, width: 64, height: 32)
+        let crop = small ? CGRect(x: 4, y: 8, width: 16, height: 8) : display
+        let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        weak var displayPixels: NSMutableData?
+
+        func makeRequest() throws -> CaptureExportRequest {
+            let pixels = try #require(NSMutableData(length: 64 * 32 * 4))
+            displayPixels = pixels
+            // A translucent pixel at the top left of the small selection.
+            pixels.mutableBytes.storeBytes(
+                of: UInt32(0x40201080).bigEndian, toByteOffset: (8 * 64 + 4) * 4, as: UInt32.self
+            )
+            let provider = try #require(CGDataProvider(
+                dataInfo: Unmanaged.passRetained(pixels).toOpaque(), data: pixels.bytes, size: pixels.length
+            ) { info, _, _ in
+                Unmanaged<NSMutableData>.fromOpaque(info!).release()
+            })
+            let image = try #require(CGImage(
+                width: 64, height: 32, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 64 * 4,
+                space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            ))
+            return CaptureExportRequest(
+                action: action, displayImage: image, screenFrame: display, selection: crop, annotations: []
+            )
+        }
+
+        let output = try await autoreleasepool { try makeRequest() }.prepare()
+        let image: CGImage
+        switch output {
+        case .ocr(let result), .qrCode(let result), .pin(let result, _): image = result
+        default:
+            Issue.record("Unexpected export")
+            return
+        }
+        let detached = small && action != .pin
+        #expect((displayPixels == nil) == detached)
+        #expect(image.width == Int(crop.width) && image.height == Int(crop.height))
+        #expect(image.colorSpace == space)
+        if detached {
+            let data = try #require(image.dataProvider?.data) as Data
+            #expect(Array(data.prefix(8)) == [64, 32, 16, 128, 0, 0, 0, 0])
+        }
     }
 
     @Test("Cancellation before dispatch cannot publish an image")

@@ -278,7 +278,8 @@ struct ClipboardDetailPane: View {
 
     @ViewBuilder
     private func imageDetailContent(availableHeight: CGFloat) -> some View {
-        let state = coordinator.inlineOCRState(for: item.id)
+        let textState = coordinator.inlineState(for: item.id, mode: .text)
+        let qrState = coordinator.inlineState(for: item.id, mode: .qrCode)
         let ocr = currentPreview?.visibleText ?? item.ocrText ?? ""
         let ocrMatch = !ClipboardSearchHighlighter.matchRanges(of: query, in: ocr).isEmpty
         let matchingCode = item.detectedQRCodes.firstIndex {
@@ -288,7 +289,7 @@ struct ClipboardDetailPane: View {
         if let fileName = item.imageFileName, let imageURL {
             // Leave room for two OCR lines and the first QR action in a short panel.
             let reserve: CGFloat = if item.hasOCRText && item.hasQRCodes { 196 }
-                else if item.hasVisionMetadata { 154 }
+                else if item.hasVisionMetadata { 188 }
                 else { 78 }
             ClipboardPreviewImageView(
                 fileName: fileName, imageURL: imageURL, width: item.imageWidth, height: item.imageHeight,
@@ -296,24 +297,14 @@ struct ClipboardDetailPane: View {
             )
         }
 
-        if state == .recognizing {
-            HStack(spacing: 7) {
-                ProgressView().controlSize(.small)
-                Text(L10n.Clipboard.recognizing)
-                    .font(ClipboardType.callout())
-                    .foregroundStyle(theme.secondaryText)
-            }
-        } else if case .failed(let message) = state {
-            retryRecognition(message)
-        } else if !item.hasVisionMetadata {
-            if state == .empty {
-                retryRecognition(L10n.Clipboard.noResults)
-            } else {
-                MinimalButton(title: L10n.Clipboard.extractText, systemImage: "text.viewfinder", theme: theme) {
-                    coordinator.recognizeClipboardItemInline(item)
-                }
+        if !item.hasOCRText || !item.hasQRCodes {
+            HStack(spacing: 8) {
+                if !item.hasOCRText { recognizeButton(.text, state: textState) }
+                if !item.hasQRCodes { recognizeButton(.qrCode, state: qrState) }
             }
         }
+        recognitionNotice(textState, mode: .text)
+        recognitionNotice(qrState, mode: .qrCode)
 
         if item.hasOCRText {
             VStack(alignment: .leading, spacing: 8) {
@@ -331,7 +322,7 @@ struct ClipboardDetailPane: View {
                             .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(.plain)
-                    visionOverflowMenu(isRecognizing: state == .recognizing)
+                    visionOverflowMenu(mode: .text, state: textState)
                 }
                 DetailText(text: ocr, query: query)
             }
@@ -345,9 +336,7 @@ struct ClipboardDetailPane: View {
                         .font(ClipboardType.callout(.medium))
                         .foregroundStyle(theme.secondaryText)
                     Spacer()
-                    if !item.hasOCRText {
-                        visionOverflowMenu(isRecognizing: state == .recognizing)
-                    }
+                    visionOverflowMenu(mode: .qrCode, state: qrState)
                 }
                 ForEach(item.detectedQRCodes.indices, id: \.self) { index in
                     let code = item.detectedQRCodes[index]
@@ -360,8 +349,8 @@ struct ClipboardDetailPane: View {
                             }
                         }
                         MinimalButton(title: L10n.Common.copy, compact: true, theme: theme) {
-                            coordinator.copyTextToClipboard(code)
-                            onShowToast(L10n.Clipboard.copiedQR)
+                            let copied = coordinator.copyTextToClipboard(code)
+                            onShowToast(copied ? L10n.Clipboard.copiedQR : L10n.Common.copyFailed)
                         }
                     }
                 }
@@ -369,21 +358,40 @@ struct ClipboardDetailPane: View {
         }
     }
 
-    private func retryRecognition(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Text(message)
-                .font(ClipboardType.caption())
-                .foregroundStyle(theme.secondaryText)
-                .lineLimit(2)
-            Spacer()
-            MinimalButton(title: L10n.Clipboard.rescan, compact: true, theme: theme) {
-                coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
-            }
-            .fixedSize()
+    private func recognizeButton(_ mode: VisionRecognitionMode, state: ClipboardRecognitionState) -> some View {
+        MinimalButton(
+            title: mode == .text ? L10n.Common.recognizeText : L10n.Common.recognizeQR,
+            systemImage: mode == .text ? "text.viewfinder" : "qrcode",
+            isDisabled: state == .recognizing, theme: theme
+        ) {
+            coordinator.recognizeClipboardItemInline(item, mode: mode)
         }
     }
 
-    private func visionOverflowMenu(isRecognizing: Bool) -> some View {
+    @ViewBuilder
+    private func recognitionNotice(_ state: ClipboardRecognitionState, mode: VisionRecognitionMode) -> some View {
+        switch state {
+        case .idle:
+            EmptyView()
+        case .recognizing:
+            HStack(spacing: 7) {
+                ProgressView().controlSize(.small)
+                Text(mode == .text ? L10n.Vision.recognizingText : L10n.Vision.recognizingQRCode)
+                    .font(ClipboardType.callout())
+                    .foregroundStyle(theme.secondaryText)
+            }
+        case .empty:
+            Text(mode == .text ? L10n.Vision.emptyText : L10n.Vision.emptyQR)
+                .font(ClipboardType.caption())
+                .foregroundStyle(theme.secondaryText)
+        case .failed(let message):
+            Label(message, systemImage: mode == .text ? "text.viewfinder" : "qrcode")
+                .font(ClipboardType.caption())
+                .foregroundStyle(theme.secondaryText)
+        }
+    }
+
+    private func visionOverflowMenu(mode: VisionRecognitionMode, state: ClipboardRecognitionState) -> some View {
         MinimalMenuButton(
             systemImage: "ellipsis",
             accessibilityTitle: L10n.Clipboard.recognitionOptions,
@@ -391,7 +399,7 @@ struct ClipboardDetailPane: View {
             iconSize: 11,
             theme: theme
         ) {
-            if item.hasOCRText {
+            if mode == .text {
                 Button {
                     Task { @MainActor in
                         guard let text = await coordinator.store.loadOCRText(for: item) else {
@@ -407,27 +415,33 @@ struct ClipboardDetailPane: View {
             }
 
             Button {
-                coordinator.presentCachedVisionResult(for: item)
+                coordinator.presentCachedVisionResult(for: item, mode: mode)
             } label: {
-                Label(L10n.Clipboard.editResults, systemImage: "square.and.pencil")
+                if mode == .text {
+                    Label(L10n.Clipboard.editResults, systemImage: "square.and.pencil")
+                } else {
+                    Label(L10n.Clipboard.viewQR, systemImage: "qrcode")
+                }
             }
 
             Button {
-                coordinator.recognizeClipboardItemInline(item, forceRefresh: true)
+                coordinator.recognizeClipboardItemInline(item, mode: mode)
             } label: {
                 Label(L10n.Clipboard.rescan, systemImage: "arrow.clockwise")
             }
-            .disabled(isRecognizing)
+            .disabled(state == .recognizing)
 
             Divider()
 
             Button(role: .destructive) {
-                coordinator.clearVisionMetadata(for: item)
-                onShowToast(L10n.Clipboard.resultsCleared)
+                Task { @MainActor in
+                    let cleared = await coordinator.clearVisionMetadata(for: item, mode: mode)
+                    onShowToast(cleared ? L10n.Clipboard.resultsCleared : L10n.Clipboard.resultsUpdateFailed)
+                }
             } label: {
                 Label(L10n.Clipboard.clearResults, systemImage: "trash")
             }
-            .disabled(isRecognizing)
+            .disabled(state == .recognizing)
         }
     }
 

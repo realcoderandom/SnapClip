@@ -55,9 +55,7 @@ extension L10n {
         static let email = L10n.text("clipboard.email", "邮箱")
         static let phone = L10n.text("clipboard.phone", "电话")
         static let path = L10n.text("clipboard.path", "路径")
-        static let recognizing = L10n.text("clipboard.recognizing", "识别中…")
-        static let noResults = L10n.text("clipboard.noResults", "未检测到文字或二维码")
-        static let extractText = L10n.text("clipboard.extractText", "提取文字")
+        static let viewQR = L10n.text("clipboard.viewQR", "查看二维码内容")
         static let recognizedText = L10n.text("clipboard.recognizedText", "识别文字")
         static let copyText = L10n.text("clipboard.copyText", "复制文字")
         static let qrCodes = L10n.text("clipboard.qrCodes", "二维码")
@@ -69,6 +67,7 @@ extension L10n {
         static let pinText = L10n.text("clipboard.pinText", "将文字贴到屏幕")
         static let editResults = L10n.text("clipboard.editResults", "编辑识别结果")
         static let resultsCleared = L10n.text("clipboard.resultsCleared", "已清除识别结果")
+        static let resultsUpdateFailed = L10n.text("clipboard.resultsUpdateFailed", "无法更新识别结果，请重试")
         static let clearResults = L10n.text("clipboard.clearResults", "清除识别结果")
 
         // MARK: - Quick Look

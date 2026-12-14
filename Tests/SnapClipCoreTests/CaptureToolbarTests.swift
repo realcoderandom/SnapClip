@@ -8,6 +8,41 @@ struct CaptureToolbarTests {
     private let screen = CGSize(width: 1440, height: 900)
     private let mainSize = CGSize(width: 520, height: 38)
 
+    @Test("Only stack when the bar and margins do not fit, including the optional corner button",
+          arguments: [300, 320, 343, 344, 360, 382, 383, 390, 1440])
+    func toolbarWidths(width: Int) {
+        let screen = CGSize(width: width, height: 320)
+        let bounds = CGRect(origin: .zero, size: screen)
+        for inside in [false, true] {
+            let selection = inside ? bounds : CGRect(x: 28, y: 20, width: 80, height: 50)
+            let placement = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen)
+            let singleWidth = inside ? 367 : 328
+            let stacked = width < singleWidth + 16
+            #expect(placement.inside == inside)
+            #expect(placement.stacked == stacked)
+            #expect(placement.mainSize == CGSize(width: stacked ? 240 : singleWidth, height: stacked ? 75 : 38))
+            #expect(placement.frame.width == placement.mainSize.width)
+            #expect(placement.frame.height >= placement.mainSize.height + 40)
+            #expect(bounds.insetBy(dx: 8, dy: 8).contains(placement.frame))
+        }
+    }
+
+    @Test("Shrinking a full-height crop can immediately move the single row outside")
+    func narrowerAfterLeavingFullSelection() {
+        let screen = CGSize(width: 360, height: 260)
+        var selection = CGRect(origin: .zero, size: screen)
+        let full = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen)
+        #expect(full.inside && full.stacked)
+        selection.size.height = 164
+        let below = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen, alternateCorner: true)
+        #expect(!below.inside && !below.stacked && !below.optionsAbove)
+        #expect(below.frame.minY == selection.maxY + 8)
+        selection.origin.y = 96
+        let above = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen)
+        #expect(!above.inside && !above.stacked && above.optionsAbove)
+        #expect(above.frame.maxY == selection.minY - 8)
+    }
+
     @Test("A second row always fits on the chosen side without moving the main bar")
     func optionsNearBottom() {
         let selection = CGRect(x: 200, y: 180, width: 480, height: 650)
@@ -75,6 +110,10 @@ struct CaptureToolbarTests {
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Z, modifiers: 0) == nil)
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Z, modifiers: UInt32(cmdKey)) == .undo)
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_KeypadEnter, modifiers: 0) == .confirm)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_O, modifiers: 0) == .ocr)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Q, modifiers: 0) == .qrCode)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Q, modifiers: UInt32(cmdKey)) == nil)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_Escape, modifiers: 0) == .escape)
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_4, modifiers: 0) == .tool(.redact))
     }
 }

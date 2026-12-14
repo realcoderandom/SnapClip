@@ -3,16 +3,6 @@ import CoreGraphics
 import SnapClipCore
 import SwiftUI
 
-struct CaptureToolbarSizeKey: PreferenceKey {
-    static let defaultValue: CGSize = .zero
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
-        let next = nextValue()
-        if next != .zero {
-            value = next
-        }
-    }
-}
-
 extension CaptureAnnotationColor {
     var swiftUIColor: Color {
         let c = rgba
@@ -26,13 +16,11 @@ struct CaptureOverlayView: View {
     let state: CaptureSelectionState
     let previews: CapturePreviewCache
     let onAction: (CaptureAction) -> Void
-    let onCancel: () -> Void
     let onToolbarHoverChanged: (Bool) -> Void
     let onInteractionCursorChanged: (CaptureOverlayCursor?) -> Void
 
     @GestureState private var pointerDown = false
     @State private var alternateCorner = false
-    @State private var measuredToolbarSize = CGSize(width: 388, height: 38)
     @State private var didShowWindowHint = false
     @State private var hintedRegion: Region?
 
@@ -64,7 +52,7 @@ struct CaptureOverlayView: View {
     private var toolbarLayout: CaptureSelectionGeometry.ToolbarLayout? {
         guard let anchor = state.toolbarAnchor else { return nil }
         return CaptureSelectionGeometry.toolbarLayout(
-            for: anchor, mainSize: measuredToolbarSize, in: screenSize, alternateCorner: alternateCorner
+            for: anchor, in: screenSize, alternateCorner: alternateCorner
         )
     }
 
@@ -144,19 +132,15 @@ struct CaptureOverlayView: View {
 
             if let layout = toolbarLayout {
                 CaptureToolbar(
-                    state: state, previews: previews, screenWidth: screenSize.width,
+                    state: state, previews: previews,
                     layout: layout, alternateCorner: $alternateCorner,
-                    onAction: onAction, onCancel: onCancel,
+                    onAction: onAction,
                     refreshCursor: { onInteractionCursorChanged(nil) }
                 )
-                .onPreferenceChange(CaptureToolbarSizeKey.self) { size in
-                    guard size.width > 0, size.height > 0, size != measuredToolbarSize else { return }
-                    measuredToolbarSize = size
-                }
                 .onHover(perform: onToolbarHoverChanged)
                 .onDisappear { onToolbarHoverChanged(false) }
                 .allowsHitTesting(state.dragMode == nil)
-                .modifier(CaptureToolbarVisibility(state: state, layout: layout, mainHeight: measuredToolbarSize.height))
+                .modifier(CaptureToolbarVisibility(state: state, layout: layout))
                 .frame(width: layout.frame.width, height: layout.frame.height,
                        alignment: layout.optionsAbove ? .bottomTrailing : .topTrailing)
                 .position(x: layout.frame.midX, y: layout.frame.midY)
@@ -317,14 +301,13 @@ struct CaptureOverlayView: View {
 private struct CaptureToolbarVisibility: ViewModifier {
     let state: CaptureSelectionState
     let layout: CaptureSelectionGeometry.ToolbarLayout
-    let mainHeight: CGFloat
 
     private var obscured: Bool {
         guard state.isManipulatingSelection else { return false }
         var bar = layout.frame
         if state.activeTool == nil {
-            if layout.optionsAbove { bar.origin.y = bar.maxY - mainHeight }
-            bar.size.height = mainHeight
+            if layout.optionsAbove { bar.origin.y = bar.maxY - layout.mainSize.height }
+            bar.size.height = layout.mainSize.height
         }
         if state.dragMode != .annotating { return state.activeRect?.intersects(bar) == true }
         guard layout.inside else { return false }
@@ -378,7 +361,7 @@ private struct CaptureFeedback: View {
         case .copy: L10n.Capture.copying
         case .save: L10n.Capture.preparingSave
         case .pin: L10n.Capture.creatingPin
-        case .ocr: L10n.Capture.preparingRecognition
+        case .ocr, .qrCode: L10n.Capture.preparingRecognition
         }
     }
 

@@ -227,7 +227,7 @@ struct SettingsView: View {
                 captureShortcut("⌘Z", L10n.Settings.undo)
                 captureShortcut("Esc", L10n.Settings.escape)
                 captureShortcut("1 / 2 / 3 / 4", L10n.Settings.annotationTools)
-                captureShortcut("S / P / O", L10n.Settings.captureActions)
+                captureShortcut("S / P / O / Q", L10n.Settings.captureActions)
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,7 +355,6 @@ private struct HistoryLimitControl: View {
     let settings: AppSettings
     let store: ClipboardStore
 
-    private static let presets = [100, 300, 500, 1_000, 2_000]
     @State private var showEditor = false
     @State private var draft = ""
     @State private var removalCount = 0
@@ -365,23 +364,24 @@ private struct HistoryLimitControl: View {
 
     var body: some View {
         Menu {
-            ForEach(Self.presets, id: \.self) { preset in
+            ForEach(AppSettings.maxHistoryCountOptions, id: \.self) { preset in
                 Button {
                     propose(preset)
                 } label: {
-                    if preset == settings.maxHistoryCount {
-                        Label(L10n.Settings.itemCount(preset), systemImage: "checkmark")
-                    } else {
-                        Text(L10n.Settings.itemCount(preset))
-                    }
+                    optionLabel(L10n.Settings.itemCount(preset), selected: preset == settings.maxHistoryCount)
                 }
             }
             Divider()
-            Button(L10n.Settings.custom) {
+            Button {
                 draft = String(settings.maxHistoryCount)
                 removalCount = 0
                 invalid = false
                 showEditor = true
+            } label: {
+                optionLabel(
+                    L10n.Settings.custom,
+                    selected: !AppSettings.maxHistoryCountOptions.contains(settings.maxHistoryCount)
+                )
             }
         } label: {
             Text(L10n.Settings.itemCount(settings.maxHistoryCount)).monospacedDigit()
@@ -392,6 +392,15 @@ private struct HistoryLimitControl: View {
         .disabled(applying || store.revision < 0)
         .sheet(isPresented: $showEditor) {
             editor
+        }
+    }
+
+    @ViewBuilder
+    private func optionLabel(_ title: String, selected: Bool) -> some View {
+        if selected {
+            Label(title, systemImage: "checkmark")
+        } else {
+            Text(title)
         }
     }
 

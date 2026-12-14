@@ -61,10 +61,10 @@ public final class ClipboardVisionIndexer {
     ) {
         self.limits = limits
         self.dataAnalyzer = { data in
-            try await visionService.analyze(imageData: data, priority: .utility)
+            try await visionService.analyze(imageData: data, work: .clipboardIndex, priority: .utility)
         }
         self.fileAnalyzer = { url in
-            try await visionService.analyze(imageURL: url, priority: .utility)
+            try await visionService.analyze(imageURL: url, work: .clipboardIndex, priority: .utility)
         }
         self.onComplete = onComplete
     }
@@ -91,7 +91,7 @@ public final class ClipboardVisionIndexer {
         self.limits = limits
         self.fileAnalyzer = fileAnalyzer
         self.dataAnalyzer = { data in
-            try await VisionRecognitionService().analyze(imageData: data, priority: .utility)
+            try await VisionRecognitionService().analyze(imageData: data, work: .clipboardIndex, priority: .utility)
         }
         self.onComplete = onComplete
     }

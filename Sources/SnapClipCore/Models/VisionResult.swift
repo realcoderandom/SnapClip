@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-public struct RecognizedTextBlock: Identifiable, Hashable, Sendable {
+public struct RecognizedTextBlock: Identifiable, Hashable, Sendable, Codable {
     public let id: UUID
     public let text: String
     public let confidence: Float
@@ -20,7 +20,7 @@ public struct RecognizedTextBlock: Identifiable, Hashable, Sendable {
     }
 }
 
-public struct DetectedBarcode: Identifiable, Hashable, Sendable {
+public struct DetectedBarcode: Identifiable, Hashable, Sendable, Codable {
     public let id: UUID
     public let payload: String
     public let symbology: String
@@ -48,7 +48,7 @@ public struct DetectedBarcode: Identifiable, Hashable, Sendable {
     }
 }
 
-public struct VisionAnalysisResult: Sendable {
+public struct VisionAnalysisResult: Sendable, Codable {
     public let fullText: String
     public let textBlocks: [RecognizedTextBlock]
     public let barcodes: [DetectedBarcode]

@@ -49,11 +49,11 @@ Open the DMG, drag SnapClip into Applications, and launch it. Click the menu bar
 
 ![Moving a pin, zooming in, and lowering its opacity](docs/assets/pin.en.gif)
 
-### Text and barcode recognition
+### Text recognition and QR scanning
 
-Select a region and press `O` to recognize text, QR codes, and barcodes on your Mac.
+Select a region and choose **Recognize Text** (`O`) to extract text or **Scan QR Codes** (`Q`) to read QR codes. Each command runs only the selected scan. Both commands are also available in clipboard history and when you right-click a pinned image.
 
-![Recognizing text, a URL, and a QR code on a SnapClip card](docs/assets/recognition.en.png)
+With automatic recognition enabled, SnapClip indexes both text and QR code contents in new clipboard images for search.
 
 ## Shortcuts
 
@@ -73,9 +73,10 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | `Return` | Confirm highlighted area, or copy current selection |
 | `1` / `2` / `3` / `4` | Rectangle, arrow, pen, or pixelate / blur |
 | Hold `Option` | Target full window on hover, or pause snapping while dragging or resizing |
-| `P` / `O` / `S` | Pin to screen, scan text & codes, or save as PNG |
-| `⌘Z` | Undo annotation, cancel drag, or restore previous selection |
-| `Esc` | Cancel current action, exit tool, or close capture |
+| `O` / `Q` | Recognize text / Scan QR codes |
+| `S` / `P` | Save as PNG / Pin to screen |
+| `⌘Z` | Undo an annotation, cancel a drag, or restore the previous selection before confirming a new one |
+| `Esc` | Step back one level at a time (cancel the current action → leave the tool → reselect → exit capture) |
 
 </details>
 

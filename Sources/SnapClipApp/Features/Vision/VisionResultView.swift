@@ -2,6 +2,15 @@ import AppKit
 import SnapClipCore
 import SwiftUI
 
+extension VisionRecognitionMode {
+    var resultTitle: String {
+        switch self {
+        case .text: L10n.Vision.textTitle
+        case .qrCode: L10n.Vision.qrCodeTitle
+        }
+    }
+}
+
 struct VisionResultView: View {
     let session: VisionResultSession
     let onDismiss: () -> Void
@@ -12,7 +21,7 @@ struct VisionResultView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Label(L10n.Vision.title, systemImage: "text.viewfinder")
+                Label(session.mode.resultTitle, systemImage: session.mode == .text ? "text.viewfinder" : "qrcode")
                     .font(.system(size: 13.5, weight: .semibold))
                 if case .result(let result) = session.state {
                     Text(result.processingTimeMs > 0 ? L10n.Vision.duration(result.processingTimeMs) : L10n.Vision.cached)
@@ -55,7 +64,8 @@ struct VisionResultView: View {
         case .loading:
             VStack(spacing: 12) {
                 ProgressView().controlSize(.small)
-                Text(L10n.Vision.recognizing).foregroundStyle(.secondary)
+                Text(session.mode == .text ? L10n.Vision.recognizingText : L10n.Vision.recognizingQRCode)
+                    .foregroundStyle(.secondary)
                 Button(L10n.Common.cancel, action: onDismiss)
             }
         case .failure(let message):
@@ -73,10 +83,10 @@ struct VisionResultView: View {
         case .result(let result):
             if result.isEmpty {
                 VStack(spacing: 12) {
-                    Image(systemName: "doc.text.magnifyingglass")
+                    Image(systemName: session.mode == .text ? "doc.text.magnifyingglass" : "qrcode.viewfinder")
                         .font(.title)
                         .foregroundStyle(.secondary)
-                    Text(L10n.Vision.empty)
+                    Text(session.mode == .text ? L10n.Vision.emptyText : L10n.Vision.emptyQR)
                     Button(L10n.Capture.reselect, action: onRecapture)
                         .buttonStyle(.borderedProminent)
                 }
@@ -93,26 +103,21 @@ private struct VisionOutputView: View {
     let onCopy: (String) -> Bool
     let onPin: (String) -> Void
 
-    @State private var showCodes = false
     @State private var feedback: String?
 
-    var body: some View {
-        let hasText = !result.fullText.allSatisfy(\.isWhitespace)
-        let codesOnly = !hasText || showCodes
-        VStack(alignment: .leading, spacing: 12) {
-            if hasText && !result.barcodes.isEmpty {
-                Picker(L10n.Vision.resultType, selection: $showCodes) {
-                    Text(L10n.Vision.text).tag(false)
-                    Text(L10n.Vision.barcodes(result.barcodes.count)).tag(true)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .onChange(of: showCodes) { _, _ in feedback = nil }
-            }
+    private var copyTitle: String {
+        switch session.mode {
+        case .text: L10n.Vision.copyText
+        case .qrCode: result.barcodes.count > 1 ? L10n.Vision.copyAllQRCodes : L10n.Vision.copyQRCode
+        }
+    }
 
-            if codesOnly {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch session.mode {
+            case .qrCode:
                 codeList
-            } else {
+            case .text:
                 TextEditor(text: $session.editableText)
                     .font(.body)
                     .scrollContentBackground(.hidden)
@@ -128,21 +133,20 @@ private struct VisionOutputView: View {
             }
             HStack(spacing: 8) {
                 Button {
-                    copy(payload(showCodes: codesOnly))
+                    copy(session.payload)
                 } label: {
-                    let copyCodes = result.barcodes.count > 1 ? L10n.Vision.copyAllBarcodes : L10n.Vision.copyBarcode
-                    Label(codesOnly ? copyCodes : L10n.Vision.copyText, systemImage: "doc.on.doc")
+                    Label(copyTitle, systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
                 Button {
-                    onPin(payload(showCodes: codesOnly))
+                    onPin(session.payload)
                 } label: {
                     Label(L10n.Common.pinToScreen, systemImage: "pin")
                 }
                 .buttonStyle(.bordered)
             }
-            .disabled(!codesOnly && session.editableText.allSatisfy(\.isWhitespace))
+            .disabled(session.mode == .text && session.editableText.allSatisfy(\.isWhitespace))
         }
     }
 
@@ -178,10 +182,6 @@ private struct VisionOutputView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func payload(showCodes: Bool) -> String {
-        showCodes ? result.barcodes.map(\.payload).joined(separator: "\n") : session.editableText
     }
 
     private func copy(_ value: String) {

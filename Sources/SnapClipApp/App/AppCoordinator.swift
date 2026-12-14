@@ -4,7 +4,12 @@ import Observation
 import SnapClipCore
 import SwiftUI
 
-public enum ClipboardInlineOCRState: Equatable, Sendable {
+private struct ClipboardRecognitionKey: Hashable {
+    let id: UUID
+    let mode: VisionRecognitionMode
+}
+
+enum ClipboardRecognitionState: Equatable, Sendable {
     case idle
     case recognizing
     case empty
@@ -31,7 +36,7 @@ public final class AppCoordinator {
     public let pinManager: PinWindowManager
 
     public private(set) var lastStatusMessage: String?
-    public private(set) var inlineOCRStates: [UUID: ClipboardInlineOCRState] = [:]
+    private var inlineStates: [ClipboardRecognitionKey: ClipboardRecognitionState] = [:]
     /// Bumped whenever a deletion is registered, undone or finalised.
     public var clipboardDeletionToken: Int { deletions.revision }
     public var clipboardUndoToken: Int { deletions.undoToken }
@@ -62,14 +67,14 @@ public final class AppCoordinator {
     private var visionPanelController: VisionResultPanelController?
     private var settingsWindowController: SettingsWindowController?
     private var backgroundVisionIndexer: ClipboardVisionIndexer?
-    private var activeInlineOCRTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var inlineTasks: [ClipboardRecognitionKey: Task<Void, Never>] = [:]
 
     public init() {
-        let settings = AppSettings()
+        let settings = AppSettings(hasExistingHistory: ClipboardStore.hasStoredHistory())
         let store = ClipboardStore(maxItems: settings.maxHistoryCount, loadInBackground: true, usePagedSummaries: true)
         let monitor = ClipboardMonitor(store: store, settings: settings)
         let captureService = ScreenCaptureService()
-        let visionService = VisionRecognitionService()
+        let visionService = VisionRecognitionService(workerExecutable: Bundle.main.executableURL)
         let hotKeyManager = HotKeyManager()
         let pinManager = PinWindowManager()
 
@@ -87,10 +92,12 @@ public final class AppCoordinator {
             onComplete: { [weak self] itemID, result in
                 guard let self else { return }
                 let trimmedText = result.fullText.trimmingCharacters(in: .whitespacesAndNewlines)
-                self.store.enqueueVisionMetadata(
+                let indexText = self.inlineState(for: itemID, mode: .text) == .idle
+                let indexQR = self.inlineState(for: itemID, mode: .qrCode) == .idle
+                self.store.enqueueMissingVisionMetadata(
                     id: itemID,
-                    ocrText: trimmedText.isEmpty ? nil : result.fullText,
-                    qrCodes: result.barcodes.map(\.payload)
+                    ocrText: indexText && !trimmedText.isEmpty ? result.fullText : nil,
+                    qrCodes: indexQR ? result.barcodes.map(\.payload) : []
                 )
             }
         )
@@ -115,10 +122,10 @@ public final class AppCoordinator {
         monitor.stop()
         hotKeyManager.unregisterAll()
         backgroundVisionIndexer?.cancelAll()
-        for task in activeInlineOCRTasks.values {
+        for task in inlineTasks.values {
             task.cancel()
         }
-        activeInlineOCRTasks.removeAll()
+        inlineTasks.removeAll()
         await deletions.finish()
     }
 
@@ -310,7 +317,10 @@ public final class AppCoordinator {
             lastStatusMessage = L10n.Common.pinnedToScreen
         case .ocr(let cgImage):
             finishCaptureOverlay()
-            analyzeAndPresent(cgImage: cgImage, sourceScreen: overlay.screen)
+            analyzeAndPresent(cgImage: cgImage, sourceScreen: overlay.screen, mode: .text)
+        case .qrCode(let cgImage):
+            finishCaptureOverlay()
+            analyzeAndPresent(cgImage: cgImage, sourceScreen: overlay.screen, mode: .qrCode)
         case .save(let cgImage):
             saveCGImage(cgImage) { [weak self, weak overlay] outcome in
                 guard let self, let overlay, self.captureOverlayController === overlay else { return }
@@ -471,86 +481,71 @@ public final class AppCoordinator {
         }
     }
 
-    public func inlineOCRState(for itemID: UUID) -> ClipboardInlineOCRState {
-        inlineOCRStates[itemID] ?? .idle
+    func inlineState(for itemID: UUID, mode: VisionRecognitionMode) -> ClipboardRecognitionState {
+        inlineStates[ClipboardRecognitionKey(id: itemID, mode: mode)] ?? .idle
     }
 
-    public func recognizeClipboardItemInline(_ item: ClipboardItem, forceRefresh: Bool = false) {
-        guard item.kind == .image else { return }
-
-        if !forceRefresh && item.hasVisionMetadata {
-            inlineOCRStates.removeValue(forKey: item.id)
-            return
-        }
-
-        guard activeInlineOCRTasks[item.id] == nil else { return }
-
+    func recognizeClipboardItemInline(_ item: ClipboardItem, mode: VisionRecognitionMode) {
+        let key = ClipboardRecognitionKey(id: item.id, mode: mode)
+        guard item.kind == .image, inlineTasks[key] == nil else { return }
         guard let imageURL = store.imageURL(for: item),
               FileManager.default.fileExists(atPath: imageURL.path) else {
-            inlineOCRStates[item.id] = .failed(L10n.Feedback.missingImage)
+            inlineStates[key] = .failed(L10n.Feedback.missingImage)
             return
         }
 
-        backgroundVisionIndexer?.cancel(itemID: item.id)
-        inlineOCRStates[item.id] = .recognizing
-
-        let itemID = item.id
-        let vision = visionService
-        activeInlineOCRTasks[itemID] = Task { @MainActor [weak self] in
-            guard let self else { return }
+        // An opt-in index job may still supply the other kind of metadata.
+        inlineStates[key] = .recognizing
+        inlineTasks[key] = Task { @MainActor [weak self, visionService] in
             defer {
                 // A cancelled request may finish after a new one has taken the same slot.
-                if !Task.isCancelled { self.activeInlineOCRTasks.removeValue(forKey: itemID) }
+                if !Task.isCancelled { self?.inlineTasks.removeValue(forKey: key) }
             }
-
             do {
-                let result = try await vision.analyze(imageURL: imageURL, priority: .userInitiated)
+                let result = try await visionService.analyze(imageURL: imageURL, mode: mode)
+                guard let self, !Task.isCancelled else { return }
+                let saved = switch mode {
+                case .text:
+                    await store.replaceOCRText(id: key.id, text: result.isEmpty ? nil : result.fullText)
+                case .qrCode:
+                    await store.replaceQRCodes(id: key.id, codes: result.barcodes.map(\.payload))
+                }
                 guard !Task.isCancelled else { return }
-
-                let trimmedText = result.fullText.trimmingCharacters(in: .whitespacesAndNewlines)
-                let normalizedText = trimmedText.isEmpty ? nil : result.fullText
-                let qrCodes = result.barcodes.map(\.payload)
-
-                self.store.enqueueVisionMetadata(
-                    id: itemID,
-                    ocrText: normalizedText,
-                    qrCodes: qrCodes
-                )
-
-                if normalizedText == nil && qrCodes.isEmpty {
-                    self.inlineOCRStates[itemID] = .empty
+                if saved {
+                    inlineStates[key] = result.isEmpty ? .empty : nil
                 } else {
-                    self.inlineOCRStates.removeValue(forKey: itemID)
+                    inlineStates[key] = .failed(L10n.Clipboard.resultsUpdateFailed)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.inlineOCRStates[itemID] = .failed(error.localizedDescription)
+                self?.inlineStates[key] = .failed(error.localizedDescription)
             }
         }
     }
 
-    public func presentCachedVisionResult(for item: ClipboardItem) {
-        guard item.kind == .image, item.hasVisionMetadata else {
-            analyzeClipboardItem(item)
-            return
-        }
-
-        presentVisionPanel { [store] in
-            let text = await store.loadOCRText(for: item)
-            if item.isOCRTextTruncated && text == nil { throw CocoaError(.fileReadNoSuchFile) }
-            let barcodes = item.detectedQRCodes.map { payload in
-                DetectedBarcode(payload: payload, symbology: "QR", boundingBox: .zero)
+    func presentCachedVisionResult(for item: ClipboardItem, mode: VisionRecognitionMode) {
+        guard item.kind == .image else { return }
+        presentVisionPanel(mode: mode) { [store] in
+            switch mode {
+            case .text:
+                let text = await store.loadOCRText(for: item)
+                if item.isOCRTextTruncated && text == nil { throw CocoaError(.fileReadNoSuchFile) }
+                return VisionAnalysisResult(fullText: text ?? "", textBlocks: [], barcodes: [], processingTimeMs: 0)
+            case .qrCode:
+                let codes = item.detectedQRCodes.map {
+                    DetectedBarcode(payload: $0, symbology: "QR", boundingBox: .zero)
+                }
+                return VisionAnalysisResult(fullText: "", textBlocks: [], barcodes: codes, processingTimeMs: 0)
             }
-            return VisionAnalysisResult(fullText: text ?? "", textBlocks: [], barcodes: barcodes, processingTimeMs: 0)
         }
     }
 
-    public func clearVisionMetadata(for item: ClipboardItem) {
-        activeInlineOCRTasks[item.id]?.cancel()
-        activeInlineOCRTasks.removeValue(forKey: item.id)
-        backgroundVisionIndexer?.cancel(itemID: item.id)
-        inlineOCRStates.removeValue(forKey: item.id)
-        store.enqueueVisionMetadata(id: item.id, ocrText: nil, qrCodes: [])
+    func clearVisionMetadata(for item: ClipboardItem, mode: VisionRecognitionMode) async -> Bool {
+        cancelVisionWork(for: item.id, mode: mode)
+        return switch mode {
+        case .text: await store.replaceOCRText(id: item.id, text: nil)
+        case .qrCode: await store.replaceQRCodes(id: item.id, codes: [])
+        }
     }
 
     public func deleteClipboardItem(_ item: ClipboardItem) {
@@ -576,39 +571,24 @@ public final class AppCoordinator {
         deletions.undo()
     }
 
-    private func cancelVisionWork(for id: UUID) {
-        activeInlineOCRTasks[id]?.cancel()
-        activeInlineOCRTasks.removeValue(forKey: id)
+    private func cancelVisionWork(for id: UUID, mode: VisionRecognitionMode? = nil) {
         backgroundVisionIndexer?.cancel(itemID: id)
-        inlineOCRStates.removeValue(forKey: id)
-    }
-
-    public func analyzeClipboardItem(_ item: ClipboardItem) {
-        guard item.kind == .image else { return }
-        if item.hasVisionMetadata {
-            presentCachedVisionResult(for: item)
-            return
-        }
-        guard let imageURL = store.imageURL(for: item) else { return }
-        clipboardPanelController?.hide()
-        analyzeAndPresent(imageURL: imageURL, updatingItemID: item.id)
-    }
-
-    public func analyzeAndPresent(imageURL: URL, updatingItemID: UUID? = nil) {
-        presentVisionPanel(updatingItemID: updatingItemID) { [visionService] in
-            try await visionService.analyze(imageURL: imageURL)
+        for target in [VisionRecognitionMode.text, .qrCode] where mode == nil || target == mode {
+            let key = ClipboardRecognitionKey(id: id, mode: target)
+            inlineTasks.removeValue(forKey: key)?.cancel()
+            inlineStates.removeValue(forKey: key)
         }
     }
 
-    public func analyzeAndPresent(imageData: Data, updatingItemID: UUID? = nil, sourceScreen: NSScreen? = nil) {
-        presentVisionPanel(updatingItemID: updatingItemID, sourceScreen: sourceScreen) { [visionService] in
-            try await visionService.analyze(imageData: imageData)
+    func analyzeAndPresent(imageData: Data, sourceScreen: NSScreen?, mode: VisionRecognitionMode) {
+        presentVisionPanel(sourceScreen: sourceScreen, mode: mode) { [visionService] in
+            try await visionService.analyze(imageData: imageData, mode: mode)
         }
     }
 
-    public func analyzeAndPresent(cgImage: CGImage, sourceScreen: NSScreen? = nil) {
-        presentVisionPanel(sourceScreen: sourceScreen) { [visionService] in
-            try await visionService.analyze(cgImage: cgImage)
+    func analyzeAndPresent(cgImage: CGImage, sourceScreen: NSScreen?, mode: VisionRecognitionMode) {
+        presentVisionPanel(sourceScreen: sourceScreen, mode: mode) { [visionService] in
+            try await visionService.analyze(cgImage: cgImage, mode: mode)
         }
     }
 
@@ -689,7 +669,7 @@ public final class AppCoordinator {
     }
 
     private func presentVisionPanel(
-        updatingItemID: UUID? = nil, sourceScreen: NSScreen? = nil,
+        sourceScreen: NSScreen? = nil, mode: VisionRecognitionMode,
         analyze: @escaping VisionResultSession.Analysis
     ) {
         if clipboardPanelController?.isVisible == true {
@@ -698,14 +678,7 @@ public final class AppCoordinator {
         if visionPanelController == nil {
             visionPanelController = VisionResultPanelController(coordinator: self)
         }
-        visionPanelController?.show(sourceScreen: sourceScreen, analyze: analyze) { [store] result in
-            guard let updatingItemID else { return }
-            store.enqueueVisionMetadata(
-                id: updatingItemID,
-                ocrText: result.fullText.isEmpty ? nil : result.fullText,
-                qrCodes: result.barcodes.map(\.payload)
-            )
-        }
+        visionPanelController?.show(sourceScreen: sourceScreen, mode: mode, analyze: analyze)
     }
 
     private static let saveFileDateFormatter: DateFormatter = {

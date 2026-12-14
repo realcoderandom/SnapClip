@@ -381,6 +381,28 @@ final class ClipboardSQLiteDatabase {
         }
     }
 
+    func updateOCRText(id: UUID, text: String?) throws -> Bool {
+        let stmt = try prepare("UPDATE clipboard_items SET ocr_text = ? WHERE id = ? AND \(Self.visibleRow);")
+        defer { sqlite3_finalize(stmt) }
+        bindOptionalText(stmt, index: 1, value: text)
+        bindText(stmt, index: 2, value: id.uuidString)
+        try stepDone(stmt)
+        return sqlite3_changes(db) == 1
+    }
+
+    func updateQRCodes(id: UUID, codes: [String]) throws -> Bool {
+        let stmt = try prepare("""
+        UPDATE clipboard_items SET detected_qr_codes_json = ?, qr_codes_text = ?
+        WHERE id = ? AND \(Self.visibleRow);
+        """)
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: encodeStringArray(codes))
+        bindText(stmt, index: 2, value: codes.joined(separator: " "))
+        bindText(stmt, index: 3, value: id.uuidString)
+        try stepDone(stmt)
+        return sqlite3_changes(db) == 1
+    }
+
     func setPinned(id: UUID, isPinned: Bool) throws {
         try inTransaction {
             let stmt = try cachedStatement(

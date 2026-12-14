@@ -57,6 +57,8 @@ struct ClipboardSQLiteUndoTests {
         // Late UI and OCR actions cannot change the archived payload.
         try db.setPinned(id: note.id, isPinned: false)
         try db.updateVisionMetadata(id: image.id, ocrText: "late", qrCodes: [])
+        #expect(try !db.updateOCRText(id: image.id, text: nil))
+        #expect(try !db.updateQRCodes(id: image.id, codes: ["late scan"]))
         #expect(try db.delete(ids: [note.id, image.id]).isEmpty)
         let undo = try db.undoDeletion(batchID: batch, inlineTextLimit: 12)
         #expect(undo.discardedImages.isEmpty)
@@ -65,6 +67,7 @@ struct ClipboardSQLiteUndoTests {
         #expect(undo.restored.first?.textContent?.count == 12)
         #expect(undo.restored.last?.ocrText?.count == 12)
         #expect(undo.restored.last?.isOCRTextTruncated == true)
+        #expect(undo.restored.last?.detectedQRCodes == ["qr-result"])
         #expect(try db.fetchTextContent(id: note.id) == payload)
         #expect(try db.fetchOCRText(id: image.id) == payload)
         #expect(try await reader.searchIDs(query: "marker") == [note.id, image.id])

@@ -115,10 +115,10 @@ extension L10n {
         static let holdOption = L10n.text("settings.holdOption", "按住 ⌥")
         static let selectWindow = L10n.text("settings.selectWindow", "悬停时选整窗，框选或调整大小时暂停吸附")
         static let confirmSelection = L10n.text("settings.confirmSelection", "选中高亮区域，已有选区时复制")
-        static let undo = L10n.text("settings.undo", "撤销标注、取消拖动或在重新框选前恢复原选区")
-        static let escape = L10n.text("settings.escape", "取消当前操作、退出工具、返回框选或退出截屏")
+        static let undo = L10n.text("settings.undo", "撤销标注、取消拖动或在确认新选区前恢复原选区")
+        static let escape = L10n.text("settings.escape", "取消当前操作 → 退出标注工具 → 重新框选 → 退出截屏")
         static let annotationTools = L10n.text("settings.annotationTools", "矩形、箭头、画笔、打码")
-        static let captureActions = L10n.text("settings.captureActions", "保存、贴图、识别文字与二维码")
+        static let captureActions = L10n.text("settings.captureActions", "保存、贴图、识别文字、识别二维码")
 
         // MARK: - Permissions
 

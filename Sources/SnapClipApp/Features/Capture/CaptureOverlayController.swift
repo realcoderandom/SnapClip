@@ -150,9 +150,6 @@ public final class CaptureOverlayController {
             onAction: { [weak self] action in
                 self?.requestAction(action)
             },
-            onCancel: { [weak coordinator] in
-                coordinator?.finishCaptureOverlay()
-            },
             onToolbarHoverChanged: { [weak self] hovering in
                 self?.rootView.setHoveringToolbar(hovering)
             },
@@ -331,6 +328,7 @@ public final class CaptureOverlayController {
             }
         case .pin: requestAction(.pin)
         case .ocr: requestAction(.ocr)
+        case .qrCode: requestAction(.qrCode)
         case .save: requestAction(.save)
         case .undo:
             _ = selectionState.undoLastAnnotation()

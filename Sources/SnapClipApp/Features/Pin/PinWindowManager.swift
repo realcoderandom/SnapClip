@@ -141,7 +141,7 @@ private final class PinWindowController: NSObject {
             state: viewState,
             onCopy: { [weak self] in self?.copyContent() },
             onSave: { [weak self] in self?.saveImage() },
-            onOCR: { [weak self] in self?.runVision() },
+            onRecognize: { [weak self] mode in self?.runVision(mode) },
             onSetOpacity: { [weak self] alpha in self?.setOpacity(alpha) },
             onZoomIn: { [weak self] in self?.stepZoom(factor: 1.15) },
             onZoomOut: { [weak self] in self?.stepZoom(factor: 1.0 / 1.15) },
@@ -513,7 +513,8 @@ private final class PinWindowController: NSObject {
         }
         add(L10n.Common.copy, #selector(copyContent), key: "c")
         add(L10n.Common.savePNG, #selector(saveImage), key: "s")
-        add(L10n.Common.recognize, #selector(runVision))
+        add(L10n.Common.recognizeText, #selector(recognizeText))
+        add(L10n.Common.recognizeQR, #selector(recognizeQR))
         if viewState.isScaled { add(L10n.Pin.resetZoom, #selector(resetSize), key: "0") }
         menu.addItem(.separator())
         add(L10n.Pin.close, #selector(closeFromMenu))
@@ -590,12 +591,15 @@ private final class PinWindowController: NSObject {
         }
     }
 
-    @objc private func runVision() {
+    @objc private func recognizeText() { runVision(.text) }
+    @objc private func recognizeQR() { runVision(.qrCode) }
+
+    private func runVision(_ mode: VisionRecognitionMode) {
         switch item.content {
         case .image(let data, _):
-            coordinator.analyzeAndPresent(imageData: data, sourceScreen: panel.screen)
+            coordinator.analyzeAndPresent(imageData: data, sourceScreen: panel.screen, mode: mode)
         case .cgImage(let cgImage):
-            coordinator.analyzeAndPresent(cgImage: cgImage, sourceScreen: panel.screen)
+            coordinator.analyzeAndPresent(cgImage: cgImage, sourceScreen: panel.screen, mode: mode)
         case .text:
             break
         }

@@ -5,77 +5,83 @@ import SwiftUI
 struct CaptureToolbar: View {
     let state: CaptureSelectionState
     let previews: CapturePreviewCache
-    let screenWidth: CGFloat
     let layout: CaptureSelectionGeometry.ToolbarLayout
     @Binding var alternateCorner: Bool
     let onAction: (CaptureAction) -> Void
-    let onCancel: () -> Void
     let refreshCursor: () -> Void
 
-    @State private var menuHovered = false
-
-    private var compact: Bool { screenWidth < 440 }
-    private var buttonWidth: CGFloat { compact ? 28 : 30 }
+    // In two rows, align the five editing tools with the five actions below.
+    private var spacing: CGFloat { layout.stacked ? 17 : 2 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if layout.optionsAbove, let tool = state.activeTool { options(for: tool) }
             mainBar
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: CaptureToolbarSizeKey.self, value: proxy.size)
-                    }
-                }
             if !layout.optionsAbove, let tool = state.activeTool { options(for: tool) }
         }
         .fixedSize()
     }
 
     private var mainBar: some View {
-        HStack(spacing: compact ? 1 : 2) {
-            tool(.rectangle, "rectangle", L10n.Capture.rectangle)
-            tool(.arrow, "arrow.up.right", L10n.Capture.arrow)
-            tool(.freehand, "pencil", L10n.Capture.freehand)
-            tool(.redact, "checkerboard.rectangle", L10n.Capture.redact)
-            icon("arrow.uturn.backward", L10n.Capture.undo) {
-                _ = state.undoLastAnnotation()
-            }
-            .disabled(state.annotations.isEmpty)
-
-            separator
-            if layout.inside {
-                icon("arrow.up.left.and.arrow.down.right.square",
-                     alternateCorner ? L10n.Capture.moveBottomRight : L10n.Capture.moveTopLeft) {
-                    alternateCorner.toggle()
+        VStack(spacing: 4) {
+            if layout.stacked {
+                annotations
+                Divider().frame(height: 1)
+                actions
+            } else {
+                HStack(spacing: 0) {
+                    annotations
+                    separator
+                    actions
                 }
             }
-            moreMenu
-            icon("xmark", L10n.Capture.discard, style: .cancel, action: onCancel)
-
-            separator
-            if !compact {
-                icon("square.and.arrow.down", L10n.Capture.savePNG) { onAction(.save) }
-                icon("pin", L10n.Capture.pin) { onAction(.pin) }
-            }
-            Button { onAction(.copy) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "doc.on.doc")
-                    if screenWidth >= 360 { Text(L10n.Common.copy) }
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: screenWidth >= 360 ? 66 : buttonWidth, height: 28)
-            }
-            .buttonStyle(CaptureButtonStyle(.primary))
-            .accessibilityLabel(L10n.Capture.copy)
-            .help(L10n.Capture.copyHelp)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .modifier(CaptureBarSurface(radius: 12))
     }
 
+    private var annotations: some View {
+        HStack(spacing: 0) {
+            if layout.inside {
+                icon("arrow.up.left.and.arrow.down.right.square",
+                     alternateCorner ? L10n.Capture.moveBottomRight : L10n.Capture.moveTopLeft) {
+                    alternateCorner.toggle()
+                }
+                separator
+            }
+            HStack(spacing: layout.stacked && layout.inside ? 6 : spacing) {
+                tool(.rectangle, "rectangle", L10n.Capture.rectangle)
+                tool(.arrow, "arrow.up.right", L10n.Capture.arrow)
+                tool(.freehand, "pencil", L10n.Capture.freehand)
+                tool(.redact, "checkerboard.rectangle", L10n.Capture.redact)
+                icon("arrow.uturn.backward", L10n.Capture.undo) {
+                    _ = state.undoLastAnnotation()
+                }
+                .disabled(state.annotations.isEmpty)
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: spacing) {
+                icon("text.viewfinder", L10n.Capture.recognizeText) { onAction(.ocr) }
+                icon("qrcode", L10n.Capture.recognizeCodes) { onAction(.qrCode) }
+            }
+            separator.frame(width: layout.stacked ? spacing : nil)
+            HStack(spacing: spacing) {
+                icon("square.and.arrow.down", L10n.Capture.savePNG) { onAction(.save) }
+                icon("pin", L10n.Capture.pin) { onAction(.pin) }
+                icon("doc.on.doc", L10n.Capture.copy, help: L10n.Capture.copyHelp, style: .primary) {
+                    onAction(.copy)
+                }
+            }
+        }
+    }
+
     private var separator: some View {
-        Divider().frame(height: 16).padding(.horizontal, 4)
+        Divider().frame(width: 11, height: 16)
     }
 
     private func tool(_ tool: CaptureAnnotationTool, _ symbol: String, _ title: String) -> some View {
@@ -89,45 +95,18 @@ struct CaptureToolbar: View {
     }
 
     private func icon(
-        _ symbol: String, _ title: String, style: CaptureButtonStyle.Kind = .plain,
+        _ symbol: String, _ title: String, help: String? = nil, style: CaptureButtonStyle.Kind = .plain,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13.5, weight: .medium))
-                .frame(width: buttonWidth, height: 28)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: layout.stacked ? 32 : 28, height: 28)
         }
         .buttonStyle(CaptureButtonStyle(style))
         .accessibilityLabel(title)
-        .help(title)
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Button(L10n.Capture.reselect, systemImage: "rectangle.dashed") {
-                state.beginReselection()
-                refreshCursor()
-            }
-            .help(L10n.Capture.reselectHelp)
-            Button(L10n.Capture.recognize, systemImage: "text.viewfinder") { onAction(.ocr) }
-            if compact {
-                Divider()
-                Button(L10n.Capture.savePNG, systemImage: "square.and.arrow.down") { onAction(.save) }
-                Button(L10n.Capture.pin, systemImage: "pin") { onAction(.pin) }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: buttonWidth, height: 28)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(width: buttonWidth, height: 28)
-        .background(Color.primary.opacity(menuHovered ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 7))
-        .contentShape(Rectangle())
-        .onHover { menuHovered = $0 }
-        .accessibilityLabel(L10n.Capture.more)
-        .help(compact ? L10n.Capture.moreCompactHelp : L10n.Capture.moreHelp)
+        .help(help ?? title)
     }
 
     // Keep the entire row plus the 6 pt gap within the 42 pt reserved by toolbarLayout.
@@ -265,7 +244,7 @@ private struct CaptureBarSurface: ViewModifier {
 }
 
 private struct CaptureButtonStyle: ButtonStyle {
-    enum Kind { case plain, selected, segment, primary, cancel }
+    enum Kind { case plain, selected, segment, primary }
 
     let kind: Kind
     @Environment(\.isEnabled) private var enabled
@@ -283,7 +262,6 @@ private struct CaptureButtonStyle: ButtonStyle {
         case .selected where scheme == .dark:
             Color(nsColor: NSColor.controlAccentColor.blended(withFraction: 0.42, of: .white) ?? .controlAccentColor)
         case .selected: .accentColor
-        case .cancel where hovered: .red
         default: .primary
         }
     }
@@ -293,7 +271,6 @@ private struct CaptureButtonStyle: ButtonStyle {
         case .primary: .accentColor
         case .selected: Color.accentColor.opacity(scheme == .dark ? 0.25 : 0.13)
         case .segment: scheme == .dark ? .white.opacity(0.16) : .white
-        case .cancel where hovered: .red.opacity(0.12)
         default: hovered && enabled ? .primary.opacity(0.08) : .clear
         }
     }

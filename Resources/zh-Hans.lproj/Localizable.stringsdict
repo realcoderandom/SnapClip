@@ -128,19 +128,5 @@
 			<string>%lld 条</string>
 		</dict>
 	</dict>
-	<key>vision.barcodes</key>
-	<dict>
-		<key>NSStringLocalizedFormatKey</key>
-		<string>%#@count@</string>
-		<key>count</key>
-		<dict>
-			<key>NSStringFormatSpecTypeKey</key>
-			<string>NSStringPluralRuleType</string>
-			<key>NSStringFormatValueTypeKey</key>
-			<string>lld</string>
-			<key>other</key>
-			<string>条码 (%lld)</string>
-		</dict>
-	</dict>
 </dict>
 </plist>

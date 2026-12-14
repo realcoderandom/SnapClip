@@ -29,22 +29,19 @@
 "capture.copyHelp" = "Copy to Clipboard (↵)";
 "capture.copying" = "Copying…";
 "capture.creatingPin" = "Creating pin…";
-"capture.discard" = "Discard screenshot and exit";
 "capture.freehand" = "Freehand (3)";
 "capture.fullWindow" = "⌥ Full Window";
 "capture.fullWindowHelp" = "Hold Option to select the entire window";
 "capture.lineWidth" = "Line width %@ pt";
 "capture.loadingPreview" = "Loading %@ preview";
-"capture.more" = "More screenshot actions";
-"capture.moreCompactHelp" = "Reselect, recognize text and QR codes, save, or pin to screen";
-"capture.moreHelp" = "Reselect or recognize text and QR codes";
 "capture.moveBottomRight" = "Move toolbar to the bottom right";
 "capture.moveTopLeft" = "Move toolbar to the top left";
 "capture.pin" = "Pin to Screen (P)";
 "capture.preparingRecognition" = "Preparing for recognition…";
 "capture.preparingSave" = "Preparing to save…";
 "capture.previewFailed" = "%@ preview failed. Using a solid fill for now.";
-"capture.recognize" = "Recognize Text and QR Codes (O)";
+"capture.recognizeCodes" = "Scan QR Codes (Q)";
+"capture.recognizeText" = "Recognize Text (O)";
 "capture.rectangle" = "Rectangle (1)";
 "capture.redact" = "Pixelate / Gaussian Blur (4)";
 "capture.reselect" = "Reselect";
@@ -87,7 +84,6 @@
 "clipboard.emptyLinks" = "No links yet";
 "clipboard.emptyText" = "No text items yet";
 "clipboard.expandText" = "Show Full Text";
-"clipboard.extractText" = "Extract Text";
 "clipboard.filterSummary" = "%@, %@";
 "clipboard.focusSearch" = "Focus search";
 "clipboard.imagePreview" = "Image Preview";
@@ -99,7 +95,6 @@
 "clipboard.moreOptions" = "More Options";
 "clipboard.navigation" = "Navigation and Filters";
 "clipboard.noMatches" = "No matching items";
-"clipboard.noResults" = "No text or QR codes found";
 "clipboard.open" = "Open";
 "clipboard.openInBrowser" = "Open in Browser";
 "clipboard.openItem" = "Open link, email, or path";
@@ -121,11 +116,11 @@
 "clipboard.quickLook" = "Quick Look";
 "clipboard.recognitionOptions" = "More Recognition Options";
 "clipboard.recognizedText" = "Recognized Text";
-"clipboard.recognizing" = "Recognizing…";
 "clipboard.requiresPermission" = "%@ (Permission Required)";
 "clipboard.rescan" = "Scan Again";
 "clipboard.restored" = "Restored";
 "clipboard.resultsCleared" = "Recognition results cleared";
+"clipboard.resultsUpdateFailed" = "Couldn’t update recognition results. Try again.";
 "clipboard.rowSummary" = "%@, %@, %@";
 "clipboard.searchFailed" = "Search failed";
 "clipboard.searchLabel" = "Search clipboard history";
@@ -147,6 +142,7 @@
 "clipboard.undoDelete" = "Undo deletion";
 "clipboard.unpin" = "Unpin";
 "clipboard.unpinShortcut" = "Unpin (⌘P)";
+"clipboard.viewQR" = "View QR Code Contents";
 "clipboard.yesterday" = "Yesterday";
 
 /* Common */
@@ -165,7 +161,8 @@
 "common.panelPlacement" = "Panel Position";
 "common.pinToScreen" = "Pin to Screen";
 "common.pinnedToScreen" = "Pinned to Screen";
-"common.recognize" = "Recognize Text and QR Codes";
+"common.recognizeQR" = "Scan QR Codes";
+"common.recognizeText" = "Recognize Text";
 "common.retry" = "Retry";
 "common.savePNG" = "Save as PNG…";
 "common.settings" = "Settings…";
@@ -242,8 +239,6 @@
 "pin.copy" = "Copy (⌘C)";
 "pin.imageCopied" = "Image copied to clipboard";
 "pin.opacity" = "Opacity";
-"pin.recognize" = "On-Device OCR and QR Scan";
-"pin.recognizeHelp" = "Recognize Text and QR Codes";
 "pin.resetSize" = "Restore Default Size";
 "pin.resetZoom" = "Reset Zoom (%@)";
 "pin.resetZoomFrom" = "Reset to %@ (currently %@)";
@@ -260,7 +255,7 @@
 "settings.bindingUnavailable" = "%@ is unavailable";
 "settings.cancelRecording" = "Cancel recording";
 "settings.cancelRecordingHelp" = "Cancel recording (Esc)";
-"settings.captureActions" = "Save, pin to screen, recognize text and QR codes";
+"settings.captureActions" = "Save, pin, recognize text, scan QR codes";
 "settings.clear" = "Clear";
 "settings.clearShortcut" = "Clear Shortcut";
 "settings.clearUnpinned" = "Clear Unpinned Items…";
@@ -275,7 +270,7 @@
 "settings.deleteAndChange" = "Delete and Change";
 "settings.duringCapture" = "During Capture";
 "settings.enableAccessibility" = "Allow Accessibility";
-"settings.escape" = "Cancel, leave the tool, return to selection, or exit capture";
+"settings.escape" = "Cancel the current action → leave the tool → reselect → exit capture";
 "settings.general" = "General";
 "settings.globalShortcuts" = "Global Shortcuts";
 "settings.grantAccess" = "Grant Access";
@@ -300,7 +295,7 @@
 "settings.recentCount" = "%lld";
 "settings.recentHelp" = "The history count and shortcuts stay in the menu when recent items are off.";
 "settings.recentInMenu" = "Recent items in menu bar";
-"settings.recognizeImages" = "Automatically scan new images for text and codes";
+"settings.recognizeImages" = "Automatically scan new images for text and QR codes";
 "settings.recordingSettingsPath" = "System Settings → Privacy & Security → Screen & System Audio Recording";
 "settings.requestPermission" = "Request Access";
 "settings.reset" = "Restore Defaults";
@@ -316,7 +311,7 @@
 "settings.skipSensitiveHelp" = "Also skips content marked as temporary or automatically generated.";
 "settings.storageSummary" = "%lld unpinned · %lld pinned";
 "settings.unavailable" = "Shortcut unavailable";
-"settings.undo" = "Undo an annotation, cancel a drag, or restore the previous selection";
+"settings.undo" = "Undo a mark, cancel a drag, or restore the selection before confirming a new one";
 "settings.undoClear" = "Undo Clear";
 "settings.unit" = "items";
 "settings.useModifier" = "Include ⌘, ⌥, or ⌃";
@@ -329,16 +324,17 @@
 "vision.cached" = "Cached";
 "vision.close" = "Close recognition results";
 "vision.closeHelp" = "Close (Esc)";
-"vision.copyAllBarcodes" = "Copy All Barcodes";
-"vision.copyBarcode" = "Copy Barcode";
+"vision.copyAllQRCodes" = "Copy All QR Code Contents";
 "vision.copyFailed" = "Couldn’t write to the clipboard. Try again.";
-"vision.copyItem" = "Copy This Barcode";
+"vision.copyItem" = "Copy This Code";
+"vision.copyQRCode" = "Copy QR Code Contents";
 "vision.copyText" = "Copy Text";
 "vision.duration" = "%@ ms";
 "vision.editableText" = "Editable recognized text";
-"vision.empty" = "No text or barcodes found";
+"vision.emptyQR" = "No QR codes found";
+"vision.emptyText" = "No text found";
 "vision.openFailed" = "Couldn’t open the link. Copy it and try again.";
-"vision.recognizing" = "Recognizing text and barcodes on this Mac…";
-"vision.resultType" = "Result Type";
-"vision.text" = "Text";
-"vision.title" = "Text and Barcodes";
+"vision.qrCodeTitle" = "QR Code Scanner";
+"vision.recognizingQRCode" = "Scanning for QR codes on this Mac…";
+"vision.recognizingText" = "Recognizing text on this Mac…";
+"vision.textTitle" = "Text Recognition";

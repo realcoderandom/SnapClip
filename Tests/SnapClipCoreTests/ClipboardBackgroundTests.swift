@@ -142,6 +142,78 @@ struct ClipboardBackgroundTests {
         #expect(await reopened.loadImageData(for: restoredImage) == png)
     }
 
+    @Test("A late automatic index only fills missing fields after a manual scan")
+    func manualScanTakesPriority() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(storageDirectory: directory, usePagedSummaries: true)
+        let first = try #require(store.addImage(pngData: Data([1]), width: 1, height: 1))
+        let second = try #require(store.addImage(pngData: Data([2]), width: 1, height: 1))
+        let enhanced = String(repeating: "Enhanced", count: 200)
+        #expect(await store.replaceOCRText(id: first.id, text: enhanced))
+        #expect(await store.replaceQRCodes(id: second.id, codes: ["Manual"]))
+        for id in [first.id, second.id] {
+            store.enqueueMissingVisionMetadata(id: id, ocrText: "Original", qrCodes: ["Background"])
+        }
+        await store.waitForPendingChanges()
+        let a = try #require(store.items.first { $0.id == first.id })
+        let b = try #require(store.items.first { $0.id == second.id })
+        #expect(await store.loadOCRText(for: a) == enhanced)
+        #expect(a.detectedQRCodes == ["Background"])
+        #expect(b.ocrText == "Original")
+        #expect(b.detectedQRCodes == ["Manual"])
+    }
+
+    @Test("Independent OCR and QR scans preserve full text, search results and history order",
+          arguments: [true, false])
+    func independentVisionUpdates(paged: Bool) async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(storageDirectory: directory, usePagedSummaries: paged)
+        let item = try #require(store.addImage(pngData: Data([1]), width: 1, height: 1))
+        let order = store.orderRevision
+        let longText = String(repeating: "文", count: 4_096) + "searchable tail"
+        let codes = ["https://example.com/scan", "条码"]
+        store.enqueueVisionMetadata(id: item.id, ocrText: longText, qrCodes: ["obsolete"])
+        #expect(await store.replaceQRCodes(id: item.id, codes: codes))
+
+        let resident = try #require(store.items.first)
+        #expect(resident.isOCRTextTruncated)
+        #expect(resident.ocrText?.count == (paged ? 128 : ClipboardItem.inlineTextPreviewLimit))
+        #expect(resident.detectedQRCodes == codes)
+        let summaries = try await store.loadSummaries(ids: [item.id])
+        let page = try #require(summaries.first)
+        #expect(page.ocrText?.count == ClipboardItem.inlineTextPreviewLimit)
+        #expect(page.detectedQRCodes == codes)
+        #expect(await store.loadOCRText(for: page) == longText)
+        #expect(try await store.searchIDs(query: "searchable tail") == [item.id])
+        #expect(try await store.searchIDs(query: "obsolete").isEmpty)
+
+        // Replacing OCR also evicts the previous full text loaded above.
+        #expect(await store.replaceOCRText(id: item.id, text: longText + " revised"))
+        #expect(await store.loadOCRText(for: resident) == longText + " revised")
+        #expect(await store.replaceOCRText(id: item.id, text: nil))
+        let cleared = try #require(store.items.first)
+        #expect(cleared.ocrText == nil && !cleared.isOCRTextTruncated)
+        #expect(cleared.detectedQRCodes == codes)
+        #expect(await store.loadOCRText(for: resident) == nil)
+        #expect(try await store.searchIDs(query: "searchable tail").isEmpty)
+        #expect(try await store.searchIDs(query: "example.com/scan") == [item.id])
+        #expect(try await store.searchIDs(query: "条码") == [item.id])
+
+        #expect(await store.replaceOCRText(id: item.id, text: longText))
+        #expect(await store.replaceQRCodes(id: item.id, codes: []))
+        #expect(store.orderRevision == order && store.revision > order)
+        #expect(store.items.first?.detectedQRCodes.isEmpty == true)
+        let reopened = ClipboardStore(storageDirectory: directory, usePagedSummaries: paged)
+        let saved = try #require(reopened.items.first)
+        #expect(saved.detectedQRCodes.isEmpty)
+        #expect(await reopened.loadOCRText(for: saved) == longText)
+        #expect(try await reopened.searchIDs(query: "searchable tail") == [item.id])
+        #expect(try await reopened.searchIDs(query: "example.com/scan").isEmpty)
+        #expect(try await reopened.searchIDs(query: "条码").isEmpty)
+    }
+
     @Test("Previews cap large text and OCR, preserve composed characters, and never replace full text")
     func previews() async throws {
         let directory = try makeDirectory()

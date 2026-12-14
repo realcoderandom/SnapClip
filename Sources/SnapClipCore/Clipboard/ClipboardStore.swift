@@ -87,14 +87,26 @@ public final class ClipboardStore {
     private let writer: ClipboardWriter
     private let reader: ClipboardSearchReader
 
+    private static var defaultStorageDirectory: URL {
+        (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("SnapClip", isDirectory: true)
+    }
+
+    /// Check before opening the store, which creates the database even on a fresh install.
+    public static func hasStoredHistory(in storageDirectory: URL? = nil) -> Bool {
+        let directory = storageDirectory ?? defaultStorageDirectory
+        return ["history.sqlite", "history.json"].contains { name in
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
+        }
+    }
+
     /// Synchronous opening is retained for clients that require a populated store on return.
     /// The desktop app queues opening and migration before the first clipboard event.
     public init(
         storageDirectory: URL? = nil, maxItems: Int = 300,
         loadInBackground: Bool = false, usePagedSummaries: Bool = false
     ) {
-        let baseDir = storageDirectory ?? (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("SnapClip", isDirectory: true)
+        let baseDir = storageDirectory ?? Self.defaultStorageDirectory
         storageDirectoryURL = baseDir
         databaseFileURL = baseDir.appendingPathComponent("history.sqlite")
         usesPagedSummaries = usePagedSummaries
@@ -210,6 +222,32 @@ public final class ClipboardStore {
 
     public func enqueueVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
         enqueue { $0.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes) }
+    }
+
+    /// Manual recognition can finish while an automatic index job is in flight.
+    /// Check the latest values on the writer, including not-yet-published updates.
+    public func enqueueMissingVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
+        enqueue { storage in
+            guard let item = storage.items.first(where: { $0.id == id }) else { return }
+            let needsText = !item.hasOCRText && ocrText != nil
+            let needsCodes = !item.hasQRCodes && !qrCodes.isEmpty
+            if needsText && needsCodes {
+                storage.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes)
+            } else if needsText {
+                _ = storage.updateOCRText(id: id, text: ocrText)
+            } else if needsCodes {
+                _ = storage.updateQRCodes(id: id, codes: qrCodes)
+            }
+        }
+    }
+
+    public func replaceOCRText(id: UUID, text: String?) async -> Bool {
+        await perform { $0.updateOCRText(id: id, text: text) }
+    }
+
+    /// A QR scan must never write a truncated OCR summary back to storage.
+    public func replaceQRCodes(id: UUID, codes: [String]) async -> Bool {
+        await perform { $0.updateQRCodes(id: id, codes: codes) }
     }
 
     public func enqueueMaxItems(_ limit: Int) {
@@ -550,19 +588,38 @@ private final class ClipboardStorage {
     func updateVisionMetadata(id: UUID, ocrText: String?, qrCodes: [String]) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         let saved = (try? database?.updateVisionMetadata(id: id, ocrText: ocrText, qrCodes: qrCodes)) != nil
+        setOCRSummary(at: idx, text: ocrText, saved: saved)
+        items[idx].detectedQRCodes = qrCodes
+        revision &+= 1
+    }
+
+    func updateOCRText(id: UUID, text: String?) -> Bool {
+        guard let idx = items.firstIndex(where: { $0.id == id }), let database,
+              (try? database.updateOCRText(id: id, text: text)) == true else { return false }
+        setOCRSummary(at: idx, text: text, saved: true)
+        revision &+= 1
+        return true
+    }
+
+    func updateQRCodes(id: UUID, codes: [String]) -> Bool {
+        guard let idx = items.firstIndex(where: { $0.id == id }), let database,
+              (try? database.updateQRCodes(id: id, codes: codes)) == true else { return false }
+        items[idx].detectedQRCodes = codes
+        revision &+= 1
+        return true
+    }
+
+    private func setOCRSummary(at idx: Int, text ocrText: String?, saved: Bool) {
+        let key = Self.ocrCacheKey(for: items[idx].id)
+        fullTextCache.removeObject(forKey: key)
         if let ocrText, ocrText.utf8.count > summaryLimit, ocrText.count > summaryLimit {
             items[idx].ocrText = String(ocrText.prefix(summaryLimit))
             items[idx].isOCRTextTruncated = true
-            let key = Self.ocrCacheKey(for: id)
-            fullTextCache.removeObject(forKey: key)
             if !saved { cacheFullString(ocrText, key: key) }
         } else {
             items[idx].ocrText = ocrText
             items[idx].isOCRTextTruncated = false
-            fullTextCache.removeObject(forKey: Self.ocrCacheKey(for: id))
         }
-        items[idx].detectedQRCodes = qrCodes
-        revision &+= 1
     }
 
     func togglePin(id: UUID) {

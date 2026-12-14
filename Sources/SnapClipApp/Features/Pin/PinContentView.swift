@@ -16,7 +16,7 @@ struct PinContentView: View {
     let state: PinWindowViewState
     let onCopy: () -> Void
     let onSave: () -> Void
-    let onOCR: () -> Void
+    let onRecognize: (VisionRecognitionMode) -> Void
     let onSetOpacity: (CGFloat) -> Void
     let onZoomIn: () -> Void
     let onZoomOut: () -> Void
@@ -32,7 +32,7 @@ struct PinContentView: View {
         state: PinWindowViewState,
         onCopy: @escaping () -> Void,
         onSave: @escaping () -> Void,
-        onOCR: @escaping () -> Void,
+        onRecognize: @escaping (VisionRecognitionMode) -> Void,
         onSetOpacity: @escaping (CGFloat) -> Void,
         onZoomIn: @escaping () -> Void,
         onZoomOut: @escaping () -> Void,
@@ -44,7 +44,7 @@ struct PinContentView: View {
         self.state = state
         self.onCopy = onCopy
         self.onSave = onSave
-        self.onOCR = onOCR
+        self.onRecognize = onRecognize
         self.onSetOpacity = onSetOpacity
         self.onZoomIn = onZoomIn
         self.onZoomOut = onZoomOut
@@ -126,7 +126,8 @@ struct PinContentView: View {
             Button(L10n.Pin.copy) { onCopy() }
             if isImagePin {
                 Button(L10n.Pin.savePNG) { onSave() }
-                Button(L10n.Pin.recognize) { onOCR() }
+                Button(L10n.Common.recognizeText) { onRecognize(.text) }
+                Button(L10n.Common.recognizeQR) { onRecognize(.qrCode) }
                 Divider()
                 Button(L10n.Pin.zoomIn) { onZoomIn() }
                 Button(L10n.Pin.zoomOut) { onZoomOut() }
@@ -221,10 +222,23 @@ struct PinContentView: View {
     }
 
     private var hoverToolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            if isImagePin && state.isScaled {
+                toolbarButtons(showZoom: true, showRecognition: true)
+            }
+            if isImagePin {
+                toolbarButtons(showZoom: false, showRecognition: true)
+            }
+            // Both recognition commands remain available in the context menu.
+            toolbarButtons(showZoom: false, showRecognition: false)
+        }
+    }
+
+    private func toolbarButtons(showZoom: Bool, showRecognition: Bool) -> some View {
         let compact = state.currentSize.width < 176
 
         return HStack(spacing: compact ? 2 : 4) {
-            if isImagePin && state.isScaled && !compact {
+            if showZoom {
                 Button(action: onResetSize) {
                     Text(state.zoomPercentageText)
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
@@ -249,15 +263,9 @@ struct PinContentView: View {
             .accessibilityLabel(state.justCopied ? L10n.Common.copied : L10n.Common.copy)
             .help(L10n.Pin.copy)
 
-            if isImagePin && !compact {
-                Button(action: onOCR) {
-                    Image(systemName: "text.viewfinder")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.Common.recognize)
-                .help(L10n.Pin.recognizeHelp)
+            if showRecognition {
+                recognitionButton(.text, title: L10n.Common.recognizeText, symbol: "text.viewfinder")
+                recognitionButton(.qrCode, title: L10n.Common.recognizeQR, symbol: "qrcode")
             }
 
             Button(action: onClose) {
@@ -278,6 +286,18 @@ struct PinContentView: View {
                 .strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
         )
         .clipShape(Capsule())
+        .fixedSize()
+    }
+
+    private func recognitionButton(_ mode: VisionRecognitionMode, title: String, symbol: String) -> some View {
+        Button { onRecognize(mode) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .help(title)
     }
 
     private var zoomBadgeOverlay: some View {

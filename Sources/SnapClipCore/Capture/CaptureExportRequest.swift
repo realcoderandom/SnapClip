@@ -9,6 +9,7 @@ public struct CaptureExportRequest: Sendable {
         case save(CGImage)
         case pin(CGImage, screenRect: CGRect)
         case ocr(CGImage)
+        case qrCode(CGImage)
     }
 
     private static let signposter = OSSignposter(subsystem: "SnapClip", category: "Capture")
@@ -66,7 +67,9 @@ public struct CaptureExportRequest: Sendable {
             // The save panel and PNG encoding can run concurrently.
             return .save(rendered)
         case .ocr:
-            return .ocr(rendered)
+            return .ocr(recognitionImage(rendered))
+        case .qrCode:
+            return .qrCode(recognitionImage(rendered))
         case .pin:
             let screenRect = CGRect(
                 x: screenFrame.minX + selection.minX, y: screenFrame.maxY - selection.maxY,
@@ -74,5 +77,28 @@ public struct CaptureExportRequest: Sendable {
             )
             return .pin(rendered, screenRect: screenRect)
         }
+    }
+
+    private func recognitionImage(_ crop: CGImage) -> CGImage {
+        // Apply the existing Vision limit before the overlay releases the display.
+        // The analysis and retry closures then retain only the bounded pixels.
+        let limit = VisionRecognitionService.defaultMaxAnalysisDimension
+        if max(crop.width, crop.height) > limit {
+            return VisionRecognitionService.downscaleIfNeeded(crop, maxDimension: limit)
+        }
+        // A plain CGImage crop retains the entire display through analysis and retry.
+        // Marked images already have their own bitmap. Avoid copying large selections.
+        guard annotations.isEmpty,
+              crop.width * crop.height <= displayImage.width * displayImage.height / 2,
+              let space = crop.colorSpace,
+              let context = CGContext(
+                  data: nil, width: crop.width, height: crop.height,
+                  bitsPerComponent: crop.bitsPerComponent, bytesPerRow: 0,
+                  space: space, bitmapInfo: crop.bitmapInfo.rawValue
+              ) else { return crop }
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .none
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        return context.makeImage() ?? crop
     }
 }
