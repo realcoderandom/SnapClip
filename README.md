@@ -23,11 +23,21 @@
 
 SnapClip is a native menu bar app for **macOS 14 Sonoma or later**. Grab the latest DMG from [GitHub Releases](https://github.com/realcoderandom/SnapClip/releases/latest) — `arm64` for Apple Silicon, or `x86_64` for Intel.
 
-Open the DMG, drag SnapClip into Applications, and launch it. Click the menu bar icon anytime to see what you’ve recently copied.
+Open the DMG, drag SnapClip into Applications, then double-click it there. Once it’s running, click the SnapClip icon in the menu bar to see your clipboard history.
 
 > **Note:** The prebuilt `v0.2.0` DMG ships with a Simplified Chinese UI only. To get the English interface shown here, [build from source](#build-from-source).
->
-> Release builds are ad-hoc signed and not notarized by Apple. If macOS says it can’t verify the developer on first launch, make sure you downloaded it from this repository, then follow [Apple’s steps to open it](https://support.apple.com/en-us/102445).
+
+### If macOS blocks SnapClip on first launch
+
+The app in the DMG uses an ad hoc signature and hasn’t been notarized by Apple. On first launch, macOS may say it can’t verify the developer or check the app for malicious software.
+
+If you see either warning, proceed only if you’re sure the DMG came from this repository’s GitHub Releases and hasn’t been tampered with.
+
+1. Dismiss the alert and go to **System Settings → Privacy & Security**.
+2. Scroll down to **Security**, find the message about SnapClip, and click **Open Anyway**. On some versions of macOS, click **Open** first to reveal this option.
+3. Follow the prompts to confirm that you want to open SnapClip and authenticate if asked.
+
+If you don’t see SnapClip in settings, double-click it in Applications again and return to settings. **Open Anyway** is available for about an hour after you try to open the app. See [Apple’s guide](https://support.apple.com/guide/mac-help/mh40616/mac) for details.
 
 ## Features
 

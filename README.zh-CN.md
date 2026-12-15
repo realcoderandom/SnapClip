@@ -23,9 +23,19 @@
 
 SnapClip 是一款原生 macOS 菜单栏应用，支持 **macOS 14 Sonoma 及以上**。前往 [GitHub Releases](https://github.com/realcoderandom/SnapClip/releases/latest) 下载 DMG 安装包即可——Apple 芯片（M 系列）选 `arm64`，Intel 芯片选 `x86_64`。
 
-打开 DMG，把 SnapClip 拖进「应用程序」就能直接用。启动后点击菜单栏图标，最近复制过的内容都在这里。
+打开 DMG，把 SnapClip 拖进「应用程序」文件夹，再从那里双击打开。启动后，点击菜单栏里的 SnapClip 图标即可查看剪贴板历史。
 
-> 发布包目前使用临时签名，未经 Apple 公证。首次打开如果遇到 macOS 拦截提示「无法验证开发者」，确认安装包是从本仓库下载的之后，按 [Apple 官方说明](https://support.apple.com/zh-cn/102445) 放行即可。
+### 首次打开时被 macOS 拦截怎么办？
+
+DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple 公证。首次启动时，macOS 可能会提示无法验证开发者，或无法检查应用是否包含恶意软件。
+
+如果看到上述提示，请先确认安装包来自本仓库的 GitHub Releases 且未被篡改，再按以下步骤操作。
+
+1. 关闭提示，前往 **系统设置 → 隐私与安全性**。
+2. 向下滚动到「安全性」，找到关于 SnapClip 的提示，点击 **「仍要打开」**。部分 macOS 版本需先点击「打开」才会显示这个选项。
+3. 按照屏幕提示确认打开 SnapClip，必要时验证身份。
+
+如果设置里没有 SnapClip 的提示，请重新双击「应用程序」里的 SnapClip，再回到设置查看。「仍要打开」按钮仅在尝试打开应用后约一小时内可用。详见 [Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
 
 ## 功能
 
