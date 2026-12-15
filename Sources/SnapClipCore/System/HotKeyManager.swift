@@ -81,7 +81,11 @@ public final class HotKeyManager {
 
     @discardableResult
     public func registerDefaults(from settings: AppSettings) -> Set<HotKeyAction> {
-        _ = installBindings(requiring: [], bindingFor: settings.binding(for:))
+        _ = installBindings(
+            requiring: [],
+            prioritizing: settings.isCustomBinding(for:),
+            bindingFor: settings.binding(for:)
+        )
         return failedActions
     }
 
@@ -92,7 +96,7 @@ public final class HotKeyManager {
         }
         // Recording suspends all registrations. An unrelated unavailable shortcut
         // must not block editing a working one or disabling a broken one.
-        let failure = installBindings(requiring: [action]) {
+        let failure = installBindings(requiring: [action], prioritizing: settings.isCustomBinding(for:)) {
             $0 == action ? binding : settings.binding(for: $0)
         }
         if let failure {
@@ -131,11 +135,14 @@ public final class HotKeyManager {
     /// available. Resetting all shortcuts can also swap two existing bindings.
     private func installBindings(
         requiring required: Set<HotKeyAction>,
+        prioritizing isCustom: (HotKeyAction) -> Bool = { _ in false },
         bindingFor: (HotKeyAction) -> HotKeyBinding?
     ) -> HotKeyAction? {
         var next: [UInt32: Registration] = [:]
         var failures = Set<HotKeyAction>()
-        for action in HotKeyAction.allCases {
+        // A new default can collide with a shortcut saved on an earlier version.
+        let actions = HotKeyAction.allCases.sorted { isCustom($0) && !isCustom($1) }
+        for action in actions {
             guard let binding = bindingFor(action) else { continue }
             let existing = registrations.first { $0.value.binding.matchesKeyCombination(binding) }
             if let id = existing?.key ?? reserve(binding), next[id] == nil {

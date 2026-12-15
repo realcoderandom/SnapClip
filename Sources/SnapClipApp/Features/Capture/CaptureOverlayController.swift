@@ -396,7 +396,7 @@ private final class OverlayPanel: NSPanel {
     var onOptionReturn: (() -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
-        // A modifier can predate the overlay (the capture shortcut uses Option).
+        // Option may already be held when a custom capture shortcut opens the overlay.
         // Also handle flagsChanged during a stationary drag, before SwiftUI commits it.
         switch event.type {
         case .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown:

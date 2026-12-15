@@ -71,7 +71,7 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 
 | Shortcut | Action |
 | --- | --- |
-| `⌥⇧A` | Take a screenshot |
+| `⌃1` | Take a screenshot |
 | `⌥⇧V` | Toggle clipboard history |
 | `⌥⇧P` | Pin the top clipboard item to screen |
 

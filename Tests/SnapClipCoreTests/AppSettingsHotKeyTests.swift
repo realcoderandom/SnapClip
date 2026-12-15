@@ -33,6 +33,12 @@ struct AppSettingsHotKeyTests {
         let settings = AppSettings(defaults: defaults)
         #expect(!settings.hasCustomHotKeyBindings)
         #expect(settings.binding(for: .toggleClipboard) == HotKeyAction.toggleClipboard.defaultBinding)
+        let defaultCapture = try #require(
+            HotKeyBinding.make(keyCode: UInt32(kVK_ANSI_1), cocoaModifiers: [.control])
+        )
+        #expect(settings.binding(for: .captureRegion) == defaultCapture)
+        #expect(defaultCapture.displayLabel == "⌃1")
+        #expect(defaultCapture.keycapTokens == ["⌃", "1"])
 
         let customCapture = try #require(
             HotKeyBinding.make(keyCode: UInt32(kVK_ANSI_X), cocoaModifiers: [.command, .shift])
@@ -53,14 +59,34 @@ struct AppSettingsHotKeyTests {
         #expect(reloaded.binding(for: .toggleClipboard) == HotKeyAction.toggleClipboard.defaultBinding)
 
         // Setting back to the default combination clears the override.
-        reloaded.setBinding(HotKeyAction.captureRegion.defaultBinding, for: .captureRegion)
+        reloaded.setBinding(defaultCapture, for: .captureRegion)
         #expect(!reloaded.isCustomBinding(for: .captureRegion))
 
         reloaded.resetAllBindings()
         #expect(!reloaded.hasCustomHotKeyBindings)
 
         let reloadedAfterReset = AppSettings(defaults: defaults)
+        #expect(reloadedAfterReset.binding(for: .captureRegion) == defaultCapture)
         #expect(reloadedAfterReset.binding(for: .pinLatestClipboard) == HotKeyAction.pinLatestClipboard.defaultBinding)
+    }
+
+    @Test("A saved Control-1 shortcut takes priority over the new capture default")
+    func savedShortcutKeepsControlOne() throws {
+        let suiteName = "SnapClipTests.HotKeyUpgrade.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controlOne = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_ANSI_1), cocoaModifiers: [.control]))
+        AppSettings(defaults: defaults).setBinding(controlOne, for: .pinLatestClipboard)
+
+        let settings = AppSettings(defaults: defaults)
+        let manager = HotKeyManager(registry: TestHotKeyRegistry())
+        #expect(manager.registerDefaults(from: settings) == [.captureRegion])
+        #expect(manager.activeBinding(for: .pinLatestClipboard) == controlOne)
+        #expect(manager.activeBinding(for: .captureRegion) == nil)
+
+        #expect(manager.update(nil, for: .pinLatestClipboard, in: settings) == nil)
+        #expect(manager.activeBinding(for: .captureRegion) == controlOne)
+        #expect(manager.failedActions.isEmpty)
     }
 
     @Test("Detects conflicting hotkey across other actions")

@@ -36,9 +36,9 @@ public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable 
             )
         case .captureRegion:
             return HotKeyBinding(
-                keyCode: UInt32(kVK_ANSI_A),
-                modifiers: UInt32(optionKey | shiftKey),
-                displayLabel: "⌥⇧A"
+                keyCode: UInt32(kVK_ANSI_1),
+                modifiers: UInt32(controlKey),
+                displayLabel: "⌃1"
             )
         case .pinLatestClipboard:
             return HotKeyBinding(
