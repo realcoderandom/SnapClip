@@ -17,6 +17,8 @@ permissions:
 jobs:
   build-dmg:
     runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
     steps:
       - name: Checkout
@@ -44,7 +46,10 @@ jobs:
           echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: swift test
+        run: |
+          xcodebuild -version
+          swift --version
+          swift test
 
       - name: Build & package arm64 DMG
         env:

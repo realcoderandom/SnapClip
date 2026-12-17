@@ -1,6 +1,8 @@
 import AppKit
 import SnapClipCore
-import VisionKit
+// Xcode 16's VisionKit lacks Sendable on ImageAnalysis. Only the main actor
+// consumes the result and installs it on the overlay.
+@preconcurrency import VisionKit
 
 @MainActor
 protocol PinLiveTextHost: AnyObject {
