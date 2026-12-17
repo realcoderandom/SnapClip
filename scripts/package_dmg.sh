@@ -29,6 +29,9 @@ APP_VERSION="$VERSION" \
 SIGN_IDENTITY="${SIGN_IDENTITY:--}" \
 "$ROOT_DIR/scripts/bundle_app.sh" release "$ARCH"
 
+# Check the signed bundle that will go into this DMG, including its embedded updater.
+python3 "$ROOT_DIR/scripts/check_macos_compatibility.py" "$DMG_STAGE_DIR/$APP_NAME.app" "$ARCH"
+
 ln -s /Applications "$DMG_STAGE_DIR/Applications"
 
 echo "Creating DMG: $DMG_PATH"

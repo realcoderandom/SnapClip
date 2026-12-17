@@ -16,11 +16,19 @@ permissions:
 
 jobs:
   build-dmg:
-    runs-on: macos-15
+    runs-on: xcode-27
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
 
     steps:
+      - name: Verify Xcode 27.2
+        run: |
+          toolchain="$(xcodebuild -version)"
+          echo "$toolchain"
+          grep -Fxq 'Xcode 27.2' <<< "$toolchain"
+          swift --version
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -46,12 +54,9 @@ jobs:
           echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: |
-          xcodebuild -version
-          swift --version
-          swift test
+        run: swift test
 
-      - name: Build & package arm64 DMG
+      - name: Build arm64 DMG and verify macOS 14 compatibility
         env:
           APP_VERSION: ${{ steps.version.outputs.value }}
           APP_BUILD_NUMBER: ${{ github.run_number }}
@@ -60,7 +65,7 @@ jobs:
           chmod +x scripts/bundle_app.sh scripts/package_dmg.sh
           ./scripts/package_dmg.sh arm64 "$APP_VERSION"
 
-      - name: Build & package x86_64 DMG
+      - name: Build x86_64 DMG and verify macOS 14 compatibility
         env:
           APP_VERSION: ${{ steps.version.outputs.value }}
           APP_BUILD_NUMBER: ${{ github.run_number }}

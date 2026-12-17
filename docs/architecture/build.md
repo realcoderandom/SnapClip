@@ -24,9 +24,11 @@ Release 和显式覆盖输出目录、版本、更新地址或公钥的预览包
 
 ## 分发链路
 
-[package_dmg.sh](../../scripts/package_dmg.sh) 分别为 `arm64` 和 `x86_64` 构建 Release 应用。每次使用独立临时目录，放入应用和指向「应用程序」的链接，待 `hdiutil` 成功后再移出 `SnapClip-<版本>-<架构>.dmg`。
+[发布工作流](../../.github/workflows/release-dmg.yml) 在 GitHub 的 `xcode-27` 构建机上指定 Xcode 27.2，启动时核对实际版本。应用的最低运行版本保持为 macOS 14.0。
 
-[发布工作流](../../.github/workflows/release-dmg.yml) 支持推送 `v*` 标签和手动触发。标签去掉开头的 `v` 后作为版本号，非标签运行读取手动输入或模板版本。工作流先运行测试，再打包两个架构并生成 SHA-256 校验文件。只有匹配发布标签的运行才发布 GitHub Release。核对某个安装包的版本时，应读取产物中的 `CFBundleShortVersionString` 和 `CFBundleVersion`，打包时的 `APP_VERSION` 和 `APP_BUILD_NUMBER` 可以覆盖模板值。
+[package_dmg.sh](../../scripts/package_dmg.sh) 分别为 `arm64` 和 `x86_64` 构建 Release 应用。签名后，[兼容性检查](../../scripts/check_macos_compatibility.py) 核对主应用的 `LSMinimumSystemVersion` 和对应架构的 Mach-O `minos` 均为 14.0。内嵌的 Sparkle 框架和辅助程序也必须包含目标架构，最低版本可以更低。检查通过后才用 `hdiutil` 封装 DMG。更新清单中的 `minimumSystemVersion` 必须与应用声明一致。
+
+工作流支持推送 `v*` 标签和手动触发。标签去掉开头的 `v` 后作为版本号，非标签运行读取手动输入或模板版本。工作流先运行测试，再打包两个架构并生成 SHA-256 校验文件。只有匹配发布标签的运行才发布 GitHub Release。核对某个安装包的版本时，应读取产物中的 `CFBundleShortVersionString` 和 `CFBundleVersion`，打包时的 `APP_VERSION` 和 `APP_BUILD_NUMBER` 可以覆盖模板值。
 
 ## 更新检查
 

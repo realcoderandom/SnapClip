@@ -9,6 +9,7 @@ set -euo pipefail
 export -n SPARKLE_PRIVATE_KEY
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MINIMUM_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$ROOT_DIR/Resources/Info.plist")"
 TOOLS="$ROOT_DIR/.build/artifacts/sparkle/Sparkle/bin"
 BUILD_DIR="${OUTPUT_DIR:-$ROOT_DIR/build}"
 RELEASES="https://github.com/realcoderandom/SnapClip/releases"
@@ -32,13 +33,13 @@ for arch in arm64 x86_64; do
 
   # generate_appcast may only warn and omit the archive signature when
   # the embedded SUPublicEDKey does not match the supplied private key.
-  signature="$(python3 - "$feed" "$BUILD_DIR/$archive" "$PREFIX" "$arch" <<'PY'
+  signature="$(python3 - "$feed" "$BUILD_DIR/$archive" "$PREFIX" "$arch" "$MINIMUM_MACOS" <<'PY'
 import os
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-feed, archive, prefix, arch = sys.argv[1:]
+feed, archive, prefix, arch, minimum_macos = sys.argv[1:]
 sparkle = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 channel, = ET.parse(feed).findall("channel")
 item, = channel.findall("item")
@@ -46,6 +47,8 @@ enclosure, = item.findall("enclosure")
 signature = enclosure.get(sparkle + "edSignature")
 if not signature:
     sys.exit(f"{feed}: missing DMG signature, check SUPublicEDKey and SPARKLE_PRIVATE_KEY")
+if item.findtext(sparkle + "minimumSystemVersion") != minimum_macos:
+    sys.exit(f"{feed}: expected Sparkle minimumSystemVersion {minimum_macos}")
 if (channel.findtext(sparkle + "bundleIdentifier") != "com.snapclip.app"
         or item.findtext(sparkle + "version") != os.environ["APP_BUILD_NUMBER"]
         or item.findtext(sparkle + "shortVersionString") != os.environ["APP_VERSION"]
