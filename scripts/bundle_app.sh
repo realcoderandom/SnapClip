@@ -28,11 +28,36 @@ if [[ ! -f "$BIN_PATH" ]]; then
   exit 1
 fi
 
+# The host running CI may have a different architecture from the update target.
+BUILT_ARCH="$(lipo -archs "$BIN_PATH")"
+case "$BUILT_ARCH" in
+  arm64|x86_64) ;;
+  *)
+    echo "Error: Expected a single supported architecture, got '$BUILT_ARCH'." >&2
+    exit 1
+    ;;
+esac
+if [[ -n "$ARCH" && "$BUILT_ARCH" != "$ARCH" ]]; then
+  echo "Error: Expected binary arch '$ARCH', got '$BUILT_ARCH'." >&2
+  exit 1
+fi
+
+SPARKLE_DIR="$ROOT_DIR/.build/artifacts/sparkle/Sparkle"
+FRAMEWORK="$SPARKLE_DIR/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+if [[ ! -x "$FRAMEWORK/Autoupdate" || ! -x "$FRAMEWORK/Updater.app/Contents/MacOS/Updater" ]]; then
+  echo "Error: Missing Sparkle update helpers in $FRAMEWORK" >&2
+  exit 1
+fi
+
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Frameworks"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+
+# Preserve the framework's version symlinks and the helpers' own signatures and entitlements.
+ditto "$FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+cp "$SPARKLE_DIR/LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
 
 if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
   cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
@@ -49,8 +74,15 @@ done
 sed \
   -e "s|\$(EXECUTABLE_NAME)|$APP_NAME|g" \
   -e "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|$BUNDLE_ID|g" \
+  -e "s|appcast-auto\.xml|appcast-$BUILT_ARCH.xml|g" \
   "$ROOT_DIR/Resources/Info.plist" > "$APP_BUNDLE/Contents/Info.plist"
 
+if [[ -n "${SPARKLE_FEED_URL:-}" ]]; then
+  plutil -replace SUFeedURL -string "$SPARKLE_FEED_URL" "$APP_BUNDLE/Contents/Info.plist"
+fi
+if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+  plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_ED_KEY" "$APP_BUNDLE/Contents/Info.plist"
+fi
 if [[ -n "${APP_VERSION:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_BUNDLE/Contents/Info.plist"
 fi
@@ -67,9 +99,9 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
     SIGN_IDENTITY="-"
   fi
 fi
-if command -v codesign >/dev/null 2>&1; then
-  echo "Signing $APP_BUNDLE with identity: $SIGN_IDENTITY"
-  codesign --force --deep --sign "$SIGN_IDENTITY" --entitlements "$ROOT_DIR/Resources/SnapClip.entitlements" "$APP_BUNDLE"
-fi
+
+echo "Signing $APP_BUNDLE with identity: $SIGN_IDENTITY"
+codesign --force --sign "$SIGN_IDENTITY" --entitlements "$ROOT_DIR/Resources/SnapClip.entitlements" "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "App bundle ready: $APP_BUNDLE"

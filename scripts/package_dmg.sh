@@ -15,7 +15,7 @@ case "$ARCH" in
     ;;
 esac
 
-BUILD_DIR="$ROOT_DIR/build"
+BUILD_DIR="${OUTPUT_DIR:-$ROOT_DIR/build}"
 DMG_PATH="$BUILD_DIR/${APP_NAME}-${VERSION}-${ARCH}.dmg"
 mkdir -p "$BUILD_DIR"
 
@@ -28,13 +28,6 @@ OUTPUT_DIR="$DMG_STAGE_DIR" \
 APP_VERSION="$VERSION" \
 SIGN_IDENTITY="${SIGN_IDENTITY:--}" \
 "$ROOT_DIR/scripts/bundle_app.sh" release "$ARCH"
-
-BIN_PATH="$DMG_STAGE_DIR/$APP_NAME.app/Contents/MacOS/$APP_NAME"
-BUILT_ARCHS="$(lipo -archs "$BIN_PATH")"
-if [[ "$BUILT_ARCHS" != "$ARCH" ]]; then
-  echo "Error: Expected binary arch '$ARCH', got '$BUILT_ARCHS'." >&2
-  exit 1
-fi
 
 ln -s /Applications "$DMG_STAGE_DIR/Applications"
 

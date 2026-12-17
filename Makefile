@@ -1,4 +1,4 @@
-.PHONY: build test icon app release dmg dmg-all run clean-cache clean xcode
+.PHONY: build test test-updates setup-updates icon app release dmg dmg-all run clean-cache clean xcode
 
 XCODE_DEV_DIR := $(shell [ -d /Applications/Xcode.app/Contents/Developer ] && echo /Applications/Xcode.app/Contents/Developer)
 ENV_PREFIX := $(if $(XCODE_DEV_DIR),DEVELOPER_DIR=$(XCODE_DEV_DIR),)
@@ -8,6 +8,12 @@ build:
 
 test:
 	$(ENV_PREFIX) swift test
+
+test-updates:
+	$(ENV_PREFIX) ./scripts/test_updates.sh
+
+setup-updates:
+	$(ENV_PREFIX) ./scripts/setup_updates.sh
 
 icon:
 	$(ENV_PREFIX) swift scripts/generate_app_icon.swift

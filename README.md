@@ -25,7 +25,11 @@ SnapClip is a native menu bar app for **macOS 14 Sonoma or later**. Grab the lat
 
 Open the DMG, drag SnapClip into Applications, then double-click it there. Once it’s running, click the SnapClip icon in the menu bar to see your clipboard history.
 
-> **Note:** The prebuilt `v0.2.0` DMG ships with a Simplified Chinese UI only. To get the English interface shown here, [build from source](#build-from-source).
+### In-app updates
+
+Choose **Check for Updates…** from the menu bar to review release notes and install an update. SnapClip checks daily by default and shows a dot on the menu bar icon when an update is available. Turn off **Automatically check for updates** in **Settings → General** to check manually. SnapClip asks before installing and restarting.
+
+If you're running v0.4.1 or earlier, manually install a version with the updater once. Updates preserve local history and settings. Because SnapClip uses ad hoc signing, macOS may ask you to grant Screen Recording or Accessibility access again.
 
 ### If macOS blocks SnapClip on first launch
 
@@ -113,7 +117,7 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 
 ## Privacy and permissions
 
-Everything stays on your Mac. SnapClip stores clipboard history and images locally in `~/Library/Application Support/SnapClip/`. From **Settings → General → History**, you can jump straight to that folder, change the history limit, or clear unpinned items.
+SnapClip stores clipboard history and images locally in `~/Library/Application Support/SnapClip/`. From **Settings → General → History**, you can jump straight to that folder, change the history limit, or clear unpinned items. Update checks contact GitHub Releases without uploading clipboard contents, screenshots, or recognition results.
 
 Content flagged by other apps as sensitive, temporary, or auto-generated (such as passwords from a password manager) is skipped by default. About to share your screen? Set **Recent items in menu bar** to **Off** so previews stay hidden.
 
@@ -141,9 +145,12 @@ Run `make test` for the test suite, or `make xcode` to open the project in Xcode
 | --- | --- |
 | `make app` / `make release` | Build a debug or release `build/SnapClip.app` |
 | `make dmg` / `make dmg-all` | Package a DMG for your Mac’s architecture, or build separate Apple Silicon and Intel DMGs |
+| `make test-updates` | Build and verify both update packages and feeds with a temporary signing key |
 | `make clean-cache` / `make clean` | Clear build caches, or also remove apps and DMGs under `build/` |
 
 To sign a local build with a specific certificate, run `SIGN_IDENTITY="Certificate Name" make app`. See the [Makefile](Makefile) and [bundling script](scripts/bundle_app.sh) for details.
+
+Release maintainers can follow the [update signing guide (Simplified Chinese)](docs/updates.md) for one-time setup.
 
 </details>
 

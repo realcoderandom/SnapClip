@@ -33,10 +33,15 @@ extension L10n {
         static let closeAllPins = L10n.text("menu.closeAllPins", "关闭所有贴图")
         static let recent = L10n.text("menu.recent", "最近复制")
         static let preferences = L10n.text("menu.preferences", "偏好设置…")
+        static let checkForUpdates = L10n.text("menu.checkForUpdates", "检查更新…")
         static let quit = L10n.text("menu.quit", "退出 SnapClip")
         static let itemUnavailable = L10n.text("menu.itemUnavailable", "记录已不可用")
         static let copyHint = L10n.text("menu.copyHint", "复制 ↵")
         static let previewUnavailable = L10n.text("menu.previewUnavailable", "预览不可用")
+
+        static func updateAvailable(_ version: String) -> String {
+            L10n.text("menu.updateAvailable", "SnapClip \(version) 已发布")
+        }
 
         static func copyItem(kind: String, summary: String, age: String) -> String {
             L10n.text("menu.copyItem", "复制\(kind)，\(summary)，\(age)")

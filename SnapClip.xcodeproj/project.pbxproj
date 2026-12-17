@@ -13,6 +13,7 @@
 		AA0000010000000000000004 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = EE0000010000000000000001 /* Localizable.strings */; };
 		AA0000010000000000000005 /* Localizable.stringsdict in Resources */ = {isa = PBXBuildFile; fileRef = EE0000010000000000000002 /* Localizable.stringsdict */; };
 		AA0000010000000000000006 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = EE0000010000000000000003 /* InfoPlist.strings */; };
+		AA0000010000000000000007 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AB0000010000000000000002 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -78,6 +79,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000010000000000000001 /* libSnapClipCore.a in Frameworks */,
+				AA0000010000000000000007 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -165,6 +167,9 @@
 				SS0000010000000000000002 /* Sources/SnapClipApp */,
 			);
 			name = SnapClip;
+			packageProductDependencies = (
+				AB0000010000000000000002 /* Sparkle */,
+			);
 			productName = SnapClip;
 			productReference = BB0000010000000000000002 /* SnapClip.app */;
 			productType = "com.apple.product-type.application";
@@ -209,6 +214,9 @@
 			);
 			mainGroup = GG0000010000000000000001;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AB0000010000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = GG0000010000000000000002 /* Products */;
 			projectDirPath = "";
@@ -362,14 +370,14 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 11;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.5.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lsqlite3",
@@ -386,14 +394,14 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 11;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.5.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lsqlite3",
@@ -471,6 +479,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		AB0000010000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.11.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AB0000010000000000000002 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB0000010000000000000001 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = PP0000010000000000000001 /* Project object */;
 }

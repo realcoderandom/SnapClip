@@ -214,6 +214,7 @@
 
 /* Menu */
 "menu.capturing" = "正在截屏…";
+"menu.checkForUpdates" = "检查更新…";
 "menu.closeAllPins" = "关闭所有贴图";
 "menu.copyHint" = "复制 ↵";
 "menu.copyItem" = "复制%@，%@，%@";
@@ -224,6 +225,7 @@
 "menu.quit" = "退出 SnapClip";
 "menu.recent" = "最近复制";
 "menu.toolTip" = "SnapClip — 剪贴板、截屏、贴图和端侧识别";
+"menu.updateAvailable" = "SnapClip %@ 已发布";
 
 /* Model */
 "model.emptyText" = "空文本";
@@ -252,6 +254,7 @@
 "settings.accessibility" = "辅助功能";
 "settings.annotationTools" = "矩形、箭头、画笔、打码";
 "settings.automatic" = "自动";
+"settings.automaticUpdateChecks" = "自动检查更新";
 "settings.bindingUnavailable" = "%@ 不可用";
 "settings.cancelRecording" = "取消录制";
 "settings.cancelRecordingHelp" = "取消录制 (Esc)";

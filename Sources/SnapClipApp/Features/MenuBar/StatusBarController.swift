@@ -3,7 +3,7 @@ import Foundation
 import SnapClipCore
 
 @MainActor
-public final class StatusBarController: NSObject, NSMenuDelegate {
+public final class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private let statusItem: NSStatusItem
     private unowned let coordinator: AppCoordinator
     private let menu: NSMenu
@@ -18,20 +18,25 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         self.menu = NSMenu()
         super.init()
 
-        configureStatusItem()
+        configureStatusItem(availableVersion: coordinator.updates.availableVersion)
+        coordinator.updates.onReminderChange = { [weak self] version in
+            self?.configureStatusItem(availableVersion: version)
+        }
         menu.delegate = self
         statusItem.menu = menu
     }
 
-    private func configureStatusItem() {
+    private func configureStatusItem(availableVersion: String?) {
         guard let button = statusItem.button else { return }
-        let image = Self.makeStatusBarTemplateIcon()
+        let reminder = availableVersion.map(L10n.Menu.updateAvailable)
+        let image = Self.makeStatusBarTemplateIcon(hasUpdate: reminder != nil)
+        image.accessibilityDescription = reminder ?? "SnapClip"
         button.image = image
-        button.toolTip = L10n.Menu.toolTip
+        button.toolTip = reminder ?? L10n.Menu.toolTip
     }
 
     /// The small monochrome S leaves a clear gap at each capture corner.
-    private static func makeStatusBarTemplateIcon() -> NSImage {
+    private static func makeStatusBarTemplateIcon(hasUpdate: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { _ in
             let corners = NSBezierPath()
@@ -47,10 +52,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
                     rotated ? NSPoint(x: size.width - x, y: size.height - y) : NSPoint(x: x, y: y)
                 }
 
-                corners.move(to: point(13.8, 2))
-                corners.line(to: point(14.6, 2))
-                corners.curve(to: point(16, 3.4), controlPoint1: point(15.5, 2), controlPoint2: point(16, 2.5))
-                corners.line(to: point(16, 4.2))
+                if rotated || !hasUpdate {
+                    corners.move(to: point(13.8, 2))
+                    corners.line(to: point(14.6, 2))
+                    corners.curve(to: point(16, 3.4), controlPoint1: point(15.5, 2), controlPoint2: point(16, 2.5))
+                    corners.line(to: point(16, 4.2))
+                }
 
                 ribbon.curve(to: point(12, 3.5), controlPoint1: point(12.15, 4.18), controlPoint2: point(12.24, 3.83))
                 ribbon.line(to: point(11.2, 2.7))
@@ -68,10 +75,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             NSColor.black.setStroke()
             ribbon.fill()
             corners.stroke()
+            if hasUpdate {
+                NSBezierPath(ovalIn: NSRect(x: 13, y: 0.5, width: 4.5, height: 4.5)).fill()
+            }
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "SnapClip"
         return image
     }
 
@@ -121,6 +130,10 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         }
         target.pointee = self
         return true
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(checkForUpdates) || coordinator.updates.canCheck
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -202,6 +215,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         if !isCapturing {
             add(L10n.Menu.preferences, #selector(openSettings), symbol: "gearshape", hint: "⌘,")
+            if coordinator.updates.isAvailable {
+                let version = coordinator.updates.availableVersion
+                let title = version.map(L10n.Menu.updateAvailable) ?? L10n.Menu.checkForUpdates
+                let symbol = version == nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill"
+                add(title, #selector(checkForUpdates), symbol: symbol)
+            }
         }
         add(L10n.Menu.quit, #selector(quitApp), symbol: "power", hint: "⌘Q")
     }
@@ -252,6 +271,11 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func openSettings() {
         coordinator.openSettings()
+    }
+
+    @objc private func checkForUpdates() {
+        guard !coordinator.isCapturing else { return }
+        coordinator.updates.checkForUpdates()
     }
 
     @objc private func quitApp() {

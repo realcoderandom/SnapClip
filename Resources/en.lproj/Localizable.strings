@@ -214,6 +214,7 @@
 
 /* Menu */
 "menu.capturing" = "Capturing…";
+"menu.checkForUpdates" = "Check for Updates…";
 "menu.closeAllPins" = "Close All Pins";
 "menu.copyHint" = "Copy ↵";
 "menu.copyItem" = "Copy %@, %@, %@";
@@ -224,6 +225,7 @@
 "menu.quit" = "Quit SnapClip";
 "menu.recent" = "Recently Copied";
 "menu.toolTip" = "SnapClip — Clipboard, Screenshots, Screen Pins, and On-Device Recognition";
+"menu.updateAvailable" = "SnapClip %@ Available";
 
 /* Model */
 "model.emptyText" = "Empty Text";
@@ -252,6 +254,7 @@
 "settings.accessibility" = "Accessibility";
 "settings.annotationTools" = "Rectangle, arrow, pen, redact";
 "settings.automatic" = "Automatic";
+"settings.automaticUpdateChecks" = "Automatically check for updates";
 "settings.bindingUnavailable" = "%@ is unavailable";
 "settings.cancelRecording" = "Cancel recording";
 "settings.cancelRecordingHelp" = "Cancel recording (Esc)";

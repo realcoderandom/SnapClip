@@ -49,6 +49,7 @@ struct SettingsView: View {
     @ViewBuilder
     private var generalTab: some View {
         @Bindable var settings = coordinator.settings
+        @Bindable var updates = coordinator.updates
         SettingsGroup {
             SettingsRow {
                 SettingsToggle(title: L10n.Settings.launchAtLogin, isOn: Binding(
@@ -62,6 +63,12 @@ struct SettingsView: View {
                 .alert(L10n.Settings.loginChangeFailed, isPresented: $launchFailed) {
                     Button(L10n.Settings.openLoginSettings) { LaunchAtLoginManager.openSettings() }
                     Button(L10n.Common.cancel, role: .cancel) {}
+                }
+            }
+            if updates.isAvailable {
+                Divider()
+                SettingsRow {
+                    SettingsToggle(title: L10n.Settings.automaticUpdateChecks, isOn: $updates.automaticallyChecks)
                 }
             }
         }

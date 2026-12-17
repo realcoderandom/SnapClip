@@ -34,6 +34,7 @@ public final class AppCoordinator {
     public let visionService: VisionRecognitionService
     public let hotKeyManager: HotKeyManager
     public let pinManager: PinWindowManager
+    let updates = UpdateManager()
 
     public private(set) var lastStatusMessage: String?
     private var inlineStates: [ClipboardRecognitionKey: ClipboardRecognitionState] = [:]
@@ -108,6 +109,7 @@ public final class AppCoordinator {
     public func start() {
         monitor.start()
         hotKeyManager.registerDefaults(from: settings)
+        updates.start()
     }
 
     public func stop() async {

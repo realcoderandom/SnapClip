@@ -25,6 +25,12 @@ SnapClip 是一款原生 macOS 菜单栏应用，支持 **macOS 14 Sonoma 及以
 
 打开 DMG，把 SnapClip 拖进「应用程序」文件夹，再从那里双击打开。启动后，点击菜单栏里的 SnapClip 图标即可查看剪贴板历史。
 
+### 应用内更新
+
+从菜单栏选择「检查更新…」即可查看新版说明并安装。SnapClip 默认每天检查一次，有新版本时会在菜单栏图标上显示圆点。你可以在「偏好设置 → 通用」关闭「自动检查更新」。安装和重启都需要你确认。
+
+使用 v0.4.1 或更早版本的用户需要手动安装一次带更新功能的版本。更新会保留本地历史和偏好设置。由于应用使用临时签名，macOS 可能要求重新授予屏幕录制或辅助功能权限。
+
 ### 首次打开时被 macOS 拦截怎么办？
 
 DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple 公证。首次启动时，macOS 可能会提示无法验证开发者，或无法检查应用是否包含恶意软件。
@@ -113,7 +119,7 @@ DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple �
 
 ## 隐私与权限
 
-所有数据都只存在本地。剪贴板历史和图片保存在 `~/Library/Application Support/SnapClip/`，可以在「偏好设置 → 通用 → 历史记录」里可以一键打开目录、调整条数上限或清空未置顶记录。
+剪贴板历史和图片保存在本机的 `~/Library/Application Support/SnapClip/`。在「偏好设置 → 通用 → 历史记录」里可以打开目录、调整条数上限或清空未置顶记录。检查更新会访问 GitHub Releases，剪贴板、截图和识别结果不会随请求上传。
 
 其他应用标记为敏感、临时或自动生成的内容（比如密码管理器复制的密码）默认不会收录。投屏或共享屏幕前，可以把「菜单栏显示最近记录」设为「关闭」，避免菜单里露出内容预览。
 
@@ -141,9 +147,12 @@ make run
 | --- | --- |
 | `make app` / `make release` | 构建 Debug 或 Release 版 `build/SnapClip.app` |
 | `make dmg` / `make dmg-all` | 打包当前架构 DMG，或分别打包 Apple 芯片与 Intel 版本 |
+| `make test-updates` | 用临时密钥构建并校验两个架构的更新包和清单 |
 | `make clean-cache` / `make clean` | 清理编译缓存，或连同 `build/` 下的应用与安装包一起清空 |
 
 需要用指定证书签名时，执行 `SIGN_IDENTITY="证书名称" make app`。更多细节见 [Makefile](Makefile) 和[打包脚本](scripts/bundle_app.sh)。
+
+发布维护者首次配置签名时，请参阅[应用内更新发布说明](docs/updates.md)。
 
 </details>
 

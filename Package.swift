@@ -17,6 +17,9 @@ let package = Package(
             targets: ["SnapClipApp"]
         )
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.0")
+    ],
     targets: [
         .target(
             name: "SnapClipCore",
@@ -31,13 +34,17 @@ let package = Package(
         ),
         .executableTarget(
             name: "SnapClipApp",
-            dependencies: ["SnapClipCore"],
+            dependencies: [
+                "SnapClipCore",
+                .product(name: "Sparkle", package: "Sparkle")
+            ],
             path: "Sources/SnapClipApp",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("ScreenCaptureKit"),
-                .linkedFramework("Vision")
+                .linkedFramework("Vision"),
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
         .testTarget(

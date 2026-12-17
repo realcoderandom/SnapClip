@@ -21,6 +21,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve version
         id: version
@@ -33,6 +36,10 @@ jobs:
             VERSION="${INPUT_VERSION#v}"
           else
             VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)"
+          fi
+          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Expected a numeric macOS release version such as 0.5.0"
+            exit 1
           fi
           echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
 
@@ -56,6 +63,23 @@ jobs:
         run: |
           ./scripts/package_dmg.sh x86_64 "$APP_VERSION"
 
+      - name: Prepare in-app release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
+          git log --no-merges --format='• %s' "${previous:+$previous..}HEAD" > build/release-notes.txt
+          if [[ ! -s build/release-notes.txt ]]; then
+            git log -1 --format='%s' > build/release-notes.txt
+          fi
+
+      - name: Sign and verify Sparkle updates
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+          APP_BUILD_NUMBER: ${{ github.run_number }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: ./scripts/generate_appcasts.sh
+
       - name: Generate SHA-256 checksums
         run: |
           cd build
@@ -68,23 +92,33 @@ jobs:
           name: SnapClip-${{ steps.version.outputs.value }}-DMG
           path: |
             build/SnapClip-*.dmg
+            build/appcast-*.xml
             build/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
+            ### 应用内更新 · In-app updates
+
+            从 v0.5.0 起，点击菜单栏中的「检查更新…」即可查看新版说明并安装。默认每天检查一次，有新版本时图标会显示圆点。可在「偏好设置 → 通用」中关闭自动检查。
+
+            **v0.4.1 及更早版本**需要手动安装一次。退出 SnapClip，下载对应架构的 DMG，将 SnapClip 拖入「应用程序」替换旧版本。
+
+            Starting with v0.5.0, choose **Check for Updates…** in the menu bar. A dot on the icon indicates an available update. You can turn off daily checks in **Settings → General**.
+
+            **Upgrading from v0.4.1 or earlier?** Quit SnapClip and install the matching DMG once by dragging SnapClip into Applications and replacing the old copy.
+
             ### Downloads
-            - **Apple Silicon (M1/M2/M3/M4)**: `SnapClip-${{ steps.version.outputs.value }}-arm64.dmg`
+            - **Apple Silicon**: `SnapClip-${{ steps.version.outputs.value }}-arm64.dmg`
             - **Intel Mac**: `SnapClip-${{ steps.version.outputs.value }}-x86_64.dmg`
 
-            > **Note (Ad-hoc signed build):** This release is ad-hoc signed without Apple notarization. After dragging `SnapClip.app` into `/Applications`, if macOS Gatekeeper blocks the first launch, run:
-            > ```bash
-            > xattr -cr /Applications/SnapClip.app
-            > ```
-            > Then open `SnapClip` normally.
+            SnapClip uses ad hoc code signing without Apple notarization. macOS may ask for Screen Recording or Accessibility access again. [安装说明](https://github.com/realcoderandom/SnapClip/blob/main/README.zh-CN.md#安装) · [Installation help](https://github.com/realcoderandom/SnapClip#install)
           files: |
             build/SnapClip-*.dmg
+            build/appcast-arm64.xml
+            build/appcast-x86_64.xml
             build/SHA256SUMS.txt

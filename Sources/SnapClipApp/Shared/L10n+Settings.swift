@@ -12,6 +12,7 @@ extension L10n {
         // MARK: - General
 
         static let launchAtLogin = L10n.text("settings.launchAtLogin", "登录时启动")
+        static let automaticUpdateChecks = L10n.text("settings.automaticUpdateChecks", "自动检查更新")
         static let loginChangeFailed = L10n.text("settings.loginChangeFailed", "无法更改登录启动项")
         static let openLoginSettings = L10n.text("settings.openLoginSettings", "打开登录项设置")
         static let clipboardPanel = L10n.text("settings.clipboardPanel", "剪贴板面板")
