@@ -240,7 +240,10 @@ public struct VisionRecognitionService: Sendable {
             )
         }
 
-        let fullText = textBlocks.map(\.text).joined(separator: "\n")
+        // Keep opt-in background indexing on its original single-image budget.
+        let fullText = work == .manual(.text)
+            ? OCRCodeLayout.recognizedText(textBlocks, image: input)
+            : textBlocks.map(\.text).joined(separator: "\n")
 
         let barcodeObservations = qrRequest?.results ?? []
         let barcodes: [DetectedBarcode] = barcodeObservations.compactMap { observation in

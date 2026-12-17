@@ -21,6 +21,7 @@ struct CaptureOverlayView: View {
 
     @GestureState private var pointerDown = false
     @State private var alternateCorner = false
+    @State private var toolbarOrigin: CGPoint?
     @State private var didShowWindowHint = false
     @State private var hintedRegion: Region?
 
@@ -50,10 +51,18 @@ struct CaptureOverlayView: View {
     }
 
     private var toolbarLayout: CaptureSelectionGeometry.ToolbarLayout? {
-        guard let anchor = state.toolbarAnchor else { return nil }
-        return CaptureSelectionGeometry.toolbarLayout(
+        guard let anchor = state.toolbarAnchor, !state.toolbarHidden else { return nil }
+        let layout = CaptureSelectionGeometry.toolbarLayout(
             for: anchor, in: screenSize, alternateCorner: alternateCorner
         )
+        let placed = toolbarOrigin.map { layout.moved(to: $0, in: screenSize, crop: anchor) } ?? layout
+        if let input = state.editor.input, placed.frame.intersects(input.frame) {
+            let away = CaptureSelectionGeometry.toolbarLayout(
+                for: anchor, in: screenSize, alternateCorner: !alternateCorner
+            )
+            if !away.frame.intersects(input.frame) { return away }
+        }
+        return placed
     }
 
     var body: some View {
@@ -105,15 +114,34 @@ struct CaptureOverlayView: View {
                 selectionFrameOverlay(
                     rect: rect,
                     isWindowPreview: state.isPreviewingWindow,
-                    showResizeHandles: state.finalizedRect != nil && state.activeTool == nil && !state.isDraggingSelection
+                    showResizeHandles: state.finalizedRect != nil && state.activeTool == nil &&
+                        !state.editor.hasSelection && state.editor.input == nil && !state.isDraggingSelection && !state.toolbarHidden
                 )
                 .allowsHitTesting(false)
 
-                if state.dragMode != .annotating, let pixels = ScreenCaptureService.pixelRect(
+                if !state.toolbarHidden, state.editor.input == nil, state.dragMode != .annotating, let pixels = ScreenCaptureService.pixelRect(
                     displayImage: snapshot.image, selectionRectInView: rect, viewSize: screenSize
                 ) {
                     hudBadge(pixels: pixels.size, for: rect, showWindowHint: candidate != nil && hintedRegion == candidate)
                         .allowsHitTesting(false)
+                }
+            }
+
+            if let crop = state.finalizedRect, !state.isDraggingSelection {
+                if !state.toolbarHidden, !state.isExporting {
+                    CaptureEditHandles(state: state)
+                        .frame(width: screenSize.width, height: screenSize.height)
+                        .clipShape(SelectionClip(rect: crop.insetBy(dx: -5, dy: -5)))
+                        .allowsHitTesting(false)
+                }
+                if let input = state.editor.input {
+                    let frame = input.frame
+                    CaptureLabelField(draft: input, editor: state.editor)
+                        .id(input.id)
+                        .frame(width: frame.width, height: frame.height)
+                        .background(input.isNumber ? Color(cgColor: input.style.color.contrastColor) : Color.clear)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 1).allowsHitTesting(false))
+                        .position(x: frame.midX, y: frame.midY)
                 }
             }
 
@@ -133,7 +161,12 @@ struct CaptureOverlayView: View {
             if let layout = toolbarLayout {
                 CaptureToolbar(
                     state: state, previews: previews,
-                    layout: layout, alternateCorner: $alternateCorner,
+                    layout: layout,
+                    onMove: { toolbarOrigin = $0 },
+                    onResetPosition: {
+                        if toolbarOrigin == nil { alternateCorner.toggle() }
+                        toolbarOrigin = nil
+                    },
                     onAction: onAction,
                     refreshCursor: { onInteractionCursorChanged(nil) }
                 )
@@ -168,6 +201,12 @@ struct CaptureOverlayView: View {
                 if !Task.isCancelled { hintedRegion = nil }
             } catch { return }
         }
+        .onChange(of: state.finalizedRect == nil) { _, empty in
+            if empty { toolbarOrigin = nil }
+        }
+        .onChange(of: state.styleTool == .redact ? state.style.effect : nil) { _, effect in
+            if let effect { previews.ensure(effect) }
+        }
         .onChange(of: state.dragMode == .annotating) { _, drawing in
             previews.setDrawing(drawing)
         }
@@ -185,9 +224,9 @@ struct CaptureOverlayView: View {
         switch state.dragMode {
         case .moving: onInteractionCursorChanged(.closedHand)
         case .resizing(let handle): onInteractionCursorChanged(.resize(handle))
+        case .editing: onInteractionCursorChanged(.closedHand)
         case .annotating:
-            if state.activeTool == .redact {
-                previews.ensure(state.selectedBlurMode)
+            if (state.activeTool == .redact || state.activeTool == .highlight) && !state.style.box {
                 onInteractionCursorChanged(.brush(state.selectedBrushSize))
             } else {
                 onInteractionCursorChanged(.crosshair)
@@ -202,8 +241,6 @@ struct CaptureOverlayView: View {
         onInteractionCursorChanged(nil)
         if let action {
             onAction(action)
-        } else if state.activeTool == .redact {
-            previews.ensure(state.selectedBlurMode)
         }
     }
 
@@ -305,22 +342,15 @@ private struct CaptureToolbarVisibility: ViewModifier {
     private var obscured: Bool {
         guard state.isManipulatingSelection else { return false }
         var bar = layout.frame
-        if state.activeTool == nil {
+        if state.styleTool == nil && !state.sharesOnlyColor {
             if layout.optionsAbove { bar.origin.y = bar.maxY - layout.mainSize.height }
             bar.size.height = layout.mainSize.height
         }
         if state.dragMode != .annotating { return state.activeRect?.intersects(bar) == true }
         guard layout.inside else { return false }
         return state.previewDrafts.contains { item in
-            switch item.kind {
-            case .rectangle(let rect, _, let width):
-                return rect.insetBy(dx: -width, dy: -width).intersects(bar)
-            case .arrow(let start, let end, _, _):
-                return CGRect(origin: start, size: .zero).union(CGRect(origin: end, size: .zero))
-                    .insetBy(dx: -12, dy: -12).intersects(bar)
-            case .freehand, .redact:
-                return state.draftPaths[item.id]?.bounds.intersects(bar) == true
-            }
+            let bounds = state.draftPaths[item.id]?.bounds ?? item.bounds.insetBy(dx: -12, dy: -12)
+            return bounds.intersects(bar)
         }
     }
 
@@ -432,7 +462,8 @@ private struct CaptureDrawingLayer: View {
     let draft: Bool
 
     var body: some View {
-        let items = draft ? state.previewDrafts : state.annotations
+        let hidden = state.editor.input?.id
+        let items = draft ? state.previewDrafts : (hidden == nil ? state.annotations : state.annotations.filter { $0.id != hidden })
         if !items.isEmpty {
             // Only read the preview images used in this layer. A newly warmed
             // Gaussian image must not invalidate a history of mosaic strokes.
@@ -440,6 +471,7 @@ private struct CaptureDrawingLayer: View {
             let blurred = items.contains { $0.redactMode == .gaussian }
             CaptureAnnotationCanvas(
                 annotations: items,
+                covers: pixelated || blurred ? state.annotations.filter(\.isSolidCover) : [],
                 paths: draft ? state.draftPaths : state.committedPaths,
                 draftRevision: draft ? state.draftRevision : 0,
                 screenSize: screenSize,
@@ -453,6 +485,7 @@ private struct CaptureDrawingLayer: View {
 
 private struct CaptureAnnotationCanvas: View, Equatable {
     let annotations: [CaptureAnnotation]
+    let covers: [CaptureAnnotation]
     let paths: [UUID: CaptureStrokeGeometry]
     let draftRevision: UInt
     let screenSize: CGSize
@@ -462,6 +495,7 @@ private struct CaptureAnnotationCanvas: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.draftRevision == rhs.draftRevision
             && lhs.annotations == rhs.annotations
+            && lhs.covers == rhs.covers
             && lhs.screenSize == rhs.screenSize
             && lhs.pixelatedPreviewImage === rhs.pixelatedPreviewImage
             && lhs.blurredPreviewImage === rhs.blurredPreviewImage
@@ -477,86 +511,60 @@ private struct CaptureAnnotationCanvas: View, Equatable {
     private func drawAnnotations(_ items: [CaptureAnnotation], in context: inout GraphicsContext) {
         var index = 0
         while index < items.count {
-            let annotation = items[index]
-            switch annotation.kind {
-            case .rectangle(let rect, let color, let lineWidth):
-                index += 1
-                guard annotation.hasVisibleGeometry else { continue }
-                context.stroke(
-                    Path(rect),
-                    with: .color(color.swiftUIColor),
-                    style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round)
-                )
-
-            case .arrow(let start, let end, let color, let lineWidth):
-                index += 1
-                guard annotation.hasVisibleGeometry, let arrow = CaptureArrowShape.make(start: start, end: end, lineWidth: lineWidth) else {
-                    continue
-                }
-                let swiftColor = color.swiftUIColor
-                var shaft = Path()
-                shaft.move(to: arrow.shaftStart)
-                shaft.addLine(to: arrow.shaftEnd)
-                context.stroke(
-                    shaft,
-                    with: .color(swiftColor),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                )
-
-                var head = Path()
-                head.move(to: arrow.tip)
-                head.addLine(to: arrow.leftWing)
-                head.addLine(to: arrow.rightWing)
-                head.closeSubpath()
-                context.fill(head, with: .color(swiftColor))
-
-            case .freehand(let points, let color, let lineWidth):
-                index += 1
-                drawStroke(id: annotation.id, points: points, width: lineWidth,
-                           color: color.swiftUIColor, in: &context)
-
-            case .redact(_, let mode, _):
-                let start = index
-                var bounds = CGRect.null
-                while index < items.count, items[index].redactMode == mode {
-                    if let geometry = paths[items[index].id] {
-                        bounds = bounds.union(geometry.bounds)
-                    }
-                    index += 1
-                }
+            let batch = CaptureMarkupLayer(items, startingAt: index)
+            index = batch.marks.endIndex
+            if let mode = batch.effect {
+                let bounds = batch.bounds(paths: paths)
                 let image = mode == .pixelate ? pixelatedPreviewImage : blurredPreviewImage
                 var clipped = context
-                if !bounds.isEmpty { clipped.clip(to: Path(bounds)) }
+                clipped.clip(to: Path(bounds.insetBy(dx: -1, dy: -1)))
                 clipped.drawLayer { layer in
-                    for item in items[start..<index] {
-                        guard case .redact(let points, _, let width) = item.kind else { continue }
-                        drawStroke(id: item.id, points: points, width: width, color: .black, in: &layer)
-                    }
-                    // While loading or after a failure, leave an opaque mask visible
-                    // in both the draft and the committed layer.
+                    layer.withCGContext { batch.draw(in: $0, paths: paths) }
+                    // An opaque mask remains in place until the effect is ready.
                     if let image {
                         layer.blendMode = .sourceIn
-                        layer.draw(
-                            Image(decorative: image, scale: 1, orientation: .up),
-                            in: CGRect(origin: .zero, size: screenSize)
-                        )
+                        layer.draw(Image(decorative: image, scale: 1, orientation: .up),
+                                   in: CGRect(origin: .zero, size: screenSize))
+                        // Cached effects come from the snapshot. Keep existing solid covers opaque.
+                        if !covers.isEmpty {
+                            layer.blendMode = .sourceAtop
+                            layer.withCGContext { cg in
+                                for cover in covers where cover.bounds.intersects(bounds) {
+                                    cover.draw(in: cg, path: paths[cover.id])
+                                }
+                            }
+                        }
                     }
                 }
+            } else {
+                context.withCGContext { batch.draw(in: $0, paths: paths) }
             }
         }
     }
+}
 
-    private func drawStroke(
-        id: UUID, points: [CGPoint], width: CGFloat, color: Color, in context: inout GraphicsContext
-    ) {
-        guard let first = points.first else { return }
-        if points.count == 1 {
-            let dot = CGRect(x: first.x - width / 2, y: first.y - width / 2, width: width, height: width)
-            context.fill(Path(ellipseIn: dot), with: .color(color))
-        } else if let geometry = paths[id] {
-            let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-            geometry.forEachPath { path in
-                context.stroke(Path(path), with: .color(color), style: style)
+private struct CaptureEditHandles: View {
+    let state: CaptureSelectionState
+
+    var body: some View {
+        let editor = state.editor
+        if editor.hasSelection {
+            let frame = editor.selectedBounds
+            let controls = editor.controls
+            Canvas { context, _ in
+                if controls.count != 2 {
+                    context.stroke(Path(frame), with: .color(.white), lineWidth: 2)
+                    context.stroke(Path(frame), with: .color(.accentColor), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                }
+                for control in controls {
+                    let circle = Path(ellipseIn: CGRect(origin: control.point, size: .zero).insetBy(dx: -4, dy: -4))
+                    context.fill(circle, with: .color(.white))
+                    context.stroke(circle, with: .color(.accentColor), lineWidth: 1.5)
+                }
+            }
+        } else if let item = state.previewDrafts.first, case .text(let rect, _) = item.geometry {
+            Canvas { context, _ in
+                context.stroke(Path(rect), with: .color(.accentColor), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             }
         }
     }

@@ -40,6 +40,10 @@ actor ClipboardSearchReader {
         return try read { try $0.fetchSummaries(ids: ids) }
     }
 
+    func fetchPreview(id: UUID, ocr: Bool) throws -> (text: String, truncated: Bool)? {
+        try read { try $0.fetchPreview(id: id, ocr: ocr) }
+    }
+
     func fetchMatchSnippet(
         id: UUID, ocr: Bool, request: ClipboardSearchHighlighter.SnippetRequest
     ) throws -> ClipboardSearchSnippet? {
@@ -171,13 +175,16 @@ final class ClipboardSQLiteDatabase {
 
     /// Bound the result before bridging it to Swift. One extra scalar distinguishes
     /// an exact-length text from an excerpt without scanning the entire value for length.
-    func fetchPreview(id: UUID, ocr: Bool, limit: Int) throws -> (text: String, truncated: Bool)? {
+    func fetchPreview(id: UUID, ocr: Bool, limit: Int = 16_000) throws -> (text: String, truncated: Bool)? {
         let column = ocr ? "ocr_text" : "text_content"
         let stmt = try prepare("SELECT substr(\(column), 1, ?) FROM clipboard_items WHERE id = ? AND \(Self.visibleRow);")
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_int64(stmt, 1, Int64(limit + 1))
         bindText(stmt, index: 2, value: id.uuidString)
-        guard sqlite3_step(stmt) == SQLITE_ROW, let text = columnOptionalText(stmt, index: 0) else { return nil }
+        let result = sqlite3_step(stmt)
+        if result == SQLITE_DONE { return nil }
+        guard result == SQLITE_ROW else { throw lastExecutionError() }
+        guard let text = columnOptionalText(stmt, index: 0) else { return nil }
         guard text.unicodeScalars.count > limit else { return (text, false) }
         // The final grapheme may be incomplete when SQLite cuts a sequence of scalars.
         return (String(text.dropLast()), true)

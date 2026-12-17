@@ -15,6 +15,8 @@ struct PinContentView: View {
     let item: PinItem
     let state: PinWindowViewState
     let onCopy: () -> Void
+    let onSelectText: () -> Void
+    let onCopySelection: () -> Void
     let onSave: () -> Void
     let onRecognize: (VisionRecognitionMode) -> Void
     let onSetOpacity: (CGFloat) -> Void
@@ -26,11 +28,15 @@ struct PinContentView: View {
 
     private let cachedImage: NSImage?
     private let isImagePin: Bool
+    private let isCode: Bool
+    @Environment(\.displayScale) private var displayScale
 
     init(
         item: PinItem,
         state: PinWindowViewState,
         onCopy: @escaping () -> Void,
+        onSelectText: @escaping () -> Void,
+        onCopySelection: @escaping () -> Void,
         onSave: @escaping () -> Void,
         onRecognize: @escaping (VisionRecognitionMode) -> Void,
         onSetOpacity: @escaping (CGFloat) -> Void,
@@ -43,6 +49,8 @@ struct PinContentView: View {
         self.item = item
         self.state = state
         self.onCopy = onCopy
+        self.onSelectText = onSelectText
+        self.onCopySelection = onCopySelection
         self.onSave = onSave
         self.onRecognize = onRecognize
         self.onSetOpacity = onSetOpacity
@@ -51,23 +59,28 @@ struct PinContentView: View {
         self.onResetSize = onResetSize
         self.onClose = onClose
         self.onToolbarFrameChanged = onToolbarFrameChanged
-        switch item.content {
-        case .image(let data, _):
+        if case .text(let text) = item.content {
+            self.isCode = OCRCodeLayout.isCode(text)
+        } else {
+            self.isCode = false
+        }
+        if item.needsNativePresentation, case .image(let data, _) = item.content {
             self.cachedImage = NSImage(data: data)
             self.isImagePin = true
-        case .cgImage(let cgImage):
+        } else if let cgImage = item.image {
             self.cachedImage = NSImage(
                 cgImage: cgImage,
                 size: NSSize(width: cgImage.width, height: cgImage.height)
             )
             self.isImagePin = true
-        case .text:
+        } else {
             self.cachedImage = nil
             self.isImagePin = false
         }
     }
 
     private var cornerRadius: CGFloat {
+        guard !isImagePin else { return 0 }
         let minSide = min(state.currentSize.width, state.currentSize.height)
         if minSide < 24 { return 0 }
         return min(10, max(5, minSide * 0.16))
@@ -84,7 +97,6 @@ struct PinContentView: View {
     var body: some View {
         ZStack {
             contentBody
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(borderOverlay)
                 .overlay(resizeAffordanceOverlay)
 
@@ -123,9 +135,16 @@ struct PinContentView: View {
             onToolbarFrameChanged(showToolbar ? rect : nil)
         }
         .contextMenu {
-            Button(L10n.Pin.copy) { onCopy() }
+            if state.hasTextSelection {
+                Button(L10n.Pin.copySelectedText) { onCopySelection() }
+            }
+            Button(state.hasTextSelection ? L10n.Clipboard.copyImage : L10n.Pin.copy) { onCopy() }
             if isImagePin {
                 Button(L10n.Pin.savePNG) { onSave() }
+                if state.liveTextEnabled {
+                    Button(L10n.Pin.selectText) { onSelectText() }
+                        .help(L10n.Pin.liveTextHelp)
+                }
                 Button(L10n.Common.recognizeText) { onRecognize(.text) }
                 Button(L10n.Common.recognizeQR) { onRecognize(.qrCode) }
                 Divider()
@@ -184,13 +203,14 @@ struct PinContentView: View {
         case .text(let text):
             ScrollView {
                 Text(verbatim: text)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13, design: isCode ? .monospaced : .default))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(.ultraThickMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
     }
 
@@ -204,8 +224,9 @@ struct PinContentView: View {
             Color.primary.opacity(0.22)
         }
 
+        let restingWidth: CGFloat = isImagePin ? 1 / displayScale : 1
         return RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(strokeColor, lineWidth: state.isResizing ? 2 : (isHighlighted ? 1.5 : 1))
+            .strokeBorder(strokeColor, lineWidth: state.isResizing ? 2 : (isHighlighted ? 1.5 : restingWidth))
             .allowsHitTesting(false)
     }
 
@@ -253,15 +274,15 @@ struct PinContentView: View {
                 .help(L10n.Pin.resetZoomHelp)
             }
 
-            Button(action: onCopy) {
+            Button(action: state.hasTextSelection ? onCopySelection : onCopy) {
                 Image(systemName: state.justCopied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(state.justCopied ? Color.green : Color.white)
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(state.justCopied ? L10n.Common.copied : L10n.Common.copy)
-            .help(L10n.Pin.copy)
+            .accessibilityLabel(state.justCopied ? L10n.Common.copied : (state.hasTextSelection ? L10n.Pin.copySelectedText : L10n.Common.copy))
+            .help(state.hasTextSelection ? L10n.Pin.copySelectedText : L10n.Pin.copy)
 
             if showRecognition {
                 recognitionButton(.text, title: L10n.Common.recognizeText, symbol: "text.viewfinder")
@@ -337,24 +358,22 @@ private struct PinResizeCueOverlay: View {
         Canvas { context, size in
             guard size.width >= 32, size.height >= 24 else { return }
 
-            // Always show a subtle bottom-right resize arc on hover so the affordance is discoverable.
+            // Keep the bottom-right grip visible on hover.
             let bottomRightHighlighted = highlightedHandle == .bottomRight
-            drawCornerArc(
+            drawCornerGrip(
                 in: &context,
                 size: size,
                 corner: .bottomRight,
-                radius: cornerRadius,
                 emphasized: bottomRightHighlighted
             )
 
             // When hovering or dragging any other corner/edge, highlight that specific handle.
             if let handle = highlightedHandle, handle != .bottomRight {
                 if handle.isCorner {
-                    drawCornerArc(
+                    drawCornerGrip(
                         in: &context,
                         size: size,
                         corner: handle,
-                        radius: cornerRadius,
                         emphasized: true
                     )
                 } else {
@@ -364,84 +383,38 @@ private struct PinResizeCueOverlay: View {
         }
     }
 
-    private func drawCornerArc(
+    private func drawCornerGrip(
         in context: inout GraphicsContext,
         size: CGSize,
         corner: PinResizeHandle,
-        radius: CGFloat,
         emphasized: Bool
     ) {
         let inset: CGFloat = 4.5
-        let arcRadius = max(4.5, radius - inset + 1.5)
-        let armLength: CGFloat = emphasized ? 7 : 5
+        let rounded = cornerRadius > 0
+        let arcRadius = max(4.5, cornerRadius - inset + 1.5)
+        let length = arcRadius + (emphasized ? 7 : 5)
+        let point = CGPoint(
+            x: corner.affectsLeft ? inset : size.width - inset,
+            y: corner.affectsTop ? inset : size.height - inset
+        )
+        let start = CGPoint(x: point.x + (corner.affectsLeft ? length : -length), y: point.y)
+        let end = CGPoint(x: point.x, y: point.y + (corner.affectsTop ? length : -length))
 
         let path = Path { p in
-            switch corner {
-            case .bottomRight:
-                let cx = size.width - inset - arcRadius
-                let cy = size.height - inset - arcRadius
-                p.move(to: CGPoint(x: size.width - inset, y: cy - armLength))
-                p.addLine(to: CGPoint(x: size.width - inset, y: cy))
-                p.addArc(
-                    center: CGPoint(x: cx, y: cy),
-                    radius: arcRadius,
-                    startAngle: .degrees(0),
-                    endAngle: .degrees(90),
-                    clockwise: false
-                )
-                p.addLine(to: CGPoint(x: cx - armLength, y: size.height - inset))
-
-            case .bottomLeft:
-                let cx = inset + arcRadius
-                let cy = size.height - inset - arcRadius
-                p.move(to: CGPoint(x: cx + armLength, y: size.height - inset))
-                p.addLine(to: CGPoint(x: cx, y: size.height - inset))
-                p.addArc(
-                    center: CGPoint(x: cx, y: cy),
-                    radius: arcRadius,
-                    startAngle: .degrees(90),
-                    endAngle: .degrees(180),
-                    clockwise: false
-                )
-                p.addLine(to: CGPoint(x: inset, y: cy - armLength))
-
-            case .topLeft:
-                let cx = inset + arcRadius
-                let cy = inset + arcRadius
-                p.move(to: CGPoint(x: inset, y: cy + armLength))
-                p.addLine(to: CGPoint(x: inset, y: cy))
-                p.addArc(
-                    center: CGPoint(x: cx, y: cy),
-                    radius: arcRadius,
-                    startAngle: .degrees(180),
-                    endAngle: .degrees(270),
-                    clockwise: false
-                )
-                p.addLine(to: CGPoint(x: cx + armLength, y: inset))
-
-            case .topRight:
-                let cx = size.width - inset - arcRadius
-                let cy = inset + arcRadius
-                p.move(to: CGPoint(x: cx - armLength, y: inset))
-                p.addLine(to: CGPoint(x: cx, y: inset))
-                p.addArc(
-                    center: CGPoint(x: cx, y: cy),
-                    radius: arcRadius,
-                    startAngle: .degrees(270),
-                    endAngle: .degrees(360),
-                    clockwise: false
-                )
-                p.addLine(to: CGPoint(x: size.width - inset, y: cy + armLength))
-
-            default:
-                break
+            p.move(to: start)
+            if rounded {
+                p.addArc(tangent1End: point, tangent2End: end, radius: arcRadius)
+            } else {
+                p.addLine(to: point)
             }
+            p.addLine(to: end)
         }
 
         let haloWidth: CGFloat = emphasized ? 4.8 : 4.0
         let coreWidth: CGFloat = emphasized ? 2.6 : 2.0
-        let style = StrokeStyle(lineWidth: haloWidth, lineCap: .round, lineJoin: .round)
-        let coreStyle = StrokeStyle(lineWidth: coreWidth, lineCap: .round, lineJoin: .round)
+        let cap: CGLineCap = rounded ? .round : .square
+        let style = StrokeStyle(lineWidth: haloWidth, lineCap: cap)
+        let coreStyle = StrokeStyle(lineWidth: coreWidth, lineCap: cap)
 
         context.stroke(path, with: .color(.black.opacity(emphasized ? 0.52 : 0.38)), style: style)
         let coreColor: Color = emphasized

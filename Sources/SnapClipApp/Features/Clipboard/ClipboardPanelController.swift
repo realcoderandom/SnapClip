@@ -24,7 +24,9 @@ enum ClipboardPanelCommand: Equatable {
     case openPrimaryLink
     case pinToScreen
     case toggleQuickLook
-    case spaceQuickLook
+    case space
+    case selectInlineText
+    case copyInlineText
     case toggleShortcutsHelp
     case focusSearch
 }
@@ -41,9 +43,11 @@ final class ClipboardPanelState {
     var searchTask: Task<Void, Never>?
     var searchQuery = ""
     var isSearchFocused = false
+    var hoveredRowID: UUID?
     @ObservationIgnored weak var searchField: NSTextField?
 
     func beginPresentation() {
+        hoveredRowID = nil
         searchQuery = ""
         isDormant = false
         isShowingQuickLook = false
@@ -406,7 +410,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             return .nextTab
 
         case kVK_Space where modifiers.isEmpty:
-            return .spaceQuickLook
+            return .space
 
         case kVK_Delete, kVK_ForwardDelete:
             if modifiers == .command { return .deleteSelected }
@@ -418,6 +422,8 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         // Command-letter & Command-number shortcuts
         if modifiers == .command, let chars = event.charactersIgnoringModifiers?.lowercased() {
             switch chars {
+            case "a": return .selectInlineText
+            case "c": return .copyInlineText
             case "1": return .selectQuickSlot(1)
             case "2": return .selectQuickSlot(2)
             case "3": return .selectQuickSlot(3)
@@ -493,11 +499,10 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             )
         }
 
-        let adaptiveWidth = min(max(780, (visible.width * 0.52).rounded()), 880)
-        let adaptiveHeight = min(max(520, (visible.height * 0.58).rounded()), 680)
+        let size = ClipboardHistoryView.defaultPanelSize
         return NSSize(
-            width: min(adaptiveWidth, maxW),
-            height: min(adaptiveHeight, maxH)
+            width: min(size.width, maxW),
+            height: min(size.height, maxH)
         )
     }
 

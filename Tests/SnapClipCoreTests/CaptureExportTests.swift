@@ -59,21 +59,26 @@ struct CaptureExportTests {
         #expect(bytes[0] < 80 && bytes[2] > 180)
     }
 
-    @Test("Only small, unmarked recognition crops release their display pixels before use",
-          arguments: [CaptureAction.ocr, .qrCode, .pin], [true, false])
-    func recognitionCropLifetime(action: CaptureAction, small: Bool) async throws {
+    @Test("Pins and recognition detach through half the display area and preserve every P3 pixel",
+          arguments: [CaptureAction.ocr, .qrCode, .pin, .save], [15, 32, 33, 64])
+    func unmarkedCropLifetime(action: CaptureAction, width: Int) async throws {
         let display = CGRect(x: 0, y: 0, width: 64, height: 32)
-        let crop = small ? CGRect(x: 4, y: 8, width: 16, height: 8) : display
+        let x = width == 64 ? 0 : 4
+        let crop = CGRect(x: x, y: 0, width: width, height: 32)
         let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        var rgba = Data(capacity: 64 * 32 * 4)
+        for row in 0..<32 {
+            for column in 0..<64 {
+                let alpha: UInt8 = row.isMultiple(of: 2) ? 128 : 255
+                let pixel = [UInt8(column), UInt8(row), UInt8(column + row), alpha]
+                rgba.append(contentsOf: row == 0 ? [0, 0, 0, 0] : pixel)
+            }
+        }
         weak var displayPixels: NSMutableData?
 
         func makeRequest() throws -> CaptureExportRequest {
-            let pixels = try #require(NSMutableData(length: 64 * 32 * 4))
+            let pixels = NSMutableData(data: rgba)
             displayPixels = pixels
-            // A translucent pixel at the top left of the small selection.
-            pixels.mutableBytes.storeBytes(
-                of: UInt32(0x40201080).bigEndian, toByteOffset: (8 * 64 + 4) * 4, as: UInt32.self
-            )
             let provider = try #require(CGDataProvider(
                 dataInfo: Unmanaged.passRetained(pixels).toOpaque(), data: pixels.bytes, size: pixels.length
             ) { info, _, _ in
@@ -92,18 +97,59 @@ struct CaptureExportTests {
         let output = try await autoreleasepool { try makeRequest() }.prepare()
         let image: CGImage
         switch output {
-        case .ocr(let result), .qrCode(let result), .pin(let result, _): image = result
+        case .ocr(let result), .qrCode(let result), .pin(let result, _), .save(let result): image = result
         default:
             Issue.record("Unexpected export")
             return
         }
-        let detached = small && action != .pin
+        let detached = width <= 32 && action != .save
         #expect((displayPixels == nil) == detached)
-        #expect(image.width == Int(crop.width) && image.height == Int(crop.height))
+        try #require(image.width == Int(crop.width) && image.height == Int(crop.height))
         #expect(image.colorSpace == space)
+        #expect(image.bitsPerComponent == 8 && image.alphaInfo == .premultipliedLast)
         if detached {
             let data = try #require(image.dataProvider?.data) as Data
-            #expect(Array(data.prefix(8)) == [64, 32, 16, 128, 0, 0, 0, 0])
+            // A narrow crop can have trailing padding on every row.
+            for row in 0..<image.height {
+                let source = (row * 64 + x) * 4
+                let target = row * image.bytesPerRow
+                #expect(data[target..<(target + width * 4)] == rgba[source..<(source + width * 4)])
+            }
+        }
+    }
+
+    @Test("A narrow Retina pin keeps its full resolution and screen position beyond the Vision limit")
+    func longPin() async throws {
+        let width = VisionRecognitionService.defaultMaxAnalysisDimension + 128
+        let context = try #require(CGContext(
+            data: nil, width: width, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ))
+        for row in 0..<64 {
+            context.setFillColor(red: CGFloat(row) / 64, green: 0.3, blue: 0.7, alpha: 0.75)
+            context.fill(CGRect(x: row, y: row, width: width - row, height: 1))
+        }
+        let image = try #require(context.makeImage())
+        let frame = CGRect(x: -1500, y: 100, width: width / 2, height: 32)
+        let crop = CGRect(x: 8.25, y: 6.25, width: CGFloat(width / 2 - 16), height: 8)
+        let output = try await CaptureExportRequest(
+            action: .pin, displayImage: image, screenFrame: frame, selection: crop, annotations: []
+        ).prepare()
+        guard case .pin(let pin, let rect) = output else {
+            Issue.record("Expected a pin")
+            return
+        }
+        // The window keeps point coordinates, but the pixel crop rounds outwards.
+        #expect(rect == CGRect(x: -1491.75, y: 117.75, width: crop.width, height: 8))
+        try #require(pin.width == width - 31 && pin.height == 17)
+        try #require(pin.bitmapInfo == image.bitmapInfo && pin.bitsPerPixel == 32)
+        let source = try #require(image.dataProvider?.data) as Data
+        let result = try #require(pin.dataProvider?.data) as Data
+        for row in 0..<pin.height {
+            let start = (12 + row) * image.bytesPerRow + 16 * 4
+            let target = row * pin.bytesPerRow
+            #expect(result[target..<(target + pin.width * 4)] == source[start..<(start + pin.width * 4)])
         }
     }
 

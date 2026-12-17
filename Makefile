@@ -31,8 +31,8 @@ dmg-all:
 	./scripts/package_dmg.sh arm64
 	./scripts/package_dmg.sh x86_64
 
-run: app
-	open build/SnapClip.app
+run:
+	SNAPCLIP_RUN=1 ./scripts/bundle_app.sh debug
 
 xcode:
 	open SnapClip.xcodeproj

@@ -114,6 +114,7 @@ public final class AppCoordinator {
 
     public func stop() async {
         isStopping = true
+        pinManager.closeAll()
         finishCaptureOverlay()
         visionPanelController?.hide()
         StatusHUDController.shared.hide()
@@ -136,6 +137,11 @@ public final class AppCoordinator {
         if mode == .manual {
             backgroundVisionIndexer?.cancelAll()
         }
+    }
+
+    func setPinLiveTextEnabled(_ enabled: Bool) {
+        settings.pinLiveTextEnabled = enabled
+        pinManager.updateLiveTextPreference()
     }
 
     func refreshPermissions() {
@@ -349,40 +355,27 @@ public final class AppCoordinator {
         }
     }
 
-    public func pinLatestClipboardItem() {
-        Task { @MainActor in
-            await store.waitForPendingChanges()
-            guard let latest = store.items.first else {
-                lastStatusMessage = L10n.Feedback.emptyHistory
-                return
-            }
-            pinClipboardItem(latest)
-        }
-    }
-
-    public func pinClipboardItem(
-        _ item: ClipboardItem, onResult: (@MainActor (String) -> Void)? = nil
-    ) {
+    public func pinClipboardItem(_ item: ClipboardItem, onResult: @escaping @MainActor (String) -> Void) {
         Task { @MainActor in
             let content: PinContent
             switch item.kind {
             case .image:
                 guard let data = await store.loadImageData(for: item) else {
-                    onResult?(L10n.Feedback.unreadableItem)
+                    onResult(L10n.Feedback.unreadableItem)
                     return
                 }
                 let size = CGSize(width: item.imageWidth ?? 360, height: item.imageHeight ?? 240)
                 content = .image(data: data, pixelSize: size)
             case .text, .link:
                 guard let text = await store.loadText(for: item), !text.isEmpty else {
-                    onResult?(L10n.Feedback.unreadableItem)
+                    onResult(L10n.Feedback.unreadableItem)
                     return
                 }
                 content = .text(text)
             }
             pinManager.pin(PinItem(content: content, title: item.previewTitle), coordinator: self)
             lastStatusMessage = L10n.Common.pinnedToScreen
-            onResult?(L10n.Common.pinnedToScreen)
+            onResult(L10n.Common.pinnedToScreen)
         }
     }
 
@@ -407,7 +400,19 @@ public final class AppCoordinator {
         }
     }
 
-    private func transfer(_ item: ClipboardItem, action: ClipboardReturnAction, plainText: Bool = false) {
+    /// Row actions leave the panel and the active search intact.
+    func copyInPanel(
+        _ item: ClipboardItem, selection: ClipboardInlineText.Selection?,
+        onResult: @escaping @MainActor (Bool) -> Void
+    ) {
+        transfer(item, action: .copy, selection: selection, inlineResult: onResult)
+    }
+
+    private func transfer(
+        _ item: ClipboardItem, action: ClipboardReturnAction, plainText: Bool = false,
+        selection: ClipboardInlineText.Selection? = nil,
+        inlineResult: (@MainActor (Bool) -> Void)? = nil
+    ) {
         cancelClipboardTransfer()
         let target = clipboardPanelController?.previousFrontmostApp
         let ticket = monitor.beginCopy()
@@ -417,12 +422,21 @@ public final class AppCoordinator {
                 // A newer transfer may already own the task slot.
                 if !Task.isCancelled { self.clipboardTransfer = nil }
             }
-            guard let write = await self.monitor.writeHistoryItem(item, plainText: plainText, ticket: ticket) else {
+            guard let write = await self.monitor.writeHistoryItem(
+                item, plainText: plainText, ticket: ticket, selection: selection
+            ) else {
                 guard !Task.isCancelled else { return }
+                if let inlineResult { inlineResult(false); return }
                 self.showHUD(L10n.Feedback.transferFailed, systemImage: "exclamationmark.circle")
                 return
             }
             guard !Task.isCancelled, write.isCurrent else { return }
+            if let inlineResult {
+                self.lastStatusMessage = L10n.Common.copiedToClipboard
+                self.clipboardFeedbackToken &+= 1
+                inlineResult(true)
+                return
+            }
             self.clipboardPanelController?.dismissAfterTransfer()
             if action == .paste, await PasteService.shared.paste(write, into: target) {
                 self.lastStatusMessage = plainText ? L10n.Feedback.plainTextPasted : L10n.Feedback.pasted
@@ -443,16 +457,18 @@ public final class AppCoordinator {
         transfer(item, action: .paste)
     }
 
-    public func performClipboardReturnAction(_ item: ClipboardItem, alternate: Bool = false) {
+    public func performClipboardReturnAction(
+        _ item: ClipboardItem, alternate: Bool = false, selection: ClipboardInlineText.Selection? = nil
+    ) {
         let action = permissions.clipboardAction(
             settings.clipboardReturnAction, alternate: alternate, hasTarget: hasPasteTarget
         )
-        transfer(item, action: action)
+        transfer(item, action: action, selection: selection)
     }
 
-    public func performClipboardPlainTextAction(_ item: ClipboardItem) {
+    public func performClipboardPlainTextAction(_ item: ClipboardItem, selection: ClipboardInlineText.Selection? = nil) {
         guard item.canSubmitText else { return }
-        transfer(item, action: effectiveClipboardReturnAction, plainText: true)
+        transfer(item, action: effectiveClipboardReturnAction, plainText: true, selection: selection)
     }
 
     public func showHUD(
@@ -607,9 +623,8 @@ public final class AppCoordinator {
     }
 
     public func pinTextToScreen(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let pin = PinItem(content: .text(trimmed), title: L10n.Feedback.recognizedText)
+        guard !text.allSatisfy(\.isWhitespace) else { return }
+        let pin = PinItem(content: .text(text), title: L10n.Feedback.recognizedText)
         pinManager.pin(pin, coordinator: self)
     }
 
@@ -654,8 +669,6 @@ public final class AppCoordinator {
                 self.toggleClipboardHistory()
             case .captureRegion:
                 self.startRegionCapture()
-            case .pinLatestClipboard:
-                self.pinLatestClipboardItem()
             }
         }
 

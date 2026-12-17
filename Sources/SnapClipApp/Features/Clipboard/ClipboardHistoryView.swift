@@ -3,7 +3,7 @@ import SnapClipCore
 import SwiftUI
 
 struct ClipboardHistoryView: View {
-    static let defaultPanelSize = NSSize(width: 800, height: 560)
+    static let defaultPanelSize = NSSize(width: 688, height: 520)
     static let panelCornerRadius: CGFloat = 18
 
     let coordinator: AppCoordinator
@@ -16,6 +16,9 @@ struct ClipboardHistoryView: View {
     private var searchQuery: String { panelState.searchQuery }
     @State private var selectedKind: ClipboardContentKind? = nil
     @State private var selectedItemID: UUID?
+    @State private var rowWidth = Self.defaultPanelSize.width - 16
+    @State private var detailRequested = false
+    @State private var textSelection: ClipboardInlineText.Selection?
     @State private var history = ClipboardHistoryIndex()
     @State private var summaryPages = ClipboardSummaryPages()
     @State private var rowCache = ClipboardRowCache()
@@ -66,7 +69,7 @@ struct ClipboardHistoryView: View {
         VStack(spacing: 0) {
             topHeaderArea(theme: theme)
             hairlineHorizontal(theme: theme)
-            contentSplit(activeItem: activeItem, activeID: activeID, activeTrait: activeTrait, theme: theme)
+            historyList(activeID: activeID, theme: theme)
                 .allowsHitTesting(!hasStaleResults || searchFailed)
             hairlineHorizontal(theme: theme)
             footerBar(item: activeItem, theme: theme)
@@ -125,10 +128,17 @@ struct ClipboardHistoryView: View {
             panelState.onKeyCommand = { command in
                 handleKeyCommand(command)
             }
+            resetInteraction()
             selectedKind = nil
             selectionToRestore = nil
             refreshFilteredItems(resetSelection: true)
             panelState.focusSearch()
+        }
+        .onChange(of: selectedItemID) { _, id in
+            if textSelection?.source.id != id { textSelection = nil }
+        }
+        .onChange(of: panelState.isSearchFocused) { _, focused in
+            if focused { textSelection = nil }
         }
         .onChange(of: searchQuery) { _, _ in
             guard panelState.isPresented else { return }
@@ -148,6 +158,7 @@ struct ClipboardHistoryView: View {
         .onChange(of: panelState.isPresented) { _, presented in
             if !presented {
                 pendingSubmit = nil
+                resetInteraction()
                 summaryPages.removeAll()
                 clearInlineToast()
             }
@@ -171,12 +182,6 @@ struct ClipboardHistoryView: View {
         Rectangle()
             .fill(theme.hairline)
             .frame(height: 0.5)
-    }
-
-    private func hairlineVertical(theme: ClipboardGlassTheme) -> some View {
-        Rectangle()
-            .fill(theme.hairline)
-            .frame(width: 0.5)
     }
 
     // MARK: - Top Header
@@ -257,103 +262,77 @@ struct ClipboardHistoryView: View {
         }
     }
 
-    // MARK: - Split Content
+    // MARK: - Grouped history
 
-    private func contentSplit(
-        activeItem: ClipboardItem?,
-        activeID: UUID?,
-        activeTrait: ClipboardTextTrait,
-        theme: ClipboardGlassTheme
-    ) -> some View {
-        GeometryReader { geometry in
-            let listWidth = min(max((geometry.size.width * 0.40).rounded(), 276), 368)
-
-            HStack(spacing: 0) {
-                if searchFailed {
-                    emptyStateView(theme: theme)
-                } else if history.ids.isEmpty {
-                    if panelState.searchTask != nil || coordinator.store.revision < 0 {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        emptyStateView(theme: theme)
-                    }
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 2) {
-                                if history.loadedRange.lowerBound > 0, let first = history.ids[history.loadedRange].first {
-                                    Color.clear.frame(height: 1)
-                                        .task(id: first) {
-                                            // A keyboard jump can briefly expose the opposite edge during layout.
-                                            try? await Task.sleep(for: .milliseconds(20))
-                                            guard !Task.isCancelled, history.ids[history.loadedRange].first == first else { return }
-                                            prependAnchor = first
-                                            history.loadPreviousPage()
-                                        }
+    @ViewBuilder
+    private func historyList(activeID: UUID?, theme: ClipboardGlassTheme) -> some View {
+        if searchFailed {
+            emptyStateView(theme: theme)
+        } else if history.ids.isEmpty {
+            if panelState.searchTask != nil || coordinator.store.revision < 0 {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                emptyStateView(theme: theme)
+            }
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if history.loadedRange.lowerBound > 0, let first = history.ids[history.loadedRange].first {
+                            Color.clear.frame(height: 1)
+                                .task(id: first) {
+                                    // A keyboard jump can briefly expose the opposite edge during layout.
+                                    try? await Task.sleep(for: .milliseconds(20))
+                                    guard !Task.isCancelled, history.ids[history.loadedRange].first == first else { return }
+                                    prependAnchor = first
+                                    history.loadPreviousPage()
                                 }
-                                ForEach(history.visibleSections) { group in
-                                    sectionHeader(group.section, theme: theme)
-                                        .id(group.section)
+                        }
+                        ForEach(history.visibleSections) { group in
+                            sectionHeader(group.section, theme: theme)
+                                .id(group.section)
 
-                                    ForEach(group.ids, id: \.self) { id in
-                                        // Resolve row content only as the lazy stack makes it visible.
-                                        ClipboardLazyRow {
-                                            if let item = displayedItem(id: id) {
-                                                historyRow(item, section: group.section, activeID: activeID, theme: theme)
-                                            }
-                                        }
-                                        .id(id)
+                            ForEach(group.ids, id: \.self) { id in
+                                // Resolve row content only as the lazy stack makes it visible.
+                                ClipboardLazyRow {
+                                    if let item = displayedItem(id: id) {
+                                        historyRow(item, activeID: activeID, theme: theme)
                                     }
                                 }
-                                if history.loadedRange.upperBound < history.ids.count {
-                                    Color.clear.frame(height: 1)
-                                        .task(id: history.loadedRange.upperBound) {
-                                            try? await Task.sleep(for: .milliseconds(20))
-                                            guard !Task.isCancelled else { return }
-                                            history.loadNextPage()
-                                        }
+                                .id(id)
+                            }
+                        }
+                        if history.loadedRange.upperBound < history.ids.count {
+                            Color.clear.frame(height: 1)
+                                .task(id: history.loadedRange.upperBound) {
+                                    try? await Task.sleep(for: .milliseconds(20))
+                                    guard !Task.isCancelled else { return }
+                                    history.loadNextPage()
                                 }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.top, 4)
-                            .padding(.bottom, 12)
-                        }
-                        .frame(width: listWidth)
-                        .background(theme.listSurface)
-                        .onChange(of: prependAnchor) { _, anchor in
-                            guard let anchor else { return }
-                            proxy.scrollTo(anchor, anchor: .top)
-                            prependAnchor = nil
-                        }
-                        .onChange(of: keyboardScrollTick) { _, _ in
-                            guard let targetID = selectedItemID else { return }
-                            if targetID == history.ids.first, let first = history.visibleSections.first {
-                                proxy.scrollTo(first.section, anchor: .top)
-                            } else {
-                                proxy.scrollTo(targetID)
-                            }
                         }
                     }
-
-                    hairlineVertical(theme: theme)
-
-                    if let item = activeItem {
-                        ClipboardDetailPane(
-                            item: item,
-                            trait: activeTrait,
-                            imageURL: coordinator.store.imageURL(for: item),
-                            query: history.query,
-                            coordinator: coordinator,
-                            theme: theme,
-                            onOpenQuickLook: openQuickLook,
-                            onShowToast: showInlineToast,
-                            onDelete: { deleteItem(item) }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(theme.detailSurface)
-                        .task(id: item.id) {
-                            await rowCache.traits(for: item).verifyPath(presentation: panelState.presentationToken)
-                        }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        guard width > 0 else { return }
+                        rowWidth = width
+                        if activeInlineText == nil { textSelection = nil }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+                }
+                .frame(maxWidth: .infinity)
+                .background(theme.listSurface)
+                .onChange(of: prependAnchor) { _, anchor in
+                    guard let anchor else { return }
+                    proxy.scrollTo(anchor, anchor: .top)
+                    prependAnchor = nil
+                }
+                .onChange(of: keyboardScrollTick) { _, _ in
+                    guard let targetID = selectedItemID else { return }
+                    if targetID == history.ids.first, let first = history.visibleSections.first {
+                        proxy.scrollTo(first.section, anchor: .top)
+                    } else {
+                        proxy.scrollTo(targetID)
                     }
                 }
             }
@@ -370,23 +349,53 @@ struct ClipboardHistoryView: View {
 
     private func historyRow(
         _ item: ClipboardItem,
-        section: ClipboardRowSection,
         activeID: UUID?,
         theme: ClipboardGlassTheme
     ) -> some View {
         let traits = rowCache.traits(for: item)
-        let row = rowModel(for: item, section: section, trait: traits.value)
-        return ClipboardRowView(
-            row: row,
-            isSelected: row.id == activeID,
-            theme: theme,
-            loadMatch: { query in await coordinator.store.loadMatchSnippet(for: item, query: query) },
-            onSelect: { selectRow(item.id) },
-            onSubmit: { coordinator.performClipboardReturnAction(item) },
-            onDelete: { deleteItem(item) }
-        )
-        .equatable()
-        .contextMenu { rowContextMenu(for: item, trait: traits.value) }
+        let row = rowModel(for: item, trait: traits.value)
+        let selected = row.id == activeID
+        let inline = row.inlineText(in: rowWidth)
+        let expanded = selected && detailRequested && inline == nil
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return VStack(spacing: 0) {
+            ClipboardRowView(
+                row: row, isSelected: selected, isExpanded: expanded, inlineText: inline,
+                selectedRange: selected ? selection(for: item)?.range : nil,
+                doubleClickSubmits: coordinator.settings.clipboardDoubleClickSubmits,
+                theme: theme,
+                loadMatch: { query in await coordinator.store.loadMatchSnippet(for: item, query: query) },
+                onSelect: { activateRow(item, inline: inline) },
+                onSelection: { range in
+                    guard let inline, selectedItemID == item.id, panelState.isPresented else { return }
+                    textSelection = inline.selection(range)
+                },
+                onCopy: { copyInPanel(item) },
+                onSubmit: { submit(.submitPrimary, item: item) },
+                onPin: { coordinator.store.enqueueTogglePin(id: item.id) },
+                onDelete: { deleteItem(item) },
+                onOpen: { _ = openPrimaryTarget(for: item) }
+            )
+            .equatable()
+            .contextMenu { rowContextMenu(for: item, trait: traits.value) }
+
+            if expanded {
+                hairlineHorizontal(theme: theme)
+                ClipboardDetailPane(
+                    item: item, trait: traits.value, imageURL: row.imageURL, query: history.query,
+                    coordinator: coordinator, theme: theme, onOpenQuickLook: openQuickLook,
+                    onShowToast: showInlineToast, onCollapse: { detailRequested = false },
+                    onResize: { if selectedItemID == item.id { keyboardScrollTick &+= 1 } }
+                )
+                .background(theme.detailSurface)
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(selected ? theme.selectedRowBorder : .clear, lineWidth: 0.75)
+                .allowsHitTesting(false)
+        }
+        .padding(.bottom, expanded ? 4 : 0)
         .task(id: RowRequest(
             presentation: panelState.presentationToken, revision: coordinator.store.revision,
             query: history.query, kind: history.kind, traits: ObjectIdentifier(traits)
@@ -402,16 +411,18 @@ struct ClipboardHistoryView: View {
     private func sectionHeader(_ section: ClipboardRowSection, theme: ClipboardGlassTheme) -> some View {
         HStack(spacing: 5) {
             if section == .pinned {
-                Image(systemName: ClipboardGlyph.pinToTop)
+                Image(systemName: ClipboardGlyph.pinToTopActive)
+                    .foregroundStyle(theme.pinTint)
             }
             Text(section.title)
-            Spacer()
+                .fixedSize()
+            hairlineHorizontal(theme: theme)
+                .padding(.leading, 4)
         }
         .font(ClipboardType.caption(.medium))
         .foregroundStyle(theme.secondaryText)
         .padding(.horizontal, 9)
-        .padding(.top, 7)
-        .padding(.bottom, 3)
+        .frame(height: 25)
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -420,14 +431,14 @@ struct ClipboardHistoryView: View {
         let returnAction = coordinator.effectiveClipboardReturnAction
 
         Button {
-            coordinator.performClipboardReturnAction(item, alternate: false)
+            submit(.submitPrimary, item: item)
         } label: {
             Label(returnAction.title, systemImage: returnAction == .paste ? "arrow.turn.down.left" : "doc.on.doc")
         }
 
         if coordinator.canPasteClipboard {
             Button {
-                coordinator.performClipboardReturnAction(item, alternate: true)
+                submit(.submitAlternate, item: item)
             } label: {
                 Label(returnAction.alternate.title, systemImage: returnAction.alternate == .paste ? "arrow.turn.down.left" : "doc.on.doc")
             }
@@ -437,7 +448,7 @@ struct ClipboardHistoryView: View {
 
         if item.canSubmitText {
             Button {
-                coordinator.performClipboardPlainTextAction(item)
+                submit(.submitPlainText, item: item)
             } label: {
                 Label(L10n.Clipboard.plainText(returnAction), systemImage: "doc.plaintext")
             }
@@ -615,6 +626,11 @@ struct ClipboardHistoryView: View {
                 Label(L10n.Common.defaultAction, systemImage: "return")
             }
 
+            Toggle(L10n.Clipboard.doubleClickSubmits, isOn: Binding(
+                get: { coordinator.settings.clipboardDoubleClickSubmits },
+                set: { coordinator.settings.clipboardDoubleClickSubmits = $0 }
+            ))
+
             Menu {
                 ForEach(ClipboardPanelPlacement.allCases) { placement in
                     Button {
@@ -669,20 +685,28 @@ struct ClipboardHistoryView: View {
                     .font(ClipboardType.callout())
                     .foregroundStyle(theme.secondaryText)
                     .lineLimit(1)
-            } else if item != nil, !searchFailed, !hasStaleResults {
+            } else if let item, !searchFailed, !hasStaleResults {
                 keyHint("↑↓", label: L10n.Clipboard.select, theme: theme)
-                Button(action: openQuickLook) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "eye")
-                        Text(L10n.Clipboard.preview)
-                        KeycapLabel(key: editingQuery ? "⌘Y" : "Space", theme: theme)
+                let selecting = selection(for: item) != nil
+                if selecting || activeInlineText == nil {
+                    let label = selecting ? L10n.Clipboard.cancelSelection :
+                        detailRequested ? L10n.Clipboard.collapse : L10n.Clipboard.expand
+                    Button {
+                        if selecting { textSelection = nil } else { activateRow(item, inline: nil) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if selecting || !editingQuery {
+                                KeycapLabel(key: selecting ? "Esc" : "Space", theme: theme)
+                            }
+                            Text(label)
+                        }
+                        .font(ClipboardType.caption())
+                        .foregroundStyle(theme.secondaryText)
+                        .frame(height: 28)
+                        .contentShape(Rectangle())
                     }
-                    .font(ClipboardType.caption())
-                    .foregroundStyle(theme.secondaryText)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             } else if !searchQuery.isEmpty {
                 keyHint("Esc", label: L10n.Clipboard.clearSearch, theme: theme)
             }
@@ -691,10 +715,25 @@ struct ClipboardHistoryView: View {
 
             if let item, !searchFailed {
                 HStack(spacing: 8) {
+                    let selecting = selection(for: item) != nil
+                    let action = coordinator.effectiveClipboardReturnAction
+                    if !selecting {
+                        MinimalButton(
+                            title: L10n.Common.pinToScreen, systemImage: ClipboardGlyph.pinToScreen, theme: theme
+                        ) { pinToScreen(item) }
+                    }
+                    if action == .paste {
+                        MinimalButton(
+                            title: selecting ? L10n.Clipboard.copySelection : L10n.Common.copy,
+                            systemImage: "doc.on.doc", theme: theme
+                        ) { copyInPanel(item) }
+                    }
                     MinimalButton(
-                        title: L10n.Common.pinToScreen, systemImage: ClipboardGlyph.pinToScreen, theme: theme
-                    ) { pinToScreen(item) }
-                    ClipboardSubmitButton(item: item, coordinator: coordinator, theme: theme)
+                        title: selecting
+                            ? (action == .paste ? L10n.Clipboard.pasteSelection : L10n.Clipboard.copySelection)
+                            : L10n.Clipboard.submit(action, kind: item.kind),
+                        keyHint: "↵", style: .primary, minimumWidth: 86, theme: theme
+                    ) { submit(.submitPrimary, item: item) }
                 }
                 .fixedSize()
                 .disabled(hasStaleResults)
@@ -729,9 +768,11 @@ struct ClipboardHistoryView: View {
 
         if panelState.isShowingQuickLook {
             switch command {
-            case .escape, .toggleQuickLook, .spaceQuickLook:
+            case .escape, .toggleQuickLook, .space:
                 panelState.isShowingQuickLook = false
                 return true
+            case .selectInlineText, .copyInlineText:
+                return false
             case .moveUp, .moveDown, .submitPrimary, .submitAlternate, .submitPlainText:
                 break
             default:
@@ -743,7 +784,7 @@ struct ClipboardHistoryView: View {
         if panelState.isSearchFocused && (command == .undo || command == .deleteSelected) {
             return false
         }
-        if editingQuery && command == .spaceQuickLook { return false }
+        if editingQuery && command == .space { return false }
 
         // A fast Return bypasses the debounce, but must never act on the old result.
         if hasStaleResults {
@@ -767,7 +808,10 @@ struct ClipboardHistoryView: View {
 
         switch command {
         case .escape:
-            if !searchQuery.isEmpty { clearSearch() } else { onDismiss() }
+            if textSelection != nil { textSelection = nil }
+            else if detailRequested && activeInlineText == nil { detailRequested = false }
+            else if !searchQuery.isEmpty { clearSearch() }
+            else { onDismiss() }
         case .moveUp, .moveDown, .pageUp, .pageDown:
             let step = command == .pageUp || command == .pageDown ? 6 : 1
             moveSelection(delta: command == .moveUp || command == .pageUp ? -step : step)
@@ -802,7 +846,18 @@ struct ClipboardHistoryView: View {
         case .pinToScreen:
             guard let item = currentActiveItem else { return false }
             pinToScreen(item)
-        case .toggleQuickLook, .spaceQuickLook:
+        case .space:
+            guard let item = currentActiveItem else { return false }
+            guard activeInlineText == nil else { return !panelState.isSearchFocused }
+            activateRow(item, inline: nil)
+        case .selectInlineText:
+            guard !panelState.isSearchFocused, let source = activeInlineText else { return false }
+            selectRow(source.id)
+            textSelection = source.entireSelection
+        case .copyInlineText:
+            guard !panelState.isSearchFocused, activeInlineText != nil, let item = currentActiveItem else { return false }
+            copyInPanel(item)
+        case .toggleQuickLook:
             guard currentActiveItem != nil else { return false }
             openQuickLook()
         case .toggleShortcutsHelp:
@@ -811,6 +866,41 @@ struct ClipboardHistoryView: View {
             panelState.focusSearch(selectAll: true)
         }
         return true
+    }
+
+    // MARK: - In-place preview and text selection
+
+    private var activeInlineText: ClipboardInlineText? {
+        guard let item = currentActiveItem else { return nil }
+        return rowModel(for: item, trait: rowCache.traits(for: item).value).inlineText(in: rowWidth)
+    }
+
+    private func resetInteraction() {
+        detailRequested = false
+        textSelection = nil
+        panelState.hoveredRowID = nil
+    }
+
+    private func selection(for item: ClipboardItem) -> ClipboardInlineText.Selection? {
+        guard item.id == selectedItemID, textSelection?.source.id == item.id else { return nil }
+        return textSelection
+    }
+
+    private func activateRow(_ item: ClipboardItem, inline: ClipboardInlineText?) {
+        guard !hasStaleResults else { return }
+        let same = selectedItemID == item.id
+        selectRow(item.id)
+        detailRequested = inline != nil || !same || !detailRequested
+        if inline == nil && detailRequested { keyboardScrollTick &+= 1 }
+    }
+
+    private func copyInPanel(_ item: ClipboardItem) {
+        guard !hasStaleResults else { return }
+        let presentation = panelState.presentationToken
+        coordinator.copyInPanel(item, selection: selection(for: item)) { success in
+            guard panelState.isPresented, panelState.presentationToken == presentation else { return }
+            showInlineToast(success ? L10n.Common.copied : L10n.Feedback.transferFailed)
+        }
     }
 
     private func submit(_ command: ClipboardPanelCommand, item: ClipboardItem) {
@@ -825,6 +915,7 @@ struct ClipboardHistoryView: View {
     private func openQuickLook() {
         guard !hasStaleResults, currentActiveItem != nil else { return }
         panelState.focusList()
+        textSelection = nil
         panelState.isShowingShortcutsHelp = false
         panelState.isShowingQuickLook = true
     }
@@ -832,6 +923,7 @@ struct ClipboardHistoryView: View {
     private func showShortcuts() {
         pendingSubmit = nil
         panelState.focusList()
+        textSelection = nil
         panelState.isShowingQuickLook = false
         panelState.isShowingShortcutsHelp = true
     }
@@ -851,6 +943,7 @@ struct ClipboardHistoryView: View {
             selectionToRestore = nil
         }
         if active == item.id {
+            resetInteraction()
             selectionToRestore = selectionToRestore ?? item.id
             selectedItemID = history.selection(afterDeleting: item.id, selected: active)
             if let selectedItemID { history.reveal(selectedItemID) }
@@ -985,6 +1078,7 @@ struct ClipboardHistoryView: View {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let revision = query.isEmpty ? coordinator.store.orderRevision : coordinator.store.revision
         let reset = resetSelection || history.query != query || history.kind != selectedKind
+        if reset { resetInteraction() }
         if history.query == query, history.revision == revision {
             if history.kind != selectedKind || !Calendar.current.isDate(referenceDate, inSameDayAs: history.startOfToday) {
                 applyMatches(history.matches, query: query, resetSelection: reset)
@@ -1070,7 +1164,6 @@ struct ClipboardHistoryView: View {
 
     private func rowModel(
         for item: ClipboardItem,
-        section: ClipboardRowSection,
         trait: ClipboardTextTrait
     ) -> ClipboardRowModel {
         let query = history.query
@@ -1085,25 +1178,27 @@ struct ClipboardHistoryView: View {
             for: item,
             query: query,
             revision: coordinator.store.revision,
-            section: section,
             trait: trait,
             slot: slot,
             relativeTime: relativeTime
         ) {
             let snippet = query.isEmpty ? nil : searchMatchSnippet(for: item, query: query)
             let title = snippet?.text ?? rowDisplayTitle(for: item)
-            let subtitle = L10n.Clipboard.sourceTime(item.sourceAppName, time: relativeTime)
+            let inline = ClipboardInlineText(item: item, title: title, trait: trait)
             let appMatches = ClipboardSearchHighlighter.matchRanges(of: query, in: item.sourceAppName ?? "")
             let needsMatch = !query.isEmpty && snippet == nil && appMatches.isEmpty &&
                 (item.isTextContentTruncated || item.isOCRTextTruncated)
             return ClipboardRowModel(
                 id: item.id,
-                section: section,
+                isPinned: item.isPinned,
                 kind: item.kind,
                 title: title,
                 titleMatchRanges: snippet?.matchRanges ?? [],
-                subtitle: subtitle,
-                subtitleMatchRanges: appMatches,
+                source: item.sourceAppName ?? "",
+                sourceMatchRanges: appMatches,
+                time: relativeTime,
+                inlineText: inline,
+                requiredWidth: ClipboardRowLayout.requiredWidth(inline, trait: trait),
                 lookup: needsMatch ? .init(id: item.id, query: query, revision: coordinator.store.revision) : nil,
                 hasOCRText: item.hasOCRText,
                 hasQRCodes: item.hasQRCodes,
@@ -1155,8 +1250,9 @@ struct ClipboardHistoryView: View {
         if item.kind == .link, let text = item.textContent,
            let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
            let host = url.host {
-            let last = url.lastPathComponent
-            return last.isEmpty || last == "/" ? host : host + "/" + last
+            let authority = host + (url.port.map { ":\($0)" } ?? "")
+            let path = url.path(percentEncoded: true)
+            return String((authority + (path == "/" ? "" : path)).prefix(160))
         }
         return item.previewTitle
     }

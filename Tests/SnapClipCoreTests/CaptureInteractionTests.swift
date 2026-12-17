@@ -17,9 +17,10 @@ struct CaptureInteractionTests {
         let state = CaptureSelectionState()
         state.selectWindow(window)
         if withMark {
+            let mark = CGPoint(x: 150, y: 125)
             state.toggleTool(.freehand)
-            state.dragChanged(startLocation: center, location: center, in: bounds)
-            state.endDrag(location: center, in: bounds)
+            state.dragChanged(startLocation: mark, location: mark, in: bounds)
+            state.endDrag(location: mark, in: bounds)
             state.toggleTool(.freehand)
         }
         return state
@@ -173,6 +174,10 @@ struct CaptureInteractionTests {
         let end = CGPoint(x: 199, y: 149)
         state.dragChanged(startLocation: center, location: intermediate, in: bounds)
         state.endDrag(location: end, in: bounds)
+        if tool == .text {
+            state.editor.type("文字")
+            state.editor.finishInput(commit: true)
+        }
         #expect(state.annotations.count == 1)
         let stroke = try #require(state.annotations.first)
         let width = CaptureStrokeSize.small.strokeWidth
@@ -188,6 +193,21 @@ struct CaptureInteractionTests {
         case .redact:
             let brush = CaptureStrokeSize.large.redactBrushWidth
             #expect(stroke.kind == .redact(points: points, mode: .gaussian, brushWidth: brush))
+        case .ellipse:
+            #expect(stroke.geometry == .ellipse(CGRect(x: 199, y: 149, width: 51, height: 51)))
+        case .line:
+            #expect(stroke.geometry == .line(center, end))
+        case .text:
+            guard case .text(let box, let value) = stroke.geometry else {
+                Issue.record("Expected a text box")
+                return
+            }
+            #expect(box.origin == end && box.width == 51)
+            #expect(value == "文字")
+        case .number:
+            #expect(stroke.geometry == .number(center: center, value: 1, tip: end))
+        case .highlight:
+            #expect(stroke.geometry == .highlight(points))
         }
     }
 

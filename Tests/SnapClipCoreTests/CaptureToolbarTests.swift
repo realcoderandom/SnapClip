@@ -8,19 +8,19 @@ struct CaptureToolbarTests {
     private let screen = CGSize(width: 1440, height: 900)
     private let mainSize = CGSize(width: 520, height: 38)
 
-    @Test("Only stack when the bar and margins do not fit, including the optional corner button",
-          arguments: [300, 320, 343, 344, 360, 382, 383, 390, 1440])
+    @Test("Only stack when the tools and margins do not fit",
+          arguments: [266, 300, 320, 390, 561, 562, 563, 1440])
     func toolbarWidths(width: Int) {
         let screen = CGSize(width: width, height: 320)
         let bounds = CGRect(origin: .zero, size: screen)
         for inside in [false, true] {
             let selection = inside ? bounds : CGRect(x: 28, y: 20, width: 80, height: 50)
             let placement = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen)
-            let singleWidth = inside ? 367 : 328
+            let singleWidth = 546
             let stacked = width < singleWidth + 16
             #expect(placement.inside == inside)
             #expect(placement.stacked == stacked)
-            #expect(placement.mainSize == CGSize(width: stacked ? 240 : singleWidth, height: stacked ? 75 : 38))
+            #expect(placement.mainSize == CGSize(width: stacked ? 250 : singleWidth, height: stacked ? 75 : 38))
             #expect(placement.frame.width == placement.mainSize.width)
             #expect(placement.frame.height >= placement.mainSize.height + 40)
             #expect(bounds.insetBy(dx: 8, dy: 8).contains(placement.frame))
@@ -29,10 +29,10 @@ struct CaptureToolbarTests {
 
     @Test("Shrinking a full-height crop can immediately move the single row outside")
     func narrowerAfterLeavingFullSelection() {
-        let screen = CGSize(width: 360, height: 260)
+        let screen = CGSize(width: 562, height: 260)
         var selection = CGRect(origin: .zero, size: screen)
         let full = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen)
-        #expect(full.inside && full.stacked)
+        #expect(full.inside && !full.stacked)
         selection.size.height = 164
         let below = CaptureSelectionGeometry.toolbarLayout(for: selection, in: screen, alternateCorner: true)
         #expect(!below.inside && !below.stacked && !below.optionsAbove)
@@ -99,12 +99,29 @@ struct CaptureToolbarTests {
         }
     }
 
+    @Test("Dragging the toolbar keeps both rows inside the screen margins")
+    func moveToolbar() {
+        for width in [320, 800] {
+            let size = CGSize(width: width, height: 600)
+            let crop = CGRect(x: 20, y: 20, width: 200, height: 120)
+            let layout = CaptureSelectionGeometry.toolbarLayout(for: crop, in: size)
+            let upper = layout.moved(to: CGPoint(x: -100, y: -100), in: size, crop: crop)
+            #expect(upper.frame.origin == CGPoint(x: 8, y: 8) && upper.inside)
+            let lower = layout.moved(to: CGPoint(x: 800, y: 600), in: size, crop: crop)
+            #expect(lower.frame.maxX == size.width - 8 && lower.frame.maxY == 592)
+            #expect(lower.frame.size == layout.frame.size && !lower.inside)
+        }
+    }
+
     @Test("Local and global capture commands agree on key codes and require exact modifiers")
     func commands() {
         for binding in CaptureKeyCommand.bindings {
             #expect(CaptureKeyCommand.match(keyCode: binding.keyCode, modifiers: binding.modifiers) == binding.command)
-            for extra in [shiftKey, optionKey, controlKey, cmdKey] where UInt32(extra) != binding.modifiers {
-                #expect(CaptureKeyCommand.match(keyCode: binding.keyCode, modifiers: binding.modifiers | UInt32(extra)) == nil)
+            for extra in [shiftKey, optionKey, controlKey, cmdKey] {
+                let modifiers = binding.modifiers | UInt32(extra)
+                if modifiers == binding.modifiers { continue }
+                let expected: CaptureKeyCommand? = binding.command == .undo && extra == shiftKey ? .redo : nil
+                #expect(CaptureKeyCommand.match(keyCode: binding.keyCode, modifiers: modifiers) == expected)
             }
         }
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Z, modifiers: 0) == nil)
@@ -115,5 +132,10 @@ struct CaptureToolbarTests {
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Q, modifiers: UInt32(cmdKey)) == nil)
         #expect(CaptureKeyCommand.match(keyCode: kVK_Escape, modifiers: 0) == .escape)
         #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_4, modifiers: 0) == .tool(.redact))
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_T, modifiers: 0) == .tool(.text))
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_Z, modifiers: UInt32(cmdKey | shiftKey)) == .redo)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_D, modifiers: UInt32(cmdKey)) == .duplicate)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_Tab, modifiers: 0) == .toggleToolbar)
+        #expect(CaptureKeyCommand.match(keyCode: kVK_ANSI_V, modifiers: 0) == .select)
     }
 }

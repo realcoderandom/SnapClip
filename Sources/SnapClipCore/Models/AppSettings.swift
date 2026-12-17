@@ -6,7 +6,6 @@ import Observation
 public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable {
     case toggleClipboard
     case captureRegion
-    case pinLatestClipboard
 
     public var id: String { rawValue }
 
@@ -14,7 +13,6 @@ public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .toggleClipboard: return L10n.text("actions.history", "剪贴板历史")
         case .captureRegion: return L10n.text("actions.capture", "截屏")
-        case .pinLatestClipboard: return L10n.text("actions.pinFirst", "将首条记录贴到屏幕")
         }
     }
 
@@ -22,7 +20,6 @@ public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .toggleClipboard: return "doc.on.clipboard"
         case .captureRegion: return "viewfinder"
-        case .pinLatestClipboard: return "macwindow.on.rectangle"
         }
     }
 
@@ -39,12 +36,6 @@ public enum HotKeyAction: String, Codable, CaseIterable, Identifiable, Sendable 
                 keyCode: UInt32(kVK_ANSI_1),
                 modifiers: UInt32(controlKey),
                 displayLabel: "⌃1"
-            )
-        case .pinLatestClipboard:
-            return HotKeyBinding(
-                keyCode: UInt32(kVK_ANSI_P),
-                modifiers: UInt32(optionKey | shiftKey),
-                displayLabel: "⌥⇧P"
             )
         }
     }
@@ -348,6 +339,10 @@ public final class AppSettings {
         didSet { defaults.set(clipboardImageOCRMode.rawValue, forKey: Keys.clipboardImageOCRMode) }
     }
 
+    public var pinLiveTextEnabled: Bool {
+        didSet { defaults.set(pinLiveTextEnabled, forKey: Keys.pinLiveTextEnabled) }
+    }
+
     public var ignoreConcealedPasteboard: Bool {
         didSet { defaults.set(ignoreConcealedPasteboard, forKey: Keys.ignoreConcealedPasteboard) }
     }
@@ -358,6 +353,10 @@ public final class AppSettings {
 
     public var clipboardReturnAction: ClipboardReturnAction {
         didSet { defaults.set(clipboardReturnAction.rawValue, forKey: Keys.clipboardReturnAction) }
+    }
+
+    public var clipboardDoubleClickSubmits: Bool {
+        didSet { defaults.set(clipboardDoubleClickSubmits, forKey: Keys.clipboardDoubleClickSubmits) }
     }
 
     public var clipboardPanelPlacement: ClipboardPanelPlacement {
@@ -383,9 +382,11 @@ public final class AppSettings {
         static let maxHistoryCount = "snapclip.maxHistoryCount"
         static let menuRecentCount = "snapclip.menuRecentCount"
         static let clipboardImageOCRMode = "snapclip.clipboardImageOCRMode"
+        static let pinLiveTextEnabled = "snapclip.pinLiveTextEnabled"
         static let ignoreConcealedPasteboard = "snapclip.ignoreConcealedPasteboard"
         static let pollingIntervalSeconds = "snapclip.pollingIntervalSeconds"
         static let clipboardReturnAction = "snapclip.clipboardReturnAction"
+        static let clipboardDoubleClickSubmits = "snapclip.clipboardDoubleClickSubmits"
         static let clipboardPanelPlacement = "snapclip.clipboardPanelPlacement"
         static let clipboardPanelSize = "snapclip.clipboardPanelSize"
         static let hotKeyBindings = "snapclip.hotKeyBindings"
@@ -412,6 +413,8 @@ public final class AppSettings {
             self.clipboardImageOCRMode = .manual
         }
 
+        self.pinLiveTextEnabled = defaults.object(forKey: Keys.pinLiveTextEnabled) as? Bool ?? true
+
         if defaults.object(forKey: Keys.ignoreConcealedPasteboard) != nil {
             self.ignoreConcealedPasteboard = defaults.bool(forKey: Keys.ignoreConcealedPasteboard)
         } else {
@@ -423,6 +426,7 @@ public final class AppSettings {
 
         self.clipboardReturnAction = defaults.string(forKey: Keys.clipboardReturnAction)
             .flatMap(ClipboardReturnAction.init(rawValue:)) ?? .paste
+        self.clipboardDoubleClickSubmits = defaults.bool(forKey: Keys.clipboardDoubleClickSubmits)
 
         self.clipboardPanelPlacement = defaults.string(forKey: Keys.clipboardPanelPlacement)
             .flatMap(ClipboardPanelPlacement.init(rawValue:)) ?? .screenCenter

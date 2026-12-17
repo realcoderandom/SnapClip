@@ -56,7 +56,6 @@ extension L10n {
         static let screenshotPin = L10n.text("feedback.screenshotPin", "截屏贴图")
         static let screenshotSaved = L10n.text("feedback.screenshotSaved", "截图已保存")
         static let imageNotSaved = L10n.text("feedback.imageNotSaved", "图片未保存到历史记录")
-        static let emptyHistory = L10n.text("feedback.emptyHistory", "剪贴板历史为空")
         static let unreadableItem = L10n.text("feedback.unreadableItem", "无法读取记录")
         static let textCopied = L10n.text("feedback.textCopied", "文本已复制")
         static let recognizedTextCopied = L10n.text("feedback.recognizedTextCopied", "已复制识别文字")

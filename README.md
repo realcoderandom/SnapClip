@@ -53,6 +53,8 @@ If you don’t see SnapClip in settings, double-click it in Applications again a
 
 ### Clipboard history
 
+Click a short entry that fits on one line, then drag over the text you want to copy or paste. Click longer text, links or images to expand details below the original title. Click again to collapse. Hover over a row and choose **Copy** to keep the panel open.
+
 ![Searching for “Capture” finds both an image and a text entry](docs/assets/clipboard.en.webp)
 
 ### Screenshots
@@ -60,6 +62,12 @@ If you don’t see SnapClip in settings, double-click it in Applications again a
 ![Selecting code and pointing to a line with an arrow](docs/assets/capture.en.gif)
 
 ### Floating pins
+
+Hover over a pinned image. When the pointer becomes a text cursor, drag to select text and press `⌘C` to copy it. With no selection, `⌘C` copies the whole image. Drag a blank area or hold Space while dragging to move the pin.
+
+For monospaced code, SnapClip estimates indentation, spaces and blank lines from the image. Select a whole line to include its indentation, or just a variable name to copy it without extra spaces. If line numbers or comments appear out of order, right-click and choose **Recognize Text** to review and edit the layout before copying.
+
+For images over four megapixels, right-click and choose **Select Text in Image**. You can turn off **Live Text in pinned images** in **Settings → General** and still use **Recognize Text** and **Scan QR Codes**.
 
 ![Moving a pin, zooming in, and lowering its opacity](docs/assets/pin.en.gif)
 
@@ -77,7 +85,6 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | --- | --- |
 | `⌃1` | Take a screenshot |
 | `⌥⇧V` | Toggle clipboard history |
-| `⌥⇧P` | Pin the top clipboard item to screen |
 
 <details>
 <summary>During capture</summary>
@@ -85,12 +92,20 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | Shortcut | Action |
 | --- | --- |
 | `Return` | Confirm highlighted area, or copy current selection |
-| `1` / `2` / `3` / `4` | Rectangle, arrow, pen, or pixelate / blur |
+| `1` / `2` / `3` / `4` | Rectangle, arrow, pen, redact (pixelate, blur or solid cover) |
+| `5` / `6` / `7` / `8` / `9` | Ellipse, line, text, step number, highlighter |
+| `T` / `⌘Return` | Add text / finish editing. Press Return for a new line |
+| `V` | Select marks. Shift-click to select multiple marks or double-click text and numbers to edit |
+| `⌘A` / `⌘D` / `Delete` | Select all marks, duplicate, delete |
+| Arrow keys | Move by 1 pixel, or 10 pixels with Shift |
+| Hold `Shift` while drawing | Draw squares and circles or snap directions to 45° increments |
+| `Tab` | Hide or show the toolbar. Drag the left grip to move it |
 | Hold `Option` | Target full window on hover, or pause snapping while dragging or resizing |
 | `O` / `Q` | Recognize text / Scan QR codes |
 | `S` / `P` | Save as PNG / Pin to screen |
 | `⌘Z` | Undo an annotation, cancel a drag, or restore the previous selection before confirming a new one |
-| `Esc` | Step back one level at a time (cancel the current action → leave the tool → reselect → exit capture) |
+| `⇧⌘Z` | Redo |
+| `Esc` | Cancel the current action or step back |
 
 </details>
 
@@ -105,13 +120,15 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | `Return` / `⌘Return` | Paste or copy (swappable in Settings) |
 | `⇧Return` | Paste or copy as plain text (uses OCR text for images) |
 | `⌘1` – `⌘9` | Run default action on numbered item |
-| `Space` / `⌘Y` | Quick Look preview (use `⌘Y` while typing a search) |
+| `Space` | Expand or collapse inline details (inserts a space while typing a search) |
+| `⌘A` / `⌘C` | Select all or copy within a short entry. Copy uses the full entry when no text is selected. |
+| `⌘Y` | Quick Look preview |
 | `⌘P` | Pin or unpin item at top of list |
 | `⌘E` | Pin item to screen |
 | `⌘O` | Open link, email, or file path |
 | `⌘⌫` / `⌘Z` | Delete item / Undo deletion |
 | `⌘/` | Show keyboard shortcuts |
-| `Esc` | Close preview, clear search, or dismiss panel |
+| `Esc` | Deselect text, close preview, clear search, or dismiss panel |
 
 </details>
 
@@ -138,12 +155,17 @@ make run
 
 Run `make test` for the test suite, or `make xcode` to open the project in Xcode.
 
+**For daily debugging**, open `SnapClip.xcodeproj`, select SnapClip and press ⌘R. Xcode and `make run` share `build/Debug/SnapClip.app`. Only one main instance runs per user. Quit SnapClip from the menu bar before switching builds.
+
+If macOS keeps asking for permission after code changes, run `security find-identity -v -p codesigning` to list available certificates. Put `CODE_SIGN_IDENTITY = SnapClip Dev` in `Resources/Debug.local.xcconfig`, replacing the example name with your certificate name. This file applies only to local Debug builds. You may need to grant access again and restart the app once after switching identities. Without a local override, [ad hoc signing](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) can trigger new prompts after a rebuild.
+
 <details>
 <summary>Build & packaging commands</summary>
 
 | Command | Result |
 | --- | --- |
-| `make app` / `make release` | Build a debug or release `build/SnapClip.app` |
+| `make app` | Build `build/Debug/SnapClip.app` with Xcode |
+| `make release` | Package `build/SnapClip.app` with SwiftPM |
 | `make dmg` / `make dmg-all` | Package a DMG for your Mac’s architecture, or build separate Apple Silicon and Intel DMGs |
 | `make test-updates` | Build and verify both update packages and feeds with a temporary signing key |
 | `make clean-cache` / `make clean` | Clear build caches, or also remove apps and DMGs under `build/` |
@@ -155,5 +177,7 @@ Release maintainers can follow the [update signing guide (Simplified Chinese)](d
 </details>
 
 Under the hood, SnapClip is written in Swift 6: [SnapClipApp](Sources/SnapClipApp) handles the UI with AppKit and SwiftUI, while [SnapClipCore](Sources/SnapClipCore) powers screenshots via ScreenCaptureKit, on-device OCR via Vision, and full-text clipboard search with SQLite FTS5.
+
+See the [architecture guide (Simplified Chinese)](docs/architecture/README.md) for module boundaries, data flows, and testing guidance.
 
 Found a bug or have an idea? [Open an issue](https://github.com/realcoderandom/SnapClip/issues). Released under the [MIT License](LICENSE).

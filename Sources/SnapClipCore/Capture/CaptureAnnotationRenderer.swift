@@ -3,8 +3,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// Renders screenshot annotations (rectangles, arrows, freehand strokes, pixelate mosaic, and Gaussian blur)
-/// onto captured `CGImage`s with exact Retina pixel alignment.
+/// Composites display-local markup at the captured pixel scale.
 public enum CaptureAnnotationRenderer {
     public static let defaultBlockPoints: CGFloat = 9
     public static let defaultBlurRadiusPoints: CGFloat = 11
@@ -157,31 +156,6 @@ public enum CaptureAnnotationRenderer {
         let pixelateBlockSize = max(4, Int((defaultBlockPoints * avgScale).rounded()))
         let gaussianRadius = max(4, defaultBlurRadiusPoints * avgScale)
 
-        let pixelatedRegion = makeRedactEffectRegion(
-            mode: .pixelate,
-            annotations: annotations,
-            cropped: cropped,
-            pixelBounds: pixelBounds,
-            originInView: originInView,
-            scaleX: scaleX,
-            scaleY: scaleY,
-            blockSizePixels: pixelateBlockSize,
-            blurRadiusPixels: gaussianRadius,
-            makeEffect: makeEffect
-        )
-        let blurredRegion = makeRedactEffectRegion(
-            mode: .gaussian,
-            annotations: annotations,
-            cropped: cropped,
-            pixelBounds: pixelBounds,
-            originInView: originInView,
-            scaleX: scaleX,
-            scaleY: scaleY,
-            blockSizePixels: pixelateBlockSize,
-            blurRadiusPixels: gaussianRadius,
-            makeEffect: makeEffect
-        )
-
         let colorSpace = cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
 
@@ -207,145 +181,86 @@ public enum CaptureAnnotationRenderer {
             ctx.translateBy(x: -originInView.x, y: -originInView.y)
         }
 
+        // Burn opaque covers into the source before sampling neighboring blur or mosaic pixels.
+        let covers = annotations.filter(\.isSolidCover)
+        let effectSource: CGImage
+        if !covers.isEmpty && annotations.contains(where: { $0.redactMode != nil }) {
+            context.saveGState()
+            applyViewTransform(context)
+            for cover in covers { cover.draw(in: context) }
+            context.restoreGState()
+            guard let covered = context.makeImage() else { throw ScreenCaptureError.redactionFailed }
+            effectSource = covered
+        } else {
+            effectSource = cropped
+        }
+        let pixelatedRegion = makeRedactEffectRegion(
+            mode: .pixelate,
+            annotations: annotations,
+            cropped: effectSource,
+            pixelBounds: pixelBounds,
+            originInView: originInView,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            blockSizePixels: pixelateBlockSize,
+            blurRadiusPixels: gaussianRadius,
+            makeEffect: makeEffect
+        )
+        let blurredRegion = makeRedactEffectRegion(
+            mode: .gaussian,
+            annotations: annotations,
+            cropped: effectSource,
+            pixelBounds: pixelBounds,
+            originInView: originInView,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            blockSizePixels: pixelateBlockSize,
+            blurRadiusPixels: gaussianRadius,
+            makeEffect: makeEffect
+        )
+
         var index = 0
         while index < annotations.count {
-            let annotation = annotations[index]
-            switch annotation.kind {
-            case .rectangle(let rect, let color, let lineWidth):
-                index += 1
-                guard rect.width >= 1 || rect.height >= 1 else { continue }
+            let layer = CaptureMarkupLayer(annotations, startingAt: index)
+            index = layer.marks.endIndex
+            guard let mode = layer.effect else {
                 context.saveGState()
                 applyViewTransform(context)
-                context.setStrokeColor(color.cgColor)
-                context.setLineWidth(lineWidth)
-                context.setLineJoin(.round)
-                context.stroke(rect)
+                layer.draw(in: context)
                 context.restoreGState()
+                continue
+            }
 
-            case .arrow(let start, let end, let color, let lineWidth):
-                index += 1
-                guard let arrow = CaptureArrowShape.make(start: start, end: end, lineWidth: lineWidth) else {
-                    continue
-                }
+            var rect = CGRect.null
+            for mark in layer.marks {
+                let part = pixelRegion(mark.bounds, origin: originInView,
+                                       scaleX: scaleX, scaleY: scaleY, clip: pixelBounds)
+                if !part.isEmpty { rect = rect.union(part) }
+            }
+            guard !rect.isEmpty else { continue }
+            guard let effect = mode == .pixelate ? pixelatedRegion : blurredRegion else {
+                throw ScreenCaptureError.redactionFailed
+            }
+            let clip = CGRect(x: rect.minX, y: pixelBounds.height - rect.maxY, width: rect.width, height: rect.height)
+            context.saveGState()
+            context.clip(to: clip)
+            context.beginTransparencyLayer(in: clip, auxiliaryInfo: nil)
+            context.saveGState()
+            applyViewTransform(context)
+            layer.draw(in: context)
+            context.restoreGState()
+            context.setBlendMode(.sourceIn)
+            context.draw(effect.image, in: effect.bottomLeftRect)
+            if !covers.isEmpty {
                 context.saveGState()
+                context.setBlendMode(.sourceAtop)
                 applyViewTransform(context)
-                context.setStrokeColor(color.cgColor)
-                context.setFillColor(color.cgColor)
-                context.setLineWidth(lineWidth)
-                context.setLineCap(.round)
-                context.setLineJoin(.round)
-
-                context.beginPath()
-                context.move(to: arrow.shaftStart)
-                context.addLine(to: arrow.shaftEnd)
-                context.strokePath()
-
-                context.beginPath()
-                context.move(to: arrow.tip)
-                context.addLine(to: arrow.leftWing)
-                context.addLine(to: arrow.rightWing)
-                context.closePath()
-                context.fillPath()
-                context.restoreGState()
-
-            case .freehand(let points, let color, let lineWidth):
-                index += 1
-                guard let first = points.first else { continue }
-                context.saveGState()
-                applyViewTransform(context)
-                context.setStrokeColor(color.cgColor)
-                context.setFillColor(color.cgColor)
-                if points.count == 1 {
-                    let dot = CGRect(
-                        x: first.x - lineWidth / 2,
-                        y: first.y - lineWidth / 2,
-                        width: lineWidth,
-                        height: lineWidth
-                    )
-                    context.fillEllipse(in: dot)
-                } else {
-                    context.setLineWidth(lineWidth)
-                    context.setLineCap(.round)
-                    context.setLineJoin(.round)
-                    addSmoothStrokePath(points: points, to: context)
-                    context.strokePath()
-                }
-                context.restoreGState()
-
-            case .redact(_, let mode, _):
-                // Batch consecutive same-mode redact strokes into a single bounded transparency layer
-                // to avoid allocating full-image offscreen buffers per stroke while preserving z-order.
-                var batch: [(points: [CGPoint], brushWidth: CGFloat)] = []
-                var batchTopLeftRect = CGRect.null
-                while index < annotations.count,
-                      case .redact(let pts, let nextMode, let width) = annotations[index].kind,
-                      nextMode == mode {
-                    index += 1
-                    guard !pts.isEmpty else { continue }
-                    batch.append((pts, width))
-                    let strokePixelRect = topLeftPixelBounds(
-                        for: pts,
-                        brushWidth: width,
-                        originInView: originInView,
-                        scaleX: scaleX,
-                        scaleY: scaleY,
-                        clampedTo: pixelBounds
-                    )
-                    if !strokePixelRect.isEmpty {
-                        batchTopLeftRect = batchTopLeftRect.union(strokePixelRect)
-                    }
-                }
-
-                // Only strokes outside the crop may be skipped. A missing effect for a visible
-                // stroke must abort the entire export so the underlying pixels are never exposed.
-                guard !batchTopLeftRect.isEmpty else { continue }
-                guard let effectRegion = (mode == .pixelate) ? pixelatedRegion : blurredRegion else {
-                    throw ScreenCaptureError.redactionFailed
-                }
-
-                let batchBottomLeftRect = CGRect(
-                    x: batchTopLeftRect.minX,
-                    y: CGFloat(cropped.height) - batchTopLeftRect.maxY,
-                    width: batchTopLeftRect.width,
-                    height: batchTopLeftRect.height
-                )
-
-                context.saveGState()
-                context.clip(to: batchBottomLeftRect)
-                context.beginTransparencyLayer(in: batchBottomLeftRect, auxiliaryInfo: nil)
-
-                // 1. Draw opaque mask strokes in top-left view coordinates.
-                context.saveGState()
-                applyViewTransform(context)
-                context.setFillColor(CGColor(gray: 0, alpha: 1))
-                context.setStrokeColor(CGColor(gray: 0, alpha: 1))
-                context.setLineCap(.round)
-                context.setLineJoin(.round)
-                for stroke in batch {
-                    guard let first = stroke.points.first else { continue }
-                    if stroke.points.count == 1 {
-                        let dot = CGRect(
-                            x: first.x - stroke.brushWidth / 2,
-                            y: first.y - stroke.brushWidth / 2,
-                            width: stroke.brushWidth,
-                            height: stroke.brushWidth
-                        )
-                        context.fillEllipse(in: dot)
-                    } else {
-                        context.setLineWidth(stroke.brushWidth)
-                        addSmoothStrokePath(points: stroke.points, to: context, redactionWidth: stroke.brushWidth)
-                        context.strokePath()
-                    }
-                }
-                context.restoreGState()
-
-                // 2. Composite the unflipped effect sub-image strictly inside the painted mask.
-                context.setBlendMode(.sourceIn)
-                context.draw(effectRegion.image, in: effectRegion.bottomLeftRect)
-
-                context.endTransparencyLayer()
+                let area = context.boundingBoxOfClipPath
+                for cover in covers where cover.bounds.intersects(area) { cover.draw(in: context) }
                 context.restoreGState()
             }
+            context.endTransparencyLayer()
+            context.restoreGState()
         }
 
         guard let rendered = context.makeImage() else {
@@ -356,38 +271,12 @@ public enum CaptureAnnotationRenderer {
 
     // MARK: - Private Helpers
 
-    private static func topLeftPixelBounds(
-        for points: [CGPoint],
-        brushWidth: CGFloat,
-        originInView: CGPoint,
-        scaleX: CGFloat,
-        scaleY: CGFloat,
-        clampedTo pixelBounds: CGRect
+    private static func pixelRegion(
+        _ bounds: CGRect, origin: CGPoint, scaleX: CGFloat, scaleY: CGFloat, clip: CGRect
     ) -> CGRect {
-        guard let first = points.first else { return .zero }
-        var minX = first.x
-        var maxX = first.x
-        var minY = first.y
-        var maxY = first.y
-        for point in points.dropFirst() {
-            if point.x < minX { minX = point.x }
-            if point.x > maxX { maxX = point.x }
-            if point.y < minY { minY = point.y }
-            if point.y > maxY { maxY = point.y }
-        }
-        let padX = (brushWidth * 0.5 + 2) * scaleX
-        let padY = (brushWidth * 0.5 + 2) * scaleY
-        let pxMinX = (minX - originInView.x) * scaleX - padX
-        let pxMaxX = (maxX - originInView.x) * scaleX + padX
-        let pxMinY = (minY - originInView.y) * scaleY - padY
-        let pxMaxY = (maxY - originInView.y) * scaleY + padY
-        let rect = CGRect(
-            x: floor(pxMinX),
-            y: floor(pxMinY),
-            width: ceil(pxMaxX) - floor(pxMinX),
-            height: ceil(pxMaxY) - floor(pxMinY)
-        )
-        return rect.intersection(pixelBounds)
+        guard !bounds.isNull else { return .null }
+        return bounds.insetBy(dx: -2, dy: -2).offsetBy(dx: -origin.x, dy: -origin.y)
+            .applying(CGAffineTransform(scaleX: scaleX, y: scaleY)).integral.intersection(clip)
     }
 
     private static func makeRedactEffectRegion(
@@ -403,23 +292,9 @@ public enum CaptureAnnotationRenderer {
         makeEffect: RedactionEffect
     ) -> RedactEffectRegion? {
         var unionTopLeft = CGRect.null
-        for annotation in annotations {
-            guard case .redact(let points, let redactMode, let brushWidth) = annotation.kind,
-                  redactMode == mode,
-                  !points.isEmpty else {
-                continue
-            }
-            let rect = topLeftPixelBounds(
-                for: points,
-                brushWidth: brushWidth,
-                originInView: originInView,
-                scaleX: scaleX,
-                scaleY: scaleY,
-                clampedTo: pixelBounds
-            )
-            if !rect.isEmpty {
-                unionTopLeft = unionTopLeft.union(rect)
-            }
+        for annotation in annotations where annotation.redactMode == mode {
+            let rect = pixelRegion(annotation.bounds, origin: originInView, scaleX: scaleX, scaleY: scaleY, clip: pixelBounds)
+            if !rect.isEmpty { unionTopLeft = unionTopLeft.union(rect) }
         }
         guard !unionTopLeft.isNull, !unionTopLeft.isEmpty else {
             return nil
@@ -475,34 +350,6 @@ public enum CaptureAnnotationRenderer {
             height: targetTopLeft.height
         )
         return RedactEffectRegion(image: effectImage, bottomLeftRect: bottomLeftRect)
-    }
-
-    private static func addSmoothStrokePath(
-        points: [CGPoint], to context: CGContext, redactionWidth: CGFloat? = nil
-    ) {
-        guard let first = points.first else { return }
-        context.beginPath()
-        context.move(to: first)
-        if points.count == 2 {
-            context.addLine(to: points[1])
-            return
-        }
-        var start = first
-        for i in 1..<(points.count - 1) {
-            let join = CaptureStrokeJoin(
-                start: start, control: points[i], next: points[i + 1], redactionWidth: redactionWidth
-            )
-            if join.preserveCorner {
-                context.addLine(to: points[i])
-                context.addLine(to: join.midpoint)
-            } else {
-                context.addQuadCurve(to: join.midpoint, control: points[i])
-            }
-            start = join.midpoint
-        }
-        if let last = points.last {
-            context.addLine(to: last)
-        }
     }
 
     private static func resizeImage(_ source: CGImage, width: Int, height: Int) -> CGImage? {

@@ -6,6 +6,7 @@ import SwiftUI
 
 enum CaptureOverlayCursor: Equatable {
     case crosshair
+    case text
     case arrow
     case openHand
     case closedHand
@@ -35,6 +36,7 @@ enum CaptureOverlayCursor: Equatable {
             return .operationNotAllowed
         case .brush(let size):
             return Self.brushes[size] ?? .crosshair
+        case .text: return .iBeam
         case .crosshair:
             return .crosshair
         case .arrow:
@@ -121,9 +123,11 @@ public final class CaptureOverlayController {
             backing: .buffered,
             defer: false
         )
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.screenSaverWindow)))
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isFloatingPanel = true
+        // Enabling floating resets the level. Set it afterwards so the snapshot
+        // covers the live Dock and menu bar but stays below toolbar tooltips.
+        panel.level = .popUpMenu
         panel.hidesOnDeactivate = false
         panel.isOpaque = true
         panel.backgroundColor = .clear
@@ -177,6 +181,26 @@ public final class CaptureOverlayController {
         panel.onOptionChanged = { [weak state] held in
             state?.setSnappingBypassed(held)
         }
+        panel.onModifiers = { [weak state] shift, clicks in
+            state?.shiftHeld = shift
+            if let clicks { state?.clickCount = clicks }
+        }
+        panel.onNudge = { [weak state] dx, dy in
+            guard let state, !state.isExporting, state.dragMode == nil,
+                  state.editor.hasSelection, let crop = state.finalizedRect else { return false }
+            state.editor.nudge(dx: dx * state.pixelStep, dy: dy * state.pixelStep, in: crop)
+            return true
+        }
+        state.editor.onEditingChanged = { [weak self] editing in
+            guard let self else { return }
+            self.panel.editingLabel = editing
+            if editing {
+                self.suspendCommands()
+            } else {
+                self.panel.makeFirstResponder(nil)
+                self.activateCommands()
+            }
+        }
         panel.onOptionReturn = { [weak self] in
             guard let self, self.selectionState.finalizedRect == nil,
                   self.selectionState.dragMode == nil else { return }
@@ -226,7 +250,7 @@ public final class CaptureOverlayController {
     }
 
     private func activateCommands() {
-        guard isShown, panel.isKeyWindow, panel.isVisible, !panel.isTrackingMenu, hotKeySession == nil else { return }
+        guard isShown, panel.isKeyWindow, panel.isVisible, !panel.isTrackingMenu, !panel.editingLabel, hotKeySession == nil else { return }
         let session = CaptureHotKeySession { [weak self] command in
             self?.handleKeyCommand(command)
         }
@@ -283,17 +307,30 @@ public final class CaptureOverlayController {
     }
 
     private func updateHoverCursor(at topLeftPoint: CGPoint, in rect: CGRect) {
-        if selectionState.activeTool != nil {
+        if let field = selectionState.editor.input, field.frame.contains(topLeftPoint) {
+            rootView.setContentCursor(.text)
+            return
+        }
+        if let tool = selectionState.activeTool {
             if !selectionState.canBeginAnnotation(at: topLeftPoint) {
                 rootView.setContentCursor(.unavailable)
+            } else if (tool == .redact || tool == .highlight) && !selectionState.style.box {
+                rootView.setContentCursor(.brush(selectionState.selectedBrushSize))
             } else {
-                rootView.setContentCursor(selectionState.activeTool == .redact ? .brush(selectionState.selectedBrushSize) : .crosshair)
+                rootView.setContentCursor(tool == .text ? .text : .crosshair)
             }
+            return
+        }
+        if let handle = selectionState.editor.control(at: topLeftPoint) {
+            if case .resize(let edge) = handle { rootView.setContentCursor(.resize(edge)) }
+            else { rootView.setContentCursor(.crosshair) }
             return
         }
         switch CaptureSelectionGeometry.hitTest(point: topLeftPoint, in: rect) {
         case .resize(let handle):
-            rootView.setContentCursor(.resize(handle))
+            // Only a crop edge needs a potentially expensive stroke hit test on hover.
+            let mark = selectionState.editor.hit(at: topLeftPoint)
+            rootView.setContentCursor(mark == nil ? .resize(handle) : .openHand)
         case .move:
             rootView.setContentCursor(.openHand)
         case .outside:
@@ -303,6 +340,7 @@ public final class CaptureOverlayController {
 
     private func handleKeyCommand(_ command: CaptureKeyCommand) {
         guard isShown, panel.isKeyWindow, panel.isVisible, !panel.isTrackingMenu else { return }
+        guard !panel.editingLabel else { return }
         if selectionState.isExporting {
             if case .escape = command, let exportTask {
                 exportTask.cancel()
@@ -335,10 +373,21 @@ public final class CaptureOverlayController {
             handleInteractionCursorChanged(nil)
 
         case .tool(let tool):
-            guard selectionState.finalizedRect != nil else { return }
             selectionState.toggleTool(tool)
-            if selectionState.activeTool == .redact {
-                previews.ensure(selectionState.selectedBlurMode)
+            handleInteractionCursorChanged(nil)
+        case .select, .selectAll, .delete, .duplicate, .redo, .toggleToolbar:
+            guard let crop = selectionState.finalizedRect, selectionState.dragMode == nil else { return }
+            let editor = selectionState.editor
+            switch command {
+            case .select: selectionState.selectTool()
+            case .selectAll:
+                selectionState.selectTool()
+                editor.selectAll()
+            case .delete: editor.deleteSelected()
+            case .duplicate: editor.duplicate(in: crop)
+            case .redo: editor.redo()
+            case .toggleToolbar: selectionState.toolbarHidden.toggle()
+            default: break
             }
             handleInteractionCursorChanged(nil)
         }
@@ -394,14 +443,31 @@ private final class OverlayPanel: NSPanel {
     var onKeyStatusChanged: ((Bool) -> Void)?
     var onOptionChanged: ((Bool) -> Void)?
     var onOptionReturn: (() -> Void)?
+    var onModifiers: ((Bool, Int?) -> Void)?
+    var onNudge: ((CGFloat, CGFloat) -> Bool)?
+    var editingLabel = false
 
     override func sendEvent(_ event: NSEvent) {
         // Option may already be held when a custom capture shortcut opens the overlay.
         // Also handle flagsChanged during a stationary drag, before SwiftUI commits it.
         switch event.type {
         case .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown:
-            if !isTrackingMenu { onOptionChanged?(event.modifierFlags.contains(.option)) }
+            if !isTrackingMenu {
+                onOptionChanged?(event.modifierFlags.contains(.option))
+                onModifiers?(event.modifierFlags.contains(.shift), event.type == .leftMouseDown ? event.clickCount : nil)
+            }
         default: break
+        }
+        if event.type == .keyDown, !isTrackingMenu, !editingLabel,
+           event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            switch Int(event.keyCode) {
+            case kVK_LeftArrow: if onNudge?(-step, 0) == true { return }
+            case kVK_RightArrow: if onNudge?(step, 0) == true { return }
+            case kVK_UpArrow: if onNudge?(0, -step) == true { return }
+            case kVK_DownArrow: if onNudge?(0, step) == true { return }
+            default: break
+            }
         }
         super.sendEvent(event)
     }
@@ -454,7 +520,7 @@ private final class OverlayPanel: NSPanel {
     }
 
     private func dispatchShortcut(_ event: NSEvent) -> Bool {
-        guard let command = CaptureKeyCommand.match(
+        guard !editingLabel, !isTrackingMenu, let command = CaptureKeyCommand.match(
             keyCode: Int(event.keyCode), modifiers: HotKeyBinding.carbonModifiers(from: event.modifierFlags)
         ) else { return false }
         if !event.isARepeat { onKeyCommand?(command) }
@@ -462,6 +528,9 @@ private final class OverlayPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if editingLabel, let editor = firstResponder as? CaptureLabelTextView {
+            return editor.performKeyEquivalent(with: event)
+        }
         if event.modifierFlags.contains(.command), dispatchShortcut(event) { return true }
         return super.performKeyEquivalent(with: event)
     }

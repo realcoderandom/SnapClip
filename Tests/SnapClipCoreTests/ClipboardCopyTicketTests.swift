@@ -49,6 +49,30 @@ struct ClipboardCopyTicketTests {
         }
     }
 
+    @Test("A selection transfers only its own text, without recording or reordering history",
+          .enabled("Requires a writable named pasteboard") { await canWriteNamedBoard() })
+    func inlineSelection() async throws {
+        try await withMonitor { monitor, store, board in
+            let note = try #require(store.addText("取票码 582719"))
+            let other = try #require(store.addText("second row"))
+            let line = try #require(ClipboardInlineText(item: note, title: note.previewTitle, trait: .plain))
+            let fragment = try #require(line.selection((line.text as NSString).range(of: "582719")))
+            let superseded = monitor.beginCopy()
+            let latest = monitor.beginCopy()
+            #expect(await monitor.writeHistoryItem(note, ticket: superseded, selection: fragment) == nil)
+            #expect(await monitor.writeHistoryItem(other, ticket: latest, selection: fragment) == nil)
+            let receipt = try #require(await monitor.writeHistoryItem(note, ticket: latest, selection: fragment))
+            #expect(receipt.isCurrent)
+            #expect(board.string(forType: .string) == "582719")
+            await store.waitForPendingChanges()
+            #expect(store.items.map(\.id) == [other.id, note.id])
+            #expect(await store.loadText(for: note) == "取票码 582719")
+            #expect(await monitor.writeHistoryItem(note) != nil)
+            #expect(board.string(forType: .string) == "取票码 582719")
+            #expect(!receipt.isCurrent)
+        }
+    }
+
     @Test("A newer intent supersedes capture and history loads before the board changes")
     func newestIntentWins() async throws {
         try await withMonitor { monitor, store, board in
@@ -72,6 +96,19 @@ struct ClipboardCopyTicketTests {
             #expect(store.items.map(\.id) == [note.id])
             monitor.stop()
             #expect(!monitor.isCurrent(latest))
+        }
+    }
+
+    @Test("A copied OCR selection keeps its initial indent, alignment and blank lines in history",
+          .enabled("Requires a writable named pasteboard") { await canWriteNamedBoard() })
+    func codeWhitespace() async throws {
+        try await withMonitor { monitor, store, board in
+            let code = "    x    = 1\n\n        return x\n"
+            try #require(monitor.writeText(code))
+            #expect(board.string(forType: .string) == code)
+            await store.waitForPendingChanges()
+            let saved = try #require(store.items.first)
+            #expect(await store.loadText(for: saved) == code)
         }
     }
 

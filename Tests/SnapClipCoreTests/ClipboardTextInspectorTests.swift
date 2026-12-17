@@ -157,15 +157,18 @@ struct ClipboardTextInspectorTests {
 
         let settings = AppSettings(defaults: defaults)
         #expect(settings.clipboardReturnAction == .paste)
+        #expect(!settings.clipboardDoubleClickSubmits)
         #expect(settings.clipboardPanelPlacement == .screenCenter)
         #expect(settings.clipboardPanelSize == nil)
 
         settings.clipboardReturnAction = .copy
+        settings.clipboardDoubleClickSubmits = true
         settings.clipboardPanelPlacement = .nearMouse
         settings.clipboardPanelSize = CGSize(width: 900, height: 640)
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.clipboardReturnAction == .copy)
+        #expect(reloaded.clipboardDoubleClickSubmits)
         #expect(reloaded.clipboardPanelPlacement == .nearMouse)
         #expect(reloaded.clipboardPanelSize == CGSize(width: 900, height: 640))
     }

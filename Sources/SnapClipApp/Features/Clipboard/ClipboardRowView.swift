@@ -16,12 +16,16 @@ extension ClipboardRowSection {
 
 struct ClipboardRowModel: Identifiable, Equatable {
     let id: UUID
-    let section: ClipboardRowSection
+    let isPinned: Bool
     let kind: ClipboardContentKind
     let title: String
     let titleMatchRanges: [NSRange]
-    let subtitle: String
-    let subtitleMatchRanges: [NSRange]
+    let source: String
+    let sourceMatchRanges: [NSRange]
+    let time: String
+    let inlineText: ClipboardInlineText?
+    let requiredWidth: CGFloat
+
     let lookup: MatchLookup?
 
     struct MatchLookup: Equatable {
@@ -38,6 +42,10 @@ struct ClipboardRowModel: Identifiable, Equatable {
     /// 1...9 when visible in the top nine slots, otherwise `nil`.
     let quickSlotIndex: Int?
     let accessibilitySummary: String
+
+    func inlineText(in rowWidth: CGFloat) -> ClipboardInlineText? {
+        rowWidth - ClipboardRowLayout.reserved >= requiredWidth ? inlineText : nil
+    }
 }
 
 /// Text content is immutable for a given history ID. Only path existence needs
@@ -117,7 +125,6 @@ final class ClipboardRowCache {
         for item: ClipboardItem,
         query: String,
         revision: Int,
-        section: ClipboardRowSection,
         trait: ClipboardTextTrait,
         slot: Int?,
         relativeTime: String,
@@ -127,7 +134,7 @@ final class ClipboardRowCache {
         if let cached = models.object(forKey: key),
            cached.query == query, cached.relativeTime == relativeTime, cached.item == item,
            cached.row.lookup == nil || cached.row.lookup?.revision == revision,
-           cached.row.section == section, cached.row.trait == trait, cached.row.quickSlotIndex == slot {
+           cached.row.trait == trait, cached.row.quickSlotIndex == slot {
             return cached.row
         }
         let row = build()
@@ -143,66 +150,68 @@ final class ClipboardRowCache {
 struct ClipboardRowView: View, Equatable {
     let row: ClipboardRowModel
     let isSelected: Bool
+    let isExpanded: Bool
+    let inlineText: ClipboardInlineText?
+    let selectedRange: NSRange?
+    let doubleClickSubmits: Bool
     let theme: ClipboardGlassTheme
     let loadMatch: (String) async -> ClipboardSearchSnippet?
     let onSelect: () -> Void
+    let onSelection: (NSRange) -> Void
+    let onCopy: () -> Void
     let onSubmit: () -> Void
+    let onPin: () -> Void
     let onDelete: () -> Void
+    let onOpen: () -> Void
 
     @Environment(ClipboardPanelState.self) private var panelState
     @State private var isHovered = false
     @State private var loaded: (key: ClipboardRowModel.MatchLookup, snippet: ClipboardSearchSnippet)?
 
     nonisolated static func == (lhs: ClipboardRowView, rhs: ClipboardRowView) -> Bool {
-        lhs.row == rhs.row && lhs.isSelected == rhs.isSelected && lhs.theme == rhs.theme
+        lhs.row == rhs.row && lhs.isSelected == rhs.isSelected && lhs.isExpanded == rhs.isExpanded &&
+        lhs.inlineText == rhs.inlineText && lhs.selectedRange == rhs.selectedRange &&
+        lhs.doubleClickSubmits == rhs.doubleClickSubmits && lhs.theme == rhs.theme
     }
 
     var body: some View {
         let lookup = panelState.isPresented && panelState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == row.lookup?.query
             ? row.lookup : nil
         let match = loaded?.key == lookup ? loaded?.snippet : nil
-        HStack(spacing: 4) {
-            HStack(spacing: 9) {
+        HStack(spacing: ClipboardRowLayout.gap) {
+            HStack(spacing: ClipboardRowLayout.gap) {
                 leadingVisual
-                VStack(alignment: .leading, spacing: 2) {
-                    highlightedText(
-                        match?.text ?? row.title,
-                        ranges: match?.matchRanges ?? row.titleMatchRanges,
-                        font: ClipboardType.body(isSelected ? .medium : .regular),
-                        baseColor: Color.primary.opacity(isSelected ? 1 : 0.92)
-                    )
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                    highlightedText(
-                        row.subtitle,
-                        ranges: row.subtitleMatchRanges,
-                        font: ClipboardType.caption(),
-                        baseColor: theme.secondaryText
-                    )
-                    .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: ClipboardRowLayout.icon)
+                rowTitle(match: match)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                highlightedText(
+                    row.source, ranges: row.sourceMatchRanges, font: ClipboardType.caption(), baseColor: theme.secondaryText
+                )
+                .lineLimit(1)
+                .frame(width: ClipboardRowLayout.source, alignment: .trailing)
             }
-            .frame(height: 46)
+            .frame(height: 36)
             .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture(count: 2).onEnded(onSubmit))
             .simultaneousGesture(TapGesture(count: 1).onEnded(onSelect))
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                if doubleClickSubmits { onSubmit() }
+            }, including: doubleClickSubmits ? .all : .subviews)
 
-            // Reserve the same slot on hover. The delete button is outside both row gestures.
             trailingAccessory
-                .frame(width: 25)
+                .frame(width: ClipboardRowLayout.actions, alignment: .trailing)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 7)
-        .background(rowBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(isSelected ? theme.selectedRowBorder : .clear, lineWidth: 0.75)
-                .allowsHitTesting(false)
-        )
+        .padding(.horizontal, ClipboardRowLayout.inset)
+        .background(rowBackground)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering { panelState.hoveredRowID = row.id }
+            else if panelState.hoveredRowID == row.id { panelState.hoveredRowID = nil }
+        }
+        .onDisappear {
+            if panelState.hoveredRowID == row.id { panelState.hoveredRowID = nil }
+            isHovered = false
+        }
         .task(id: lookup) {
             loaded = nil
             guard let lookup, !Task.isCancelled,
@@ -213,7 +222,26 @@ struct ClipboardRowView: View, Equatable {
         .accessibilityLabel(row.accessibilitySummary)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { onSelect() }
+        .accessibilityAction(named: Text(copyTitle)) { onCopy() }
+        .accessibilityAction(named: Text(row.isPinned ? L10n.Clipboard.unpin : L10n.Clipboard.pin)) { onPin() }
         .accessibilityAction(named: Text(L10n.Clipboard.deleteItem)) { onDelete() }
+    }
+
+    @ViewBuilder
+    private func rowTitle(match: ClipboardSearchSnippet?) -> some View {
+        if isSelected, let inlineText {
+            ClipboardInlineTitle(
+                source: inlineText, trait: row.trait, highlights: row.titleMatchRanges,
+                selection: selectedRange, onSelection: onSelection
+            )
+        } else {
+            highlightedText(
+                match?.text ?? row.title, ranges: match?.matchRanges ?? row.titleMatchRanges,
+                font: Font(ClipboardRowLayout.font(for: row.trait)), baseColor: .primary
+            )
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
     }
 
     // MARK: - Leading Visual
@@ -231,7 +259,7 @@ struct ClipboardRowView: View, Equatable {
                 if row.hasOCRText || row.hasQRCodes {
                     Image(systemName: row.hasQRCodes ? "qrcode" : "text.viewfinder")
                         .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 15, height: 15)
+                        .frame(width: 13, height: 13)
                         .background(Color(nsColor: .controlBackgroundColor), in: Circle())
                         .offset(x: 3, y: 2)
                 }
@@ -250,10 +278,10 @@ struct ClipboardRowView: View, Equatable {
             Image(systemName: fallbackSymbolName)
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(isSelected ? .primary : theme.secondaryText)
-                .frame(width: 30, height: 30)
+                .frame(width: 23, height: 23)
                 .background(
                     isSelected ? theme.iconTileSelectedFill : theme.iconTileFill,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                 )
         }
     }
@@ -261,13 +289,13 @@ struct ClipboardRowView: View, Equatable {
     private func colorSwatchTile(_ colorValue: ClipboardColorValue) -> some View {
         ZStack {
             CheckerboardTile()
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(colorValue.swiftUIColor)
         }
-        .frame(width: 30, height: 30)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .frame(width: 23, height: 23)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(theme.imageFrameBorder, lineWidth: 0.75)
         )
     }
@@ -296,26 +324,71 @@ struct ClipboardRowView: View, Equatable {
 
     // MARK: - Trailing Accessory
 
+    private var copyTitle: String {
+        selectedRange == nil ? L10n.Common.copy : L10n.Clipboard.copySelection
+    }
+
     @ViewBuilder
     private var trailingAccessory: some View {
-        if isHovered {
-            MinimalIconButton(
-                systemImage: "trash",
-                accessibilityTitle: L10n.Clipboard.deleteItem,
-                destructiveOnHover: true,
-                size: 25,
-                iconSize: 11,
-                theme: theme,
-                action: onDelete
-            )
-        } else if let slot = row.quickSlotIndex {
-            Text(verbatim: "⌘\(slot)")
-                .font(ClipboardType.caption(.medium))
-                .monospacedDigit()
-                .foregroundStyle(isSelected ? theme.secondaryText : theme.tertiaryText)
+        if isHovered || selectedRange != nil || (isSelected && inlineText != nil && panelState.hoveredRowID == nil) {
+            HStack(spacing: 1) {
+                Button(action: onCopy) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.on.doc")
+                        Text(copyTitle)
+                    }
+                    .font(ClipboardType.caption(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 5)
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(copyTitle)
+                if selectedRange != nil {
+                    accessory("xmark", L10n.Clipboard.cancelSelection) {
+                        onSelection(NSRange(location: 0, length: 0))
+                    }
+                } else {
+                    if inlineText != nil {
+                        switch row.trait {
+                        case .email: accessory("envelope", L10n.Clipboard.sendEmail, action: onOpen)
+                        case .phone: accessory("phone", L10n.Clipboard.makeCall, action: onOpen)
+                        case .filePath: accessory("folder", L10n.Common.showInFinder, action: onOpen)
+                        default: EmptyView()
+                        }
+                    } else {
+                        accessory(isExpanded ? "chevron.up" : "chevron.down",
+                                  isExpanded ? L10n.Clipboard.collapse : L10n.Clipboard.expand, action: onSelect)
+                    }
+                    MinimalIconButton(
+                        systemImage: row.isPinned ? ClipboardGlyph.pinToTopActive : ClipboardGlyph.pinToTop,
+                        accessibilityTitle: row.isPinned ? L10n.Clipboard.unpin : L10n.Clipboard.pin,
+                        activeColor: row.isPinned ? theme.pinTint : nil, size: 25, iconSize: 11, theme: theme, action: onPin
+                    )
+                    MinimalIconButton(
+                        systemImage: "trash", accessibilityTitle: L10n.Clipboard.deleteItem,
+                        destructiveOnHover: true, size: 25, iconSize: 11, theme: theme, action: onDelete
+                    )
+                }
+            }
+            .fixedSize()
         } else {
-            Color.clear.frame(height: 25)
+            HStack(spacing: 10) {
+                Text(verbatim: row.time)
+                    .foregroundStyle(theme.secondaryText)
+                Text(verbatim: row.quickSlotIndex.map { "⌘\($0)" } ?? "")
+                    .foregroundStyle(theme.tertiaryText)
+                    .frame(width: 30, alignment: .trailing)
+            }
+            .font(ClipboardType.caption())
+            .monospacedDigit()
+            .lineLimit(1)
         }
+    }
+
+    private func accessory(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
+        MinimalIconButton(systemImage: symbol, accessibilityTitle: title, size: 25, theme: theme, action: action)
     }
 
     private var rowBackground: Color {
@@ -375,7 +448,7 @@ struct ClipboardRowAppIcon: View {
                         .resizable()
                         .interpolation(.high)
                         .scaledToFit()
-                        .frame(width: 28, height: 28)
+                        .frame(width: 25, height: 25)
 
                     if let badge = contentBadgeSymbol {
                         Image(systemName: badge)
@@ -390,15 +463,15 @@ struct ClipboardRowAppIcon: View {
                             .offset(x: 2, y: 2)
                     }
                 }
-                .frame(width: 30, height: 30)
+                .frame(width: 23, height: 23)
             } else {
                 Image(systemName: fallbackSymbolName)
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(isSelected ? .primary : theme.secondaryText)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 23, height: 23)
                     .background(
                         isSelected ? theme.iconTileSelectedFill : theme.iconTileFill,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                     )
             }
         }
@@ -429,21 +502,21 @@ struct ClipboardRowThumbnail: View {
                 Image(nsImage: displayImage)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 30, height: 30)
+                    .frame(width: 23, height: 23)
                     .background(theme.imageBackdropFill)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .strokeBorder(theme.imageFrameBorder, lineWidth: 0.5)
                     )
             } else {
                 Image(systemName: "photo")
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(isSelected ? .primary : theme.secondaryText)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 23, height: 23)
                     .background(
                         isSelected ? theme.iconTileSelectedFill : theme.iconTileFill,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                     )
             }
         }

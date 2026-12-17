@@ -94,6 +94,80 @@ struct ClipboardBackgroundTests {
         #expect(files == [try #require(image.imageFileName)])
     }
 
+    @Test("Text and OCR previews finish before a blocked image writer is released")
+    func previewsWhileWriting() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(storageDirectory: directory, usePagedSummaries: true)
+        let text = String(repeating: "文", count: 16_001)
+        let ocr = String(repeating: "识", count: 200)
+        store.enqueueText(text)
+        let created = await store.addImageAsync(pngData: Data([1]), width: 1, height: 1)
+        let image = try #require(created)
+        store.enqueueVisionMetadata(id: image.id, ocrText: ocr, qrCodes: [])
+        await store.waitForPendingChanges()
+        let note = try #require(store.items.first { $0.isTextContentTruncated })
+        let scan = try #require(store.items.first { $0.isOCRTextTruncated })
+
+        let release = DispatchSemaphore(value: 0)
+        var imageSaved = false
+        await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+            store.enqueueImage(sourceAppName: nil, sourceAppBundleID: nil, prepare: {
+                started.resume()
+                // Bound a regression that puts either preview back in the write FIFO.
+                guard release.wait(timeout: .now() + 5) == .success else { return nil }
+                return (Data([2]), 2, 2)
+            }, completion: { imageSaved = $0 != nil })
+        }
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await store.loadPreview(for: note)
+        }
+        let cancelledPreview = await cancelled.value
+        let textPreview = await store.loadPreview(for: note)
+        let ocrPreview = await store.loadPreview(for: scan)
+        release.signal()
+        await store.waitForPendingChanges()
+
+        #expect(imageSaved, "The writer timed out while waiting for previews")
+        #expect(cancelledPreview == nil)
+        #expect(textPreview?.text == String(text.prefix(16_000)) && textPreview?.truncated == true)
+        #expect(ocrPreview?.text == ocr && ocrPreview?.truncated == false)
+        #expect(await store.loadText(for: note) == text)
+    }
+
+    @Test("Reopened previews stay independent across selections and cancelled subscribers")
+    func sharedPreviews() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let prefix = String(repeating: "文", count: 300)
+        let items: [ClipboardItem]
+        do {
+            let initial = ClipboardStore(storageDirectory: directory, usePagedSummaries: true)
+            initial.enqueueText(prefix + "A")
+            initial.enqueueText(prefix + "B")
+            await initial.finishPendingChanges()
+            items = initial.items
+        }
+        try #require(items.count == 2 && items.allSatisfy(\.isTextContentTruncated))
+        let store = ClipboardStore(storageDirectory: directory, loadInBackground: true, usePagedSummaries: true)
+        let first = await store.loadPreview(for: items[0])
+        #expect(first?.text == prefix + "B")
+        let readers = (0..<12).map { i in
+            Task { await store.loadPreview(for: items[i % 2]) }
+        }
+        await Task.yield()
+        for i in readers.indices where i.isMultiple(of: 3) { readers[i].cancel() }
+        for (i, task) in readers.enumerated() {
+            let result = await task.value
+            if !task.isCancelled {
+                #expect(result?.text == prefix + (i.isMultiple(of: 2) ? "B" : "A"))
+                #expect(result?.truncated == false)
+            }
+        }
+        #expect(await store.loadPreview(for: items[1])?.text == prefix + "A")
+    }
+
     @Test("Queued pins and OCR are searchable beyond the preview and survive removal, undo and reopen")
     func metadataAndUndo() async throws {
         let directory = try makeDirectory()
@@ -191,8 +265,10 @@ struct ClipboardBackgroundTests {
 
         // Replacing OCR also evicts the previous full text loaded above.
         #expect(await store.replaceOCRText(id: item.id, text: longText + " revised"))
+        #expect(await store.loadPreview(for: resident)?.text == longText + " revised")
         #expect(await store.loadOCRText(for: resident) == longText + " revised")
         #expect(await store.replaceOCRText(id: item.id, text: nil))
+        #expect(await store.loadPreview(for: resident) == nil)
         let cleared = try #require(store.items.first)
         #expect(cleared.ocrText == nil && !cleared.isOCRTextTruncated)
         #expect(cleared.detectedQRCodes == codes)

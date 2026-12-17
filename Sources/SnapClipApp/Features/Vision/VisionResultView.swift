@@ -118,8 +118,10 @@ private struct VisionOutputView: View {
             case .qrCode:
                 codeList
             case .text:
+                let isCode = OCRCodeLayout.isCode(result.fullText)
                 TextEditor(text: $session.editableText)
-                    .font(.body)
+                    .font(isCode ? .system(.body, design: .monospaced) : .body)
+                    .autocorrectionDisabled(isCode)
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))

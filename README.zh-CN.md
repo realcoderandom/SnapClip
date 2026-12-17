@@ -54,6 +54,8 @@ DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple �
 
 ### 剪贴板历史
 
+单击能在一行内显示完整的短文本，然后拖选要复制或粘贴的部分。单击长文本、链接或图片可在原行下方展开详情，再次单击收起。把鼠标移到任意一行，点「复制」可保持面板打开。
+
 ![搜索「截图」，同时找到图片和文字记录](docs/assets/clipboard.zh-CN.webp)
 
 ### 截图
@@ -62,6 +64,12 @@ DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple �
 
 
 ### 屏幕贴图
+
+把鼠标停在图片贴图上，等光标变成文本光标后拖选文字，按 `⌘C` 复制。没有选中文字时，`⌘C` 复制整张图片。拖动空白处或按住空格键拖动可移动贴图。
+
+复制等宽代码时，SnapClip 会根据截图估算缩进、行内空格和空行。选中完整一行可带上缩进，单独选取变量名不会额外加空格。如果行号或右侧注释打乱了顺序，右键选择「识别文字」，在面板里检查并编辑后再复制。
+
+超过 400 万像素的图片需要右键选择「选择图中文字」。在「设置 → 通用」中关闭「贴图实况文本」后，仍可手动识别全文和二维码。
 
 ![移动贴图、缩放图片并调整透明度](docs/assets/pin.zh-CN.gif)
 
@@ -73,26 +81,33 @@ DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple �
 
 ## 快捷键
 
-这三个全局快捷键都可以在「偏好设置 → 快捷键」里自定义。
+可以在「偏好设置 → 快捷键」里自定义以下全局快捷键。
 
 | 快捷键 | 操作 |
 | --- | --- |
 | `⌃1` | 开始截图 |
 | `⌥⇧V` | 呼出 / 收起剪贴板历史 |
-| `⌥⇧P` | 把剪贴板历史第一条直接贴到屏幕上 |
 
 <details>
 <summary>截图时</summary>
 
 | 快捷键 | 操作 |
 | --- | --- |
-| `↵` | 确认高亮区域；已有选区时直接复制 |
-| `1` / `2` / `3` / `4` | 切换矩形、箭头、画笔、打码（马赛克 / 模糊） |
-| 按住 `⌥` | 悬停时选整个窗口；框选或调整大小时临时关闭吸附 |
+| `↵` | 确认高亮区域，已有选区时复制 |
+| `1` / `2` / `3` / `4` | 矩形、箭头、画笔、打码（马赛克、模糊、实色） |
+| `5` / `6` / `7` / `8` / `9` | 椭圆、直线、文字、序号、荧光笔 |
+| `T` / `⌘↵` | 添加文字 / 完成编辑。输入时按 `↵` 换行 |
+| `V` | 选择标注，按住 `Shift` 点选多个，双击文字或序号可编辑 |
+| `⌘A` / `⌘D` / `⌫` | 全选标注、复制一份、删除 |
+| 方向键 | 移动 1 像素，按住 `Shift` 移动 10 像素 |
+| 按住 `Shift` 绘制 | 正方形、正圆，或按 45° 间隔限定方向 |
+| `Tab` | 隐藏或显示工具栏。拖动左侧手柄可移动工具栏 |
+| 按住 `⌥` | 悬停时选整个窗口，框选或调整大小时暂停吸附 |
 | `O` / `Q` | 识别文字 / 识别二维码 |
 | `S` / `P` | 保存为 PNG / 贴到屏幕 |
 | `⌘Z` | 撤销标注、取消拖动，或在确认新选区前恢复原选区 |
-| `Esc` | 每按一次退回一步（取消当前操作 → 退出标注工具 → 重新框选 → 退出截图） |
+| `⇧⌘Z` | 重做 |
+| `Esc` | 取消当前操作或退回上一步 |
 
 </details>
 
@@ -107,13 +122,15 @@ DMG 中的 SnapClip 目前使用临时签名（ad hoc），尚未经过 Apple �
 | `↵` / `⌘↵` | 粘贴 / 复制（可在偏好设置里对调） |
 | `⇧↵` | 以纯文本粘贴或复制（图片会用已识别的文字） |
 | `⌘1` – `⌘9` | 按序号对记录执行默认操作 |
-| `空格` / `⌘Y` | 快速预览（输入搜索词时按 `⌘Y`） |
+| `空格` | 展开或收起详情（输入搜索词时仍可输入空格） |
+| `⌘A` / `⌘C` | 在短文本行内全选、复制，未选取文字时复制整条 |
+| `⌘Y` | 快速预览 |
 | `⌘P` | 置顶 / 取消置顶 |
 | `⌘E` | 贴到屏幕上 |
 | `⌘O` | 打开链接、邮箱或文件路径 |
 | `⌘⌫` / `⌘Z` | 删除记录 / 撤销删除 |
 | `⌘/` | 查看快捷键列表 |
-| `Esc` | 关闭预览、清空搜索或收起面板 |
+| `Esc` | 取消选取、关闭预览、清空搜索或收起面板 |
 
 </details>
 
@@ -140,12 +157,17 @@ make run
 
 运行测试用 `make test`，想在 Xcode 里打开工程直接跑 `make xcode`。
 
+**日常调试**用 Xcode 打开 `SnapClip.xcodeproj`，选择 SnapClip 后按 ⌘R。它和 `make run` 共用 `build/Debug/SnapClip.app`。同一用户只运行一个主实例，切换构建前先退出菜单栏中正在运行的 SnapClip。
+
+若改完代码总要重新授权，可用 `security find-identity -v -p codesigning` 查看本机可用的代码签名证书。在 `Resources/Debug.local.xcconfig` 写入 `CODE_SIGN_IDENTITY = SnapClip Dev`，将示例名称换成自己的证书名。该文件只在本机 Debug 构建生效。切换签名后，首次截图可能需要重新授权并重启应用。没有本地配置时默认使用[临时签名](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)，代码变化后系统可能再次询问。
+
 <details>
 <summary>更多构建与打包命令</summary>
 
 | 命令 | 说明 |
 | --- | --- |
-| `make app` / `make release` | 构建 Debug 或 Release 版 `build/SnapClip.app` |
+| `make app` | 使用 Xcode 构建 `build/Debug/SnapClip.app` |
+| `make release` | 使用 SwiftPM 打包 `build/SnapClip.app` |
 | `make dmg` / `make dmg-all` | 打包当前架构 DMG，或分别打包 Apple 芯片与 Intel 版本 |
 | `make test-updates` | 用临时密钥构建并校验两个架构的更新包和清单 |
 | `make clean-cache` / `make clean` | 清理编译缓存，或连同 `build/` 下的应用与安装包一起清空 |
@@ -157,5 +179,7 @@ make run
 </details>
 
 底层基于 Swift 6 构建：[SnapClipApp](Sources/SnapClipApp) 用 AppKit + SwiftUI 搭界面，[SnapClipCore](Sources/SnapClipCore) 通过 ScreenCaptureKit 截屏、Apple Vision 做端侧识别、SQLite FTS5 实现全文检索。
+
+开发者可从[系统架构文档](docs/architecture/README.md)了解模块分工、关键流程和验证方法。
 
 遇到 Bug 或有想法？欢迎提 [Issue](https://github.com/realcoderandom/SnapClip/issues)。本项目基于 [MIT 许可证](LICENSE)开源。

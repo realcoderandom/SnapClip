@@ -1,6 +1,7 @@
 import AppKit
 import SnapClipCore
 import SwiftUI
+import VisionKit
 
 struct SettingsView: View {
     let coordinator: AppCoordinator
@@ -50,6 +51,7 @@ struct SettingsView: View {
     private var generalTab: some View {
         @Bindable var settings = coordinator.settings
         @Bindable var updates = coordinator.updates
+        let supportsLiveText = ImageAnalyzer.isSupported
         SettingsGroup {
             SettingsRow {
                 SettingsToggle(title: L10n.Settings.launchAtLogin, isOn: Binding(
@@ -70,6 +72,15 @@ struct SettingsView: View {
                 SettingsRow {
                     SettingsToggle(title: L10n.Settings.automaticUpdateChecks, isOn: $updates.automaticallyChecks)
                 }
+            }
+            Divider()
+            SettingsRow {
+                SettingsToggle(title: L10n.Settings.pinLiveText, isOn: Binding(
+                    get: { supportsLiveText && settings.pinLiveTextEnabled },
+                    set: { coordinator.setPinLiveTextEnabled($0) }
+                ))
+                .disabled(!supportsLiveText)
+                .help(supportsLiveText ? L10n.Settings.pinLiveTextHelp : L10n.Settings.pinLiveTextUnavailable)
             }
         }
 
@@ -231,9 +242,13 @@ struct SettingsView: View {
                 captureShortcut(L10n.Settings.clickOrDrag, L10n.Settings.selectRegion)
                 captureShortcut(L10n.Settings.holdOption, L10n.Settings.selectWindow)
                 captureShortcut("↵", L10n.Settings.confirmSelection)
-                captureShortcut("⌘Z", L10n.Settings.undo)
+                captureShortcut("⌘Z / ⇧⌘Z", L10n.Settings.undo)
                 captureShortcut("Esc", L10n.Settings.escape)
                 captureShortcut("1 / 2 / 3 / 4", L10n.Settings.annotationTools)
+                captureShortcut("5 / 6 / 7 / 8 / 9", L10n.Settings.annotationMore)
+                captureShortcut("V / ⌘D / ⌫", L10n.Settings.editMarks)
+                captureShortcut("⌘↵", L10n.Settings.finishText)
+                captureShortcut("Tab", L10n.Settings.toggleBar)
                 captureShortcut("S / P / O / Q", L10n.Settings.captureActions)
             }
             .padding(.vertical, 12)

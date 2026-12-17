@@ -24,6 +24,27 @@ private final class TestHotKeyRegistry: HotKeyRegistry {
 @Suite("AppSettings HotKeys & Storage")
 @MainActor
 struct AppSettingsHotKeyTests {
+    @Test("Live Text in pins defaults on and persists independently of clipboard OCR")
+    func pinLiveTextPreference() throws {
+        let suiteName = "SnapClipTests.PinLiveText.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.pinLiveTextEnabled)
+        #expect(settings.clipboardImageOCRMode == .manual)
+        settings.clipboardImageOCRMode = .automaticBackground
+        settings.pinLiveTextEnabled = false
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(!reloaded.pinLiveTextEnabled)
+        #expect(reloaded.clipboardImageOCRMode == .automaticBackground)
+        reloaded.clipboardImageOCRMode = .manual
+        #expect(!reloaded.pinLiveTextEnabled)
+        reloaded.pinLiveTextEnabled = true
+        #expect(AppSettings(defaults: defaults).pinLiveTextEnabled)
+    }
+
     @Test("Custom, disabled, and reset hotkey bindings persist across reloads")
     func hotKeyPersistenceAndReset() throws {
         let suiteName = "SnapClipTests.HotKeys.\(UUID().uuidString)"
@@ -32,6 +53,7 @@ struct AppSettingsHotKeyTests {
 
         let settings = AppSettings(defaults: defaults)
         #expect(!settings.hasCustomHotKeyBindings)
+        #expect(HotKeyAction.allCases == [.toggleClipboard, .captureRegion])
         #expect(settings.binding(for: .toggleClipboard) == HotKeyAction.toggleClipboard.defaultBinding)
         let defaultCapture = try #require(
             HotKeyBinding.make(keyCode: UInt32(kVK_ANSI_1), cocoaModifiers: [.control])
@@ -47,16 +69,14 @@ struct AppSettingsHotKeyTests {
         #expect(customCapture.keycapTokens == ["⇧", "⌘", "X"])
 
         settings.setBinding(customCapture, for: .captureRegion)
-        settings.setBinding(nil, for: .pinLatestClipboard)
+        settings.setBinding(nil, for: .toggleClipboard)
         #expect(settings.hasCustomHotKeyBindings)
         #expect(settings.isCustomBinding(for: .captureRegion))
-        #expect(settings.isCustomBinding(for: .pinLatestClipboard))
-        #expect(!settings.isCustomBinding(for: .toggleClipboard))
+        #expect(settings.isCustomBinding(for: .toggleClipboard))
 
         let reloaded = AppSettings(defaults: defaults)
         #expect(reloaded.binding(for: .captureRegion) == customCapture)
-        #expect(reloaded.binding(for: .pinLatestClipboard) == nil)
-        #expect(reloaded.binding(for: .toggleClipboard) == HotKeyAction.toggleClipboard.defaultBinding)
+        #expect(reloaded.binding(for: .toggleClipboard) == nil)
 
         // Setting back to the default combination clears the override.
         reloaded.setBinding(defaultCapture, for: .captureRegion)
@@ -67,25 +87,43 @@ struct AppSettingsHotKeyTests {
 
         let reloadedAfterReset = AppSettings(defaults: defaults)
         #expect(reloadedAfterReset.binding(for: .captureRegion) == defaultCapture)
-        #expect(reloadedAfterReset.binding(for: .pinLatestClipboard) == HotKeyAction.pinLatestClipboard.defaultBinding)
+        #expect(reloadedAfterReset.binding(for: .toggleClipboard) == HotKeyAction.toggleClipboard.defaultBinding)
     }
 
-    @Test("A saved Control-1 shortcut takes priority over the new capture default")
-    func savedShortcutKeepsControlOne() throws {
+    @Test("Removed actions do not interfere with saved shortcuts")
+    func ignoresRemovedShortcuts() throws {
+        let suiteName = "SnapClipTests.RemovedHotKey.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let stored = Data(#"{"removedAction":{"disabled":{}},"toggleClipboard":{"disabled":{}}}"#.utf8)
+        defaults.set(stored, forKey: "snapclip.hotKeyBindings")
+
+        let settings = AppSettings(defaults: defaults)
+        let registry = TestHotKeyRegistry()
+        let manager = HotKeyManager(registry: registry)
+        #expect(manager.registerDefaults(from: settings).isEmpty)
+        #expect(Array(registry.active.values) == [HotKeyAction.captureRegion.defaultBinding])
+        settings.resetBinding(for: .toggleClipboard)
+        #expect(!settings.hasCustomHotKeyBindings)
+    }
+
+    @Test("A saved shortcut takes priority over a conflicting default", arguments: HotKeyAction.allCases)
+    func savedShortcutKeepsPriority(action: HotKeyAction) throws {
         let suiteName = "SnapClipTests.HotKeyUpgrade.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let controlOne = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_ANSI_1), cocoaModifiers: [.control]))
-        AppSettings(defaults: defaults).setBinding(controlOne, for: .pinLatestClipboard)
+        let other: HotKeyAction = action == .toggleClipboard ? .captureRegion : .toggleClipboard
+        let borrowed = other.defaultBinding
+        AppSettings(defaults: defaults).setBinding(borrowed, for: action)
 
         let settings = AppSettings(defaults: defaults)
         let manager = HotKeyManager(registry: TestHotKeyRegistry())
-        #expect(manager.registerDefaults(from: settings) == [.captureRegion])
-        #expect(manager.activeBinding(for: .pinLatestClipboard) == controlOne)
-        #expect(manager.activeBinding(for: .captureRegion) == nil)
+        #expect(manager.registerDefaults(from: settings) == [other])
+        #expect(manager.activeBinding(for: action) == borrowed)
+        #expect(manager.activeBinding(for: other) == nil)
 
-        #expect(manager.update(nil, for: .pinLatestClipboard, in: settings) == nil)
-        #expect(manager.activeBinding(for: .captureRegion) == controlOne)
+        #expect(manager.update(nil, for: action, in: settings) == nil)
+        #expect(manager.activeBinding(for: other) == borrowed)
         #expect(manager.failedActions.isEmpty)
     }
 
@@ -193,22 +231,22 @@ struct AppSettingsHotKeyTests {
         let settings = AppSettings(defaults: defaults)
         let registry = TestHotKeyRegistry()
         let manager = HotKeyManager(registry: registry)
-        let borrowed = HotKeyAction.captureRegion.defaultBinding
-        settings.setBinding(borrowed, for: .toggleClipboard)
+        let custom = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_F8), cocoaModifiers: []))
+        settings.setBinding(custom, for: .toggleClipboard)
         settings.setBinding(nil, for: .captureRegion)
-        settings.setBinding(nil, for: .pinLatestClipboard)
         manager.registerDefaults(from: settings)
         let previous = registry.active
-        registry.unavailable = [HotKeyAction.pinLatestClipboard.defaultBinding]
-        #expect(manager.resetAll(in: settings) == .unavailable(.pinLatestClipboard))
+        let captureDefault = HotKeyAction.captureRegion.defaultBinding
+        registry.unavailable = [captureDefault]
+        #expect(manager.resetAll(in: settings) == .unavailable(.captureRegion))
         #expect(registry.active == previous)
-        #expect(manager.activeBinding(for: .toggleClipboard) == borrowed)
+        #expect(manager.activeBinding(for: .toggleClipboard) == custom)
         let reloaded = AppSettings(defaults: defaults)
-        #expect(reloaded.binding(for: .toggleClipboard) == borrowed)
+        #expect(reloaded.binding(for: .toggleClipboard) == custom)
         #expect(reloaded.binding(for: .captureRegion) == nil)
-        #expect(reloaded.binding(for: .pinLatestClipboard) == nil)
 
         registry.unavailable = []
+        #expect(manager.update(captureDefault, for: .toggleClipboard, in: settings) == nil)
         #expect(manager.resetAll(in: settings) == nil)
         #expect(!AppSettings(defaults: defaults).hasCustomHotKeyBindings)
         for action in HotKeyAction.allCases {

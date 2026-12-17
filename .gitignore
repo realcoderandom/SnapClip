@@ -15,6 +15,7 @@ DerivedData/
 *.pkg
 
 # Xcode User Data
+Resources/Debug.local.xcconfig
 xcuserdata/
 *.xcuserdata
 *.xcuserstate

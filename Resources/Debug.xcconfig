@@ -1,0 +1,4 @@
+// Keep a fresh checkout buildable without a developer certificate.
+// Override CODE_SIGN_IDENTITY locally to preserve privacy grants across rebuilds.
+CODE_SIGN_IDENTITY = -
+#include? "Debug.local.xcconfig"

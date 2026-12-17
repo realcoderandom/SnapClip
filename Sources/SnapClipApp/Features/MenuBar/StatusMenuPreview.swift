@@ -121,7 +121,6 @@ private struct MenuDetailView: View {
                 Image(nsImage: image)
                     .resizable().scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: 200)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
             } else if let color = preview.color {
                 HStack(spacing: 12) {
                     RoundedRectangle(cornerRadius: 7)

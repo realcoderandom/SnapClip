@@ -87,6 +87,21 @@ public final class ClipboardStore {
     private let writer: ClipboardWriter
     private let reader: ClipboardSearchReader
 
+    // The menu, detail pane and Quick Look all use the same bounded preview length.
+    // Only share reads in progress, never cache their contents across presentations.
+    private struct PreviewKey: Hashable {
+        let id: UUID
+        let ocr: Bool
+        let revision: Int
+    }
+
+    private struct PreviewRead {
+        let task: Task<(text: String, truncated: Bool)?, Error>
+        var subscribers: Set<UUID>
+    }
+
+    @ObservationIgnored private var previewReads: [PreviewKey: PreviewRead] = [:]
+
     private static var defaultStorageDirectory: URL {
         (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("SnapClip", isDirectory: true)
@@ -372,7 +387,49 @@ public final class ClipboardStore {
         if !(ocr ? item.isOCRTextTruncated : item.isTextContentTruncated) {
             return (ocr ? item.ocrText : item.textContent).map { ($0, false) }
         }
-        return await perform { $0.preview(id: item.id, ocr: ocr) }
+        // A preview can use the committed WAL snapshot while the writer prepares an image.
+        if revision < 0 { await waitForPendingChanges() }
+        guard !Task.isCancelled else { return nil }
+        let key = PreviewKey(id: item.id, ocr: ocr, revision: revision)
+        let preview: (text: String, truncated: Bool)?
+        do {
+            preview = try await readPreview(key)
+        } catch {
+            guard !Task.isCancelled else { return nil }
+            // Only retry a database failure. A missing or pending-deletion row is final.
+            preview = await perform { $0.preview(id: item.id, ocr: ocr) }
+        }
+        guard !Task.isCancelled else { return nil }
+        if key.revision != revision {
+            // Text is immutable per ID. OCR can change in place, and the detail view
+            // requests a fresh preview for each new revision of a truncated OCR result.
+            guard !ocr, items.contains(where: { $0.id == item.id }) else { return nil }
+        }
+        return preview
+    }
+
+    private func readPreview(_ key: PreviewKey) async throws -> (text: String, truncated: Bool)? {
+        let token = UUID()
+        let task: Task<(text: String, truncated: Bool)?, Error>
+        if let pending = previewReads[key] {
+            task = pending.task
+            previewReads[key]?.subscribers.insert(token)
+        } else {
+            task = Task { [reader] in try await reader.fetchPreview(id: key.id, ocr: key.ocr) }
+            previewReads[key] = PreviewRead(task: task, subscribers: [token])
+        }
+        defer { releasePreview(key, token: token) }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            Task { @MainActor in self.releasePreview(key, token: token) }
+        }
+    }
+
+    private func releasePreview(_ key: PreviewKey, token: UUID) {
+        guard previewReads[key]?.subscribers.remove(token) != nil,
+              previewReads[key]?.subscribers.isEmpty == true else { return }
+        previewReads.removeValue(forKey: key)?.task.cancel()
     }
 
     public func imageURL(for item: ClipboardItem) -> URL? {
@@ -809,7 +866,7 @@ private final class ClipboardStorage {
     }
 
     func preview(id: UUID, ocr: Bool) -> (text: String, truncated: Bool)? {
-        try? database?.fetchPreview(id: id, ocr: ocr, limit: 16_000)
+        try? database?.fetchPreview(id: id, ocr: ocr)
     }
 
     /// Returns the complete text payload for `item`, lazily fetching from SQLite when the

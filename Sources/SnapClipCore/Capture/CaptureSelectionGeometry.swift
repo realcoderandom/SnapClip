@@ -233,28 +233,27 @@ public enum CaptureSelectionGeometry {
         public let optionsAbove: Bool
         public let inside: Bool
 
-        // Ten 28 pt buttons, seven 2 pt gaps, two 11 pt dividers and 12 pt padding.
-        fileprivate static let singleRow = CGSize(width: 328, height: 38)
-        fileprivate static let withCornerButton = CGSize(width: 367, height: 38)
-        fileprivate static let twoRows = CGSize(width: 240, height: 75)
+        // Main bar: 18 buttons, 15 gaps, 2 dividers, a grip and side insets.
+        public static let singleRow = CGSize(width: 546, height: 38)
+        public static let twoRows = CGSize(width: 250, height: 75)
         public var stacked: Bool { mainSize == Self.twoRows }
+
+        public func moved(to origin: CGPoint, in screen: CGSize, crop: CGRect) -> Self {
+            let x = min(max(8, origin.x), screen.width - frame.width - 8)
+            let y = min(max(8, origin.y), screen.height - frame.height - 8)
+            let newFrame = CGRect(x: x, y: y, width: frame.width, height: frame.height)
+            return Self(frame: newFrame, mainSize: mainSize, optionsAbove: optionsAbove, inside: crop.intersects(newFrame))
+        }
     }
 
-    /// Try the external toolbar first. The extra corner button can force a second
-    /// row inside the crop, but that height must never influence the next placement.
     public static func toolbarLayout(
         for selection: CGRect, in screenSize: CGSize, alternateCorner: Bool = false
     ) -> ToolbarLayout {
-        let margin: CGFloat = 8
-        func place(_ row: CGSize) -> ToolbarLayout {
-            let fits = row.width <= screenSize.width - margin * 2
-            return toolbarLayout(
-                for: selection, mainSize: fits ? row : ToolbarLayout.twoRows, in: screenSize,
-                alternateCorner: alternateCorner, screenMargin: margin
-            )
-        }
-        let outside = place(ToolbarLayout.singleRow)
-        return outside.inside ? place(ToolbarLayout.withCornerButton) : outside
+        let fits = ToolbarLayout.singleRow.width + 16 <= screenSize.width
+        return toolbarLayout(
+            for: selection, mainSize: fits ? ToolbarLayout.singleRow : ToolbarLayout.twoRows,
+            in: screenSize, alternateCorner: alternateCorner
+        )
     }
 
     public static func toolbarLayout(

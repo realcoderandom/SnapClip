@@ -12,6 +12,7 @@ public enum CaptureSelectionDragMode: Equatable {
     case moving
     case resizing(CaptureResizeHandle)
     case annotating
+    case editing
     case ignoredUntilRelease
 }
 
@@ -34,12 +35,73 @@ public final class CaptureSelectionState {
     public private(set) var finalizedRect: CGRect?
     public private(set) var finalizedLabel: String?
     public private(set) var activeTool: CaptureAnnotationTool?
-    public var selectedColor: CaptureAnnotationColor = .red
-    public var selectedStrokeSize: CaptureStrokeSize = .medium
-    public var selectedBrushSize: CaptureStrokeSize = .medium
-    public var selectedBlurMode: CaptureBlurMode = .pixelate
-    public private(set) var annotations: [CaptureAnnotation] = []
-    public private(set) var committedPaths: [UUID: CaptureStrokeGeometry] = [:]
+    public let editor = CaptureAnnotationEditor()
+    public var annotations: [CaptureAnnotation] { editor.items }
+    public var committedPaths: [UUID: CaptureStrokeGeometry] { editor.paths }
+    private var styleBook: CaptureStyleBook
+    public var recentColors: [CaptureAnnotationColor] { styleBook.recent }
+    public var styleTool: CaptureAnnotationTool? {
+        if let input = editor.input { return input.isNumber ? .number : .text }
+        if editor.hasSelection {
+            let marks = editor.selection
+            guard let tool = marks.first?.tool, marks.allSatisfy({ $0.tool == tool }) else { return nil }
+            return tool
+        }
+        return activeTool
+    }
+    public var style: CaptureMarkupStyle {
+        if let input = editor.input { return input.style }
+        if editor.hasSelection, let mark = editor.selection.first { return mark.style }
+        return styleBook[activeTool ?? .rectangle]
+    }
+
+    public var sharesOnlyColor: Bool {
+        editor.hasSelection && styleTool == nil && editor.selection.allSatisfy { $0.redactMode == nil }
+    }
+
+    public func updateStyle(_ change: (inout CaptureMarkupStyle) -> Void) {
+        guard !isExporting, dragMode == nil, let crop = finalizedRect, let tool = styleTool else { return }
+        if editor.hasSelection || editor.input != nil { editor.updateStyle(in: crop, change) }
+        change(&styleBook[tool])
+    }
+
+    public var selectedColor: CaptureAnnotationColor {
+        get { style.color }
+        set {
+            if styleTool != nil {
+                updateStyle { $0.color = newValue }
+            } else if sharesOnlyColor, let crop = finalizedRect, !isExporting, dragMode == nil {
+                editor.updateStyle(in: crop) { $0.color = newValue }
+                for tool in Set(editor.selection.map(\.tool)) { styleBook[tool].color = newValue }
+            } else if !editor.hasSelection {
+                for tool in CaptureAnnotationTool.allCases where tool != .redact { styleBook[tool].color = newValue }
+            }
+        }
+    }
+
+    public var selectedStrokeSize: CaptureStrokeSize {
+        get { CaptureStrokeSize.allCases.first { $0.strokeWidth == style.width } ?? .medium }
+        set {
+            if styleTool != nil { updateStyle { $0.width = newValue.strokeWidth } }
+            else {
+                for tool in [CaptureAnnotationTool.rectangle, .ellipse, .line, .arrow, .freehand] {
+                    styleBook[tool].width = newValue.strokeWidth
+                }
+            }
+        }
+    }
+    public var selectedBrushSize: CaptureStrokeSize {
+        get { CaptureStrokeSize.allCases.first { $0.redactBrushWidth == style.width } ?? .medium }
+        set { styleBook[.redact].width = newValue.redactBrushWidth }
+    }
+    public var selectedBlurMode: CaptureBlurMode {
+        get { styleBook[.redact].effect ?? .pixelate }
+        set { styleBook[.redact].effect = newValue }
+    }
+    public var toolbarHidden = false
+    public var shiftHeld = false
+    public var clickCount = 1
+    public private(set) var pixelStep: CGFloat = 1
     public private(set) var draftPaths: [UUID: CaptureStrokeGeometry] = [:]
     /// An entire loop can arrive between two frames with identical endpoints.
     public private(set) var draftRevision: UInt = 0
@@ -62,9 +124,6 @@ public final class CaptureSelectionState {
         let tool: CaptureAnnotationTool?
     }
 
-    // Each pen-down is a single undo operation, even when it leaves and
-    // re-enters the crop several times.
-    @ObservationIgnored private var groupSizes: [Int] = []
     @ObservationIgnored private var previousSelection: Selection?
     @ObservationIgnored private var start = CGPoint.zero
     @ObservationIgnored private var original: Selection?
@@ -76,12 +135,14 @@ public final class CaptureSelectionState {
     @ObservationIgnored private var bypassSnapping = false
     @ObservationIgnored private var lastCropSample: (point: CGPoint, bounds: CGSize)?
 
-    public init(snapImage: CGImage? = nil) {
+    public init(snapImage: CGImage? = nil, defaults: UserDefaults? = nil) {
+        styleBook = CaptureStyleBook(defaults: defaults)
         snapper = snapImage.map(CaptureEdgeSnapper.init)
     }
 
     public convenience init(snapshot: DisplayCaptureSnapshot, viewSize: CGSize) {
-        self.init(snapImage: snapshot.image)
+        self.init(snapImage: snapshot.image, defaults: .standard)
+        pixelStep = viewSize.width / CGFloat(snapshot.image.width)
         hover = CaptureHoverSession(snapshot: snapshot, viewSize: viewSize) { [weak self] target in
             guard let self, self.canHover, self.hoverTarget != target else { return }
             self.hoverTarget = target
@@ -124,7 +185,7 @@ public final class CaptureSelectionState {
 
     public var isManipulatingSelection: Bool {
         switch dragMode {
-        case .moving, .resizing, .annotating, .creating: true
+        case .moving, .resizing, .annotating, .editing, .creating: true
         default: false
         }
     }
@@ -154,7 +215,7 @@ public final class CaptureSelectionState {
     /// even if the user has since switched to another tool.
     public func failedPreview(in previews: CapturePreviewCache) -> CaptureBlurMode? {
         guard finalizedRect != nil, !isManipulatingSelection, !isExporting, feedback == nil else { return nil }
-        if activeTool == .redact, previews.failed(selectedBlurMode) { return selectedBlurMode }
+        if styleTool == .redact, let mode = style.effect, previews.failed(mode) { return mode }
         return CaptureBlurMode.allCases.first { mode in
             previews.failed(mode) && annotations.contains { $0.redactMode == mode }
         }
@@ -166,8 +227,25 @@ public final class CaptureSelectionState {
             if dragMode == .annotating { nextTool = tool }
             return
         }
+        editor.finishInput(commit: true)
+        editor.deselect()
         activeTool = activeTool == tool ? nil : tool
+        toolbarHidden = false
         feedback = nil
+    }
+
+    public func selectTool() {
+        guard !isExporting, dragMode == nil else { return }
+        editor.finishInput(commit: true)
+        activeTool = nil
+        toolbarHidden = false
+        feedback = nil
+    }
+
+    public func editLabel(_ item: CaptureAnnotation) {
+        guard let crop = finalizedRect, dragMode == nil, !isExporting else { return }
+        activeTool = nil
+        editor.beginInput(for: item, crop: crop)
     }
 
     public func selectWindow(_ window: CapturedWindowInfo) {
@@ -181,9 +259,8 @@ public final class CaptureSelectionState {
         finalizedRect = rect
         finalizedLabel = label
         activeTool = nil
-        annotations.removeAll()
-        committedPaths.removeAll()
-        groupSizes.removeAll()
+        editor.reset()
+        toolbarHidden = false
         previousSelection = nil
         feedback = nil
     }
@@ -194,6 +271,8 @@ public final class CaptureSelectionState {
 
     public func beginReselection() {
         guard !isExporting, dragMode == nil, let selection else { return }
+        editor.finishInput(commit: true)
+        editor.deselect()
         previousSelection = selection
         hoverTarget = nil
         finalizedRect = nil
@@ -214,16 +293,14 @@ public final class CaptureSelectionState {
             self.previousSelection = nil
             return true
         }
-        guard let count = groupSizes.popLast() else { return false }
-        for annotation in annotations.suffix(count) {
-            committedPaths.removeValue(forKey: annotation.id)
-        }
-        annotations.removeLast(count)
-        return true
+        return editor.undo()
     }
 
     public func handleEscape() -> Bool {
         if dragMode != nil { cancelDrag() }
+        else if editor.input != nil { editor.finishInput(commit: false) }
+        else if toolbarHidden { toolbarHidden = false }
+        else if editor.hasSelection { editor.deselect() }
         else if activeTool != nil { activeTool = nil }
         else if finalizedRect != nil { beginReselection() }
         else { return false }
@@ -235,8 +312,10 @@ public final class CaptureSelectionState {
     public func requestAction(_ action: CaptureAction) -> CGRect? {
         guard !isExporting else { return nil }
         switch dragMode {
-        case .none: return finalizedRect
-        case .moving, .resizing, .annotating:
+        case .none:
+            editor.finishInput(commit: true)
+            return finalizedRect
+        case .moving, .resizing, .annotating, .editing:
             if pendingAction == nil { pendingAction = action }
             return nil
         default: return nil
@@ -252,6 +331,7 @@ public final class CaptureSelectionState {
 
     public func cancelDrag(waitForRelease: Bool = true) {
         guard dragMode != nil else { return }
+        editor.endTransform(cancel: true)
         if let original {
             restore(original)
         } else if let previousSelection {
@@ -299,6 +379,27 @@ public final class CaptureSelectionState {
             dragMode = .pending
             return
         }
+        if editor.input != nil {
+            editor.finishInput(commit: true)
+            dragMode = .ignoredUntilRelease
+            return
+        }
+        if rect.contains(point), clickCount == 2 || activeTool == .number || activeTool == .text,
+           let hit = editor.hit(at: point), hit.tool == .text || hit.tool == .number,
+           activeTool == nil || activeTool == hit.tool {
+            // A first click on an existing label must not stamp a second number underneath it.
+            if clickCount == 2 {
+                editLabel(hit)
+                dragMode = .ignoredUntilRelease
+                return
+            }
+            activeTool = nil
+        }
+        if activeTool == nil, rect.insetBy(dx: -6, dy: -6).contains(point),
+           editor.beginTransform(at: point, extending: shiftHeld) {
+            dragMode = .editing
+            return
+        }
         if let tool = activeTool {
             guard canBeginAnnotation(at: point) else {
                 dragMode = .ignoredUntilRelease
@@ -307,18 +408,21 @@ public final class CaptureSelectionState {
             start = Self.clamp(point, to: rect)
             lastRawPoint = start
             dragMode = .annotating
-            let kind: CaptureAnnotation.Kind
+            let box = CGRect(origin: start, size: .zero)
+            let style = styleBook[tool]
+            let shape: CaptureAnnotation.Geometry
             switch tool {
-            case .rectangle:
-                kind = .rectangle(rect: CGRect(origin: start, size: .zero), color: selectedColor, lineWidth: selectedStrokeSize.strokeWidth)
-            case .arrow:
-                kind = .arrow(start: start, end: start, color: selectedColor, lineWidth: selectedStrokeSize.strokeWidth)
-            case .freehand:
-                kind = .freehand(points: [start], color: selectedColor, lineWidth: selectedStrokeSize.strokeWidth)
-            case .redact:
-                kind = .redact(points: [start], mode: selectedBlurMode, brushWidth: selectedBrushSize.redactBrushWidth)
+            case .rectangle: shape = .rectangle(box)
+            case .ellipse: shape = .ellipse(box)
+            case .arrow: shape = .arrow(start, start)
+            case .line: shape = .line(start, start)
+            case .freehand: shape = .freehand([start])
+            case .redact: shape = style.box ? .redactBox(box) : .redact([start])
+            case .highlight: shape = style.box ? .highlightBox(box) : .highlight([start])
+            case .number: shape = .number(center: start, value: editor.nextNumber, tip: nil)
+            case .text: shape = .text(box, "")
             }
-            appendDraft(CaptureAnnotation(kind: kind))
+            appendDraft(CaptureAnnotation(kind: .init(shape, style: style)))
             return
         }
         switch CaptureSelectionGeometry.hitTest(point: point, in: rect) {
@@ -351,6 +455,9 @@ public final class CaptureSelectionState {
                 finalizedRect = CaptureSelectionGeometry.movedRect(from: original.rect, translation: delta, within: bounds)
             }
             finalizedLabel = finalizedRect == original.rect ? original.label : nil
+        case .editing:
+            guard let rect = finalizedRect else { return }
+            editor.updateTransform(start: start, point: current, crop: rect, shift: shiftHeld)
         case .annotating:
             guard let rect = finalizedRect else { return }
             updateDraft(at: location, in: rect, final: final)
@@ -381,13 +488,15 @@ public final class CaptureSelectionState {
         updateDrag(location: location, in: bounds, final: true)
         var validEdit = false
         switch dragMode {
+        case .editing:
+            editor.endTransform(cancel: false)
+            validEdit = true
         case .annotating:
-            if let first = previewDrafts.first, first.hasVisibleGeometry {
-                annotations.append(contentsOf: drafts)
-                for (id, geometry) in draftPaths {
-                    committedPaths[id] = geometry.committed
-                }
-                groupSizes.append(previewDrafts.count)
+            if let first = previewDrafts.first, case .text(let box, _) = first.geometry, let crop = finalizedRect {
+                activeTool = nil
+                editor.beginInput(for: first, crop: crop, automaticWidth: box.width < 12)
+            } else if let first = previewDrafts.first, first.hasVisibleGeometry {
+                editor.add(drafts, paths: draftPaths)
                 validEdit = true
             }
         case .moving, .resizing:
@@ -424,28 +533,50 @@ public final class CaptureSelectionState {
             activeStroke = nil
         }
         previewDrafts.append(annotation)
-        switch annotation.kind {
-        case .freehand(let points, _, let width), .redact(let points, _, let width):
-            guard let first = points.first else { return }
-            let stroke = CaptureStrokeBuilder(start: first, width: width, isRedaction: annotation.redactMode != nil)
+        if let first = annotation.strokePoints?.first {
+            let stroke = CaptureStrokeBuilder(start: first, width: annotation.style.width, isRedaction: annotation.tool == .redact)
             activeStroke = stroke
             draftPaths[annotation.id] = stroke.geometry
-        case .rectangle, .arrow:
-            break
         }
     }
 
     private func updateDraft(at location: CGPoint, in rect: CGRect, final: Bool) {
         guard let last = previewDrafts.last else { return }
-        let point = Self.clamp(location, to: rect)
+        var point = Self.clamp(location, to: rect)
+        if shiftHeld {
+            switch last.geometry {
+            case .rectangle, .ellipse, .redactBox, .highlightBox:
+                point = CaptureAnnotation.constrained(point, from: start, in: rect, square: true)
+            case .arrow, .line, .highlight, .number:
+                point = CaptureAnnotation.constrained(point, from: start, in: rect, square: false)
+            default: break
+            }
+        }
+        let box = CGRect(origin: start, size: CGSize(width: point.x - start.x, height: point.y - start.y)).standardized
         let i = previewDrafts.count - 1
-        switch last.kind {
-        case .rectangle(_, let color, let width):
-            let size = CGSize(width: point.x - start.x, height: point.y - start.y)
-            previewDrafts[i].kind = .rectangle(rect: CGRect(origin: start, size: size).standardized, color: color, lineWidth: width)
-        case .arrow(_, _, let color, let width):
-            previewDrafts[i].kind = .arrow(start: start, end: point, color: color, lineWidth: width)
-        case .freehand, .redact:
+        switch last.geometry {
+        case .rectangle: previewDrafts[i].geometry = .rectangle(box)
+        case .ellipse: previewDrafts[i].geometry = .ellipse(box)
+        case .redactBox: previewDrafts[i].geometry = .redactBox(box)
+        case .highlightBox: previewDrafts[i].geometry = .highlightBox(box)
+        case .text: previewDrafts[i].geometry = .text(box, "")
+        case .arrow: previewDrafts[i].geometry = .arrow(start, point)
+        case .line: previewDrafts[i].geometry = .line(start, point)
+        case .number(_, let n, _):
+            let tip = hypot(point.x - start.x, point.y - start.y) > last.style.width * 0.65 ? point : nil
+            previewDrafts[i].geometry = .number(center: start, value: n, tip: tip)
+        case .freehand, .highlight, .redact:
+            if shiftHeld && last.tool == .highlight {
+                let stroke = CaptureStrokeBuilder(start: start, width: last.style.width, isRedaction: false)
+                if point != start { stroke.append(point) }
+                activeStroke = stroke
+                lastRawPoint = point
+                previewDrafts = [CaptureAnnotation(id: last.id, kind: last.strokeKind(points: stroke.points))]
+                draftPaths = [last.id: stroke.geometry]
+                draftRevision &+= 1
+                return
+            }
+            point = Self.clamp(location, to: rect)
             let previous = lastRawPoint
             lastRawPoint = location
             let wasInside = Self.clamp(previous, to: rect) == previous
@@ -459,7 +590,7 @@ public final class CaptureSelectionState {
                 guard let segment = Self.clipSegment(from: previous, to: location, in: rect) else { return }
                 if !wasInside {
                     guard inside || segment.entry != segment.exit else { return }
-                    appendDraft(CaptureAnnotation(kind: last.strokeKind(points: [segment.entry])))
+                    appendDraft(CaptureAnnotation(groupID: last.groupID, kind: last.strokeKind(points: [segment.entry])))
                 }
                 end = segment.exit
             }
@@ -499,30 +630,5 @@ public final class CaptureSelectionState {
             return clamp(CGPoint(x: p.x + dx * t, y: p.y + dy * t), to: r)
         }
         return (point(at: enter), point(at: leave))
-    }
-}
-
-extension CaptureAnnotation {
-    public var hasVisibleGeometry: Bool {
-        switch kind {
-        case .rectangle(let rect, _, _): rect.width >= 3 && rect.height >= 3
-        case .arrow(let start, let end, _, _): hypot(end.x - start.x, end.y - start.y) >= 4
-        case .freehand(let points, _, _), .redact(let points, _, _): !points.isEmpty
-        }
-    }
-
-    var strokePoints: [CGPoint]? {
-        switch kind {
-        case .freehand(let points, _, _), .redact(let points, _, _): points
-        default: nil
-        }
-    }
-
-    fileprivate func strokeKind(points: [CGPoint]) -> Kind {
-        switch kind {
-        case .freehand(_, let color, let width): .freehand(points: points, color: color, lineWidth: width)
-        case .redact(_, let mode, let width): .redact(points: points, mode: mode, brushWidth: width)
-        default: kind
-        }
     }
 }

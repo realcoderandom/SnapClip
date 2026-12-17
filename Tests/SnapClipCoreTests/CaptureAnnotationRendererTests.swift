@@ -262,6 +262,137 @@ struct CaptureAnnotationRendererTests {
         #expect(untouched.r == 255 && untouched.g == 255 && untouched.b == 255)
     }
 
+    @Test("Solid covers are opaque at fractional edges and scrub the input of overlapping effects",
+          arguments: CaptureBlurMode.allCases)
+    func solidCover(mode: CaptureBlurMode) throws {
+        let image = try #require(makeTestBackdrop(width: 200, height: 200))
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        var cover = CaptureMarkupStyle(for: .redact)
+        cover.effect = nil
+        cover.opacity = 0.2
+        let rect = CGRect(x: 10.4, y: 10.4, width: 19.7, height: 19.7)
+        let redactions = [
+            CaptureAnnotation(kind: .init(.redactBox(rect), style: cover)),
+            CaptureAnnotation(kind: .init(.redact([CGPoint(x: 70, y: 70)]), style: cover))
+        ]
+        var effect = CaptureMarkupStyle(for: .redact)
+        effect.effect = mode
+        let filter = CaptureAnnotation(kind: .init(.redactBox(frame), style: effect))
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: frame, viewSize: frame.size, annotations: redactions + [filter]
+        ) { _, source, _, _ in
+            let sample = self.pixelRGBA(in: source, x: 40, y: 40)
+            #expect(sample?.r == 0 && sample?.a == 255)
+            return source
+        }
+        for coordinate in [20, 40, 60, 140] {
+            let pixel = try #require(pixelRGBA(in: rendered, x: coordinate, y: coordinate))
+            #expect(pixel.r == 0 && pixel.g == 0 && pixel.b == 0 && pixel.a == 255)
+        }
+        let outside = try #require(pixelRGBA(in: rendered, x: 19, y: 19))
+        #expect(outside.r > 230)
+        let overlapped = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: frame, viewSize: frame.size, annotations: redactions + [filter]
+        ) { _, _, _, _ in image }
+        let protectedEdge = try #require(pixelRGBA(in: overlapped, x: 20, y: 20))
+        #expect(protectedEdge.r == 0 && protectedEdge.g == 0 && protectedEdge.b == 0)
+        #expect(throws: ScreenCaptureError.redactionFailed) {
+            try CaptureAnnotationRenderer.render(
+                displayImage: image, selectionRectInView: frame, viewSize: frame.size, annotations: [filter]
+            ) { _, _, _, _ in nil }
+        }
+    }
+
+    @Test("Redactions on opposite sides of a smaller crop do not require an effect")
+    func croppedOutBoxes() throws {
+        let image = try #require(makeTestBackdrop(width: 100, height: 100))
+        let boxes = [0, 90].map { x in
+            CaptureAnnotation(kind: .init(.redactBox(CGRect(x: x, y: 20, width: 10, height: 10)), style: .init(for: .redact)))
+        }
+        let result = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: CGRect(x: 20, y: 20, width: 60, height: 60),
+            viewSize: CGSize(width: 100, height: 100), annotations: boxes
+        ) { _, _, _, _ in
+            Issue.record("Offscreen boxes requested an effect")
+            return nil
+        }
+        #expect(result.width == 60)
+    }
+
+    @Test("Retracing a highlighter stroke and filling a highlight box use the same opacity")
+    func highlighter() throws {
+        let image = try #require(makeTestBackdrop(width: 200, height: 200))
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let style = CaptureMarkupStyle(for: .highlight)
+        let start = CGPoint(x: 10, y: 20)
+        let stroke = CaptureAnnotation(kind: .init(.highlight([start, CGPoint(x: 85, y: 20), start]), style: style))
+        let box = CaptureAnnotation(kind: .init(.highlightBox(CGRect(x: 10, y: 50, width: 70, height: 30)), style: style))
+        let result = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: frame, viewSize: frame.size, annotations: [stroke, box]
+        )
+        let retraced = try #require(pixelRGBA(in: result, x: 25, y: 20))
+        let fill = try #require(pixelRGBA(in: result, x: 25, y: 60))
+        #expect(retraced.g > 60 && retraced.g < 130)
+        #expect(abs(Int(retraced.g) - Int(fill.g)) < 3)
+        let reentered = CaptureAnnotation(groupID: stroke.groupID, kind: stroke.kind)
+        let split = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: frame, viewSize: frame.size, annotations: [stroke, reentered]
+        )
+        let overlap = try #require(pixelRGBA(in: split, x: 25, y: 20))
+        #expect(abs(Int(overlap.g) - Int(fill.g)) < 3)
+        let independent = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: frame, viewSize: frame.size,
+            annotations: [stroke, CaptureAnnotation(kind: stroke.kind)]
+        )
+        let secondStroke = try #require(pixelRGBA(in: independent, x: 25, y: 20))
+        #expect(secondStroke.g > overlap.g + 25)
+    }
+
+    @Test("Text, badges, dashed lines, double arrows and filled shapes render at the original scale")
+    func markup() throws {
+        let image = try #require(makeTestBackdrop(width: 240, height: 240))
+        let frame = CGRect(x: 0, y: 0, width: 240, height: 240)
+        var style = CaptureMarkupStyle(for: .text)
+        style.color = .white
+        style.bold = true
+        style.underline = true
+        let text = CaptureAnnotation(kind: .init(.text(CGRect(x: 5, y: 5, width: 105, height: 76), "测 Test\nA"), style: style))
+        style.filled = true
+        style.rounded = true
+        style.doubleArrow = true
+        style.dashed = true
+        let items: [CaptureAnnotation] = [
+            text,
+            .init(kind: .init(.rectangle(CGRect(x: 150, y: 15, width: 60, height: 60)), style: style)),
+            .init(kind: .init(.ellipse(CGRect(x: 150, y: 150, width: 60, height: 60)), style: style)),
+            .init(kind: .init(.line(CGPoint(x: 10, y: 90), CGPoint(x: 100, y: 90)), style: style)),
+            .init(kind: .init(.arrow(CGPoint(x: 10, y: 190), CGPoint(x: 105, y: 190)), style: style)),
+            .init(kind: .init(.number(center: CGPoint(x: 35, y: 145), value: 1, tip: nil), style: .init(for: .number)))
+        ]
+        let rendered = try CaptureAnnotationRenderer.render(
+            displayImage: image, selectionRectInView: frame, viewSize: frame.size, annotations: items
+        )
+        let behindText = try #require(pixelRGBA(in: rendered, x: 100, y: 10))
+        #expect(behindText.r > 230 && behindText.g < 20 && behindText.b < 20)
+        for range in [10..<33, 36..<60] {
+            let hasGlyph = range.contains { y in (10...30).contains { x in
+                (pixelRGBA(in: rendered, x: x, y: y)?.g ?? 0) > 180
+            } }
+            #expect(hasGlyph)
+        }
+        for (x, y) in [(180, 40), (180, 180), (14, 90), (24, 195), (91, 195)] {
+            let white = try #require(pixelRGBA(in: rendered, x: x, y: y))
+            #expect(white.g > 190)
+        }
+        for (x, y) in [(150, 15), (150, 150), (24, 90)] {
+            let unfilled = try #require(pixelRGBA(in: rendered, x: x, y: y))
+            #expect(unfilled.g < 20)
+        }
+        let badge = try #require(pixelRGBA(in: rendered, x: 25, y: 145))
+        #expect(badge.r > 220 && badge.b < 90)
+        #expect((30...40).contains { x in (pixelRGBA(in: rendered, x: x, y: 145)?.g ?? 0) > 220 })
+    }
+
     @Test("Generates valid arrow geometry and rejects degenerate zero-length arrows")
     func computesArrowGeometry() {
         #expect(CaptureArrowShape.make(start: CGPoint(x: 10, y: 10), end: CGPoint(x: 10, y: 10), lineWidth: 4) == nil)

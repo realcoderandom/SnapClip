@@ -2,11 +2,18 @@ import AppKit
 import Observation
 import SnapClipCore
 import SwiftUI
+import VisionKit
 
 @MainActor
 @Observable
 public final class PinWindowManager {
     private var windows: [UUID: PinWindowController] = [:]
+    let liveText = PinLiveTextCoordinator()
+
+    func updateLiveTextPreference() {
+        liveText.releaseResources()
+        for controller in windows.values { controller.updateLiveTextPreference() }
+    }
 
     public var activePinCount: Int {
         windows.count
@@ -29,6 +36,7 @@ public final class PinWindowManager {
     public func close(id: UUID) {
         guard let controller = windows.removeValue(forKey: id) else { return }
         controller.close()
+        if windows.isEmpty { liveText.releaseResources() }
     }
 
     public func closeAll() {
@@ -37,6 +45,7 @@ public final class PinWindowManager {
         for controller in all {
             controller.close()
         }
+        liveText.releaseResources()
     }
 }
 
@@ -52,6 +61,8 @@ final class PinWindowViewState {
     var opacity: CGFloat = 1.0
     var showZoomBadge = false
     var justCopied = false
+    var liveTextEnabled = false
+    var hasTextSelection = false
 
     init(initialSize: CGSize) {
         self.currentSize = initialSize
@@ -79,7 +90,7 @@ final class PinWindowViewState {
 }
 
 @MainActor
-private final class PinWindowController: NSObject {
+private final class PinWindowController: NSObject, PinLiveTextHost {
     let item: PinItem
     private unowned let coordinator: AppCoordinator
     private let onClose: (UUID) -> Void
@@ -88,6 +99,8 @@ private final class PinWindowController: NSObject {
     private let viewState: PinWindowViewState
     private let baseSize: CGSize
     private let isImagePin: Bool
+    private var foundNoText = false
+    private var liveText: PinLiveTextCoordinator { coordinator.pinManager.liveText }
 
     private var zoomBadgeHideTask: Task<Void, Never>?
     private var copiedResetTask: Task<Void, Never>?
@@ -135,11 +148,14 @@ private final class PinWindowController: NSObject {
         super.init()
         panel.isImagePin = isImagePin
         panel.isMovableByWindowBackground = !isImagePin
+        updateLiveTextPreference()
 
         let contentView = PinContentView(
             item: item,
             state: viewState,
             onCopy: { [weak self] in self?.copyContent() },
+            onSelectText: { [weak self] in self?.selectText() },
+            onCopySelection: { [weak self] in self?.copySelection() },
             onSave: { [weak self] in self?.saveImage() },
             onRecognize: { [weak self] mode in self?.runVision(mode) },
             onSetOpacity: { [weak self] alpha in self?.setOpacity(alpha) },
@@ -191,6 +207,8 @@ private final class PinWindowController: NSObject {
     }
 
     func close() {
+        liveText.close(self)
+        viewState.liveTextEnabled = false
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         panel.pendingMenu?.cancel()
         panel.pendingMenu = nil
@@ -204,27 +222,106 @@ private final class PinWindowController: NSObject {
         panel.contentView = nil
     }
 
+    // MARK: - Live Text
+
+    // A toolbar or resize handle keeps the pin UI visible without requesting OCR.
+    private(set) var isLiveTextHovered = false
+    private var trackingMove = false
+
+    private func setLiveTextHover(_ active: Bool) {
+        guard active != isLiveTextHovered else { return }
+        isLiveTextHovered = active
+        if active {
+            requestHoverAnalysis()
+        } else {
+            liveText.leave(self)
+        }
+    }
+
+    func updateLiveTextPreference() {
+        viewState.liveTextEnabled = isImagePin && coordinator.settings.pinLiveTextEnabled && ImageAnalyzer.isSupported
+        if isLiveTextHovered { requestHoverAnalysis() }
+    }
+
+    private func requestHoverAnalysis() {
+        guard viewState.liveTextEnabled, !foundNoText, !item.hasMultipleFrames,
+              let image = item.image else { return }
+        let pixels = CGSize(width: image.width, height: image.height)
+        guard PinLiveTextPolicy.allowsHover(pixelSize: pixels) else { return }
+        liveText.request(self, manual: false)
+    }
+
+    @objc private func selectText() {
+        guard viewState.liveTextEnabled else { return }
+        if containerView.textOverlay == nil {
+            coordinator.showHUD(L10n.Vision.recognizingText, systemImage: "text.viewfinder", sourceScreen: panel.screen)
+        }
+        liveText.request(self, manual: true)
+    }
+
+    func liveTextUnavailable(failed: Bool, manual: Bool) {
+        foundNoText = !failed
+        guard manual else { return }
+        coordinator.showHUD(failed ? L10n.Pin.liveTextFailed : L10n.Vision.emptyText,
+                            systemImage: "text.viewfinder", sourceScreen: panel.screen)
+    }
+
+    func installLiveText(_ overlay: ImageAnalysisOverlayView?) {
+        foundNoText = false
+        viewState.hasTextSelection = false
+        containerView.textOverlay = overlay
+        if let overlay {
+            overlay.frame = containerView.bounds
+            overlay.autoresizingMask = [.width, .height]
+            containerView.addSubview(overlay)
+        }
+        if viewState.isHovering { containerView.refreshLiveTextCursor() }
+    }
+
+    func selectionChanged(_ selected: Bool) {
+        viewState.hasTextSelection = selected
+    }
+
+    @objc private func copySelection() {
+        guard let overlay = containerView.textOverlay, overlay.hasActiveTextSelection else { return }
+        let text = liveText.selectedText(in: overlay)
+        guard !text.isEmpty else { return }
+        let written = coordinator.copyTextToClipboard(text)
+        if written { showCopyCheckmark() }
+        coordinator.showHUD(written ? L10n.Pin.textCopied : L10n.Common.copyFailed,
+                            systemImage: written ? "doc.on.doc.fill" : "exclamationmark.circle", sourceScreen: panel.screen)
+    }
+
     // MARK: - Wiring
 
     private func wireCallbacks() {
-        containerView.onHoverChanged = { [weak self] hovering in
+        containerView.onHoverChanged = { [weak self] target in
             guard let self, !self.viewState.isInteracting else { return }
-            guard self.viewState.isHovering != hovering else { return }
-            withAnimation(.easeInOut(duration: 0.12)) {
-                self.viewState.isHovering = hovering
+            let hovering = target != .outside
+            if self.viewState.isHovering != hovering {
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    self.viewState.isHovering = hovering
+                }
             }
-            if !hovering {
-                self.viewState.hoveredResizeHandle = nil
+            if self.viewState.hoveredResizeHandle != target.resizeHandle {
+                self.viewState.hoveredResizeHandle = target.resizeHandle
             }
+            self.setLiveTextHover(
+                target == .content && !self.trackingMove &&
+                !self.viewState.showZoomBadge && self.panel.pendingMenu == nil
+            )
         }
 
-        containerView.onHoveredHandleChanged = { [weak self] handle in
-            guard let self, !self.viewState.isInteracting else { return }
-            self.viewState.hoveredResizeHandle = handle
+        panel.onContextMenu = { [weak self] in
+            self?.setLiveTextHover(false)
         }
 
         panel.onEscape = { [weak self] in
             guard let self else { return }
+            if let overlay = self.containerView.textOverlay, overlay.hasActiveTextSelection {
+                overlay.resetSelection()
+                return
+            }
             self.onClose(self.item.id)
         }
 
@@ -257,7 +354,12 @@ private final class PinWindowController: NSObject {
         }
 
         panel.onCopyShortcut = { [weak self] in
-            self?.copyContent()
+            guard let self else { return }
+            if self.containerView.textOverlay?.hasActiveTextSelection == true {
+                self.copySelection()
+            } else {
+                self.copyContent()
+            }
         }
 
         panel.onSaveShortcut = { [weak self] in
@@ -348,6 +450,8 @@ private final class PinWindowController: NSObject {
     }
 
     private func trackMove(startPointer: CGPoint) {
+        trackingMove = true
+        setLiveTextHover(false)
         let initialOrigin = panel.frame.origin
         var didBeginMoving = false
         var released = false
@@ -388,24 +492,29 @@ private final class PinWindowController: NSObject {
             }
         }
 
+        let compactClick = !didBeginMoving && released && !PinWindowGeometry.fitsInlineControls(panel.frame.size)
         if didBeginMoving {
             viewState.isMoving = false
             restoreReachability()
-        } else if released && !PinWindowGeometry.fitsInlineControls(panel.frame.size) {
+        } else if compactClick {
             if viewState.isScaled {
                 // Give a second click the opportunity to reset a scaled pin.
                 panel.pendingMenu = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-                    guard !Task.isCancelled, let self, self.panel.isKeyWindow,
-                          self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+                    guard !Task.isCancelled, let self else { return }
                     self.panel.pendingMenu = nil
+                    guard self.panel.isKeyWindow, self.panel.frame.contains(NSEvent.mouseLocation) else { return }
                     self.showCompactMenu()
                 }
             } else {
                 showCompactMenu()
             }
         }
+        // A menu action can leave the pointer over the pin. Wait for actual movement
+        // before starting Live Text, especially after the separate OCR/QR actions.
+        if !compactClick { trackingMove = false }
         containerView.refreshHoverStateFromCurrentMouse()
+        trackingMove = false
     }
 
     // MARK: - Zoom & Actions
@@ -482,6 +591,7 @@ private final class PinWindowController: NSObject {
     }
 
     private func showZoomBadge(keepVisible: Bool) {
+        setLiveTextHover(false)
         zoomBadgeHideTask?.cancel()
         if !viewState.showZoomBadge {
             withAnimation(.easeOut(duration: 0.12)) {
@@ -501,6 +611,7 @@ private final class PinWindowController: NSObject {
             withAnimation(.easeOut(duration: 0.2)) {
                 self.viewState.showZoomBadge = false
             }
+            if self.viewState.isHovering { self.containerView.refreshHoverStateFromCurrentMouse() }
         }
     }
 
@@ -511,8 +622,13 @@ private final class PinWindowController: NSObject {
         func add(_ title: String, _ action: Selector, key: String = "") {
             menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
         }
-        add(L10n.Common.copy, #selector(copyContent), key: "c")
+        if viewState.hasTextSelection {
+            add(L10n.Pin.copySelectedText, #selector(copySelection), key: "c")
+        }
+        add(viewState.hasTextSelection ? L10n.Clipboard.copyImage : L10n.Common.copy,
+            #selector(copyContent), key: viewState.hasTextSelection ? "" : "c")
         add(L10n.Common.savePNG, #selector(saveImage), key: "s")
+        if viewState.liveTextEnabled { add(L10n.Pin.selectText, #selector(selectText)) }
         add(L10n.Common.recognizeText, #selector(recognizeText))
         add(L10n.Common.recognizeQR, #selector(recognizeQR))
         if viewState.isScaled { add(L10n.Pin.resetZoom, #selector(resetSize), key: "0") }
@@ -595,13 +711,12 @@ private final class PinWindowController: NSObject {
     @objc private func recognizeQR() { runVision(.qrCode) }
 
     private func runVision(_ mode: VisionRecognitionMode) {
-        switch item.content {
-        case .image(let data, _):
+        setLiveTextHover(false)
+        if case .image(let data, _) = item.content, !item.canReuseImageForManualRecognition {
+            // Preserve ImageIO's bounded thumbnail decoder for oversized history images.
             coordinator.analyzeAndPresent(imageData: data, sourceScreen: panel.screen, mode: mode)
-        case .cgImage(let cgImage):
-            coordinator.analyzeAndPresent(cgImage: cgImage, sourceScreen: panel.screen, mode: mode)
-        case .text:
-            break
+        } else if let image = item.image {
+            coordinator.analyzeAndPresent(cgImage: image, sourceScreen: panel.screen, mode: mode)
         }
     }
 
@@ -652,6 +767,7 @@ private final class PinPanel: NSPanel {
     weak var containerView: PinWindowContainerView?
 
     var onEscape: (() -> Void)?
+    var onContextMenu: (() -> Void)?
     var onStartResize: ((PinResizeHandle, CGPoint) -> Void)?
     var onStartMove: ((CGPoint) -> Void)?
     var onDoubleClick: (() -> Void)?
@@ -678,7 +794,22 @@ private final class PinPanel: NSPanel {
         event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
     }
 
+    // Route copy through SnapClip even when VisionKit is the first responder.
+    private func handlesCopy(_ event: NSEvent) -> Bool {
+        guard isImagePin, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "c" else { return false }
+        onCopyShortcut?()
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handlesCopy(event) || super.performKeyEquivalent(with: event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            onContextMenu?()
+        }
         if pendingMenu != nil {
             switch event.type {
             case .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .magnify:
@@ -688,29 +819,44 @@ private final class PinPanel: NSPanel {
                 break
             }
         }
+        if event.type == .keyDown, isImagePin {
+            if handlesCopy(event) { return }
+            if event.keyCode == 53 {
+                onEscape?()
+                return
+            }
+        }
         if event.type == .leftMouseDown,
            !event.modifierFlags.contains(.control),
            let containerView {
             let localPoint = containerView.convert(event.locationInWindow, from: nil)
-            if containerView.bounds.contains(localPoint) {
+            let target = containerView.hoverTarget(at: localPoint)
+            if target != .outside {
                 // Let toolbar buttons receive clicks directly without being hijacked by resize or move.
-                if containerView.isPointInToolbar(localPoint) {
+                if target == .toolbar {
                     super.sendEvent(event)
                     return
                 }
 
                 // 8-direction edge/corner drag resize works for both image and text pins.
-                if let handle = containerView.resizeHandle(at: localPoint) {
+                if let handle = target.resizeHandle {
                     makeKey()
                     orderFrontRegardless()
                     onStartResize?(handle, screenPoint(for: event))
                     return
                 }
 
-                // Image pin interior: double-click resets zoom, drag moves the floating pin.
+                // Decide once at mouse-down, before trackMove consumes the whole drag.
                 if isImagePin {
                     makeKey()
                     orderFrontRegardless()
+                    if containerView.hasText(at: localPoint),
+                       !event.modifierFlags.contains(.option),
+                       !CGEventSource.keyState(.combinedSessionState, key: 49) {
+                        super.sendEvent(event)
+                        return
+                    }
+                    containerView.textOverlay?.resetSelection()
                     if event.clickCount == 2 {
                         onDoubleClick?()
                     } else {
@@ -795,12 +941,13 @@ private final class PinPanel: NSPanel {
 
 @MainActor
 private final class PinWindowContainerView: NSView {
-    var onHoverChanged: ((Bool) -> Void)?
-    var onHoveredHandleChanged: ((PinResizeHandle?) -> Void)?
+    var onHoverChanged: ((PinHoverTarget) -> Void)?
+    weak var textOverlay: ImageAnalysisOverlayView?
+    private weak var hostingView: NSView?
 
     private var trackingArea: NSTrackingArea?
     private var toolbarRectInTopLeft: CGRect?
-    private var currentHoveredHandle: PinResizeHandle?
+    private var hoverPoint: CGPoint?
     private var desiredCursor: NSCursor = .arrow
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -808,47 +955,49 @@ private final class PinWindowContainerView: NSView {
     }
 
     func embedHostingView(_ hostingView: NSView) {
+        self.hostingView = hostingView
         hostingView.frame = bounds
         hostingView.autoresizingMask = [.width, .height]
         addSubview(hostingView)
     }
 
-    func setToolbarRectInTopLeft(_ rect: CGRect?) {
-        toolbarRectInTopLeft = rect
-        // Re-evaluate cursor if mouse is currently inside window.
-        if let window {
-            let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
-            let localPoint = convert(windowPoint, from: nil)
-            if bounds.contains(localPoint) {
-                updateHoverHandle(at: localPoint)
-            }
+    func hasText(at point: CGPoint) -> Bool {
+        guard let overlay = textOverlay, hoverTarget(at: point) == .content else { return false }
+        return overlay.hasText(at: overlay.convert(point, from: self))
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard textOverlay != nil else { return super.hitTest(point) }
+        let local = convert(point, from: superview)
+        // Keep the original SwiftUI menus, toolbar, and resize targets above the text layer.
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseDown || event?.modifierFlags.contains(.control) == true ||
+            hoverTarget(at: local) != .content {
+            return hostingView?.hitTest(local)
         }
+        return super.hitTest(point)
     }
 
-    func isPointInToolbar(_ localPoint: CGPoint) -> Bool {
-        guard let toolbarBounds = toolbarRectInBounds() else { return false }
-        return toolbarBounds.contains(localPoint)
+    func refreshLiveTextCursor() {
+        guard let point = hoverPoint else { return }
+        updateCursor(at: point, target: hoverTarget(at: point))
     }
 
-    func resizeHandle(at localPoint: CGPoint) -> PinResizeHandle? {
-        PinWindowGeometry.hitTestResizeHandle(
-            point: localPoint,
-            in: bounds,
-            excludedRect: toolbarRectInBounds()
-        )
+    func setToolbarRectInTopLeft(_ rect: CGRect?) {
+        guard toolbarRectInTopLeft != rect else { return }
+        toolbarRectInTopLeft = rect
+        // SwiftUI reports the toolbar after mouseEntered, sometimes with a stationary pointer.
+        if let hoverPoint { updateHover(at: hoverPoint) }
+    }
+
+    func hoverTarget(at point: CGPoint) -> PinHoverTarget {
+        PinHoverTarget(point: point, in: bounds, toolbar: toolbarRectInBounds())
     }
 
     func refreshHoverStateFromCurrentMouse() {
         guard let window else { return }
         let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
-        let localPoint = convert(windowPoint, from: nil)
-        let inside = bounds.contains(localPoint)
-        onHoverChanged?(inside)
-        if inside {
-            updateHoverHandle(at: localPoint)
-        } else {
-            applyHoveredHandle(nil)
-        }
+        updateHover(at: convert(windowPoint, from: nil))
     }
 
     override func updateTrackingAreas() {
@@ -868,22 +1017,17 @@ private final class PinWindowContainerView: NSView {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        onHoverChanged?(true)
-        let localPoint = convert(event.locationInWindow, from: nil)
-        updateHoverHandle(at: localPoint)
+        updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        let localPoint = convert(event.locationInWindow, from: nil)
-        onHoverChanged?(bounds.contains(localPoint))
-        updateHoverHandle(at: localPoint)
+        updateHover(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        onHoverChanged?(false)
-        applyHoveredHandle(nil)
+        updateHover(at: nil)
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -905,17 +1049,22 @@ private final class PinWindowContainerView: NSView {
         return converted.insetBy(dx: -2, dy: -2)
     }
 
-    private func updateHoverHandle(at localPoint: CGPoint) {
-        let handle = resizeHandle(at: localPoint)
-        applyHoveredHandle(handle)
+    private func updateHover(at point: CGPoint?) {
+        let target = point.map { hoverTarget(at: $0) } ?? .outside
+        hoverPoint = target == .outside ? nil : point
+        onHoverChanged?(target)
+        updateCursor(at: hoverPoint, target: target)
     }
 
-    private func applyHoveredHandle(_ handle: PinResizeHandle?) {
-        if currentHoveredHandle != handle {
-            currentHoveredHandle = handle
-            onHoveredHandleChanged?(handle)
+    private func updateCursor(at point: CGPoint?, target: PinHoverTarget) {
+        if let handle = target.resizeHandle {
+            desiredCursor = PinResizeCursor.cursor(for: handle)
+        } else if target == .content, let point, let overlay = textOverlay,
+                  overlay.hasText(at: overlay.convert(point, from: self)) {
+            desiredCursor = .iBeam
+        } else {
+            desiredCursor = .arrow
         }
-        desiredCursor = handle.map(PinResizeCursor.cursor(for:)) ?? .arrow
         desiredCursor.set()
     }
 }

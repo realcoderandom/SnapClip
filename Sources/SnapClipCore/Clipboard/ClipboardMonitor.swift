@@ -158,12 +158,16 @@ public final class ClipboardMonitor {
 
     /// An external copy or a dismissed panel invalidates an outstanding load.
     public func writeHistoryItem(
-        _ item: ClipboardItem, plainText: Bool = false, recordText: Bool = false, ticket: CopyTicket? = nil
+        _ item: ClipboardItem, plainText: Bool = false, recordText: Bool = false, ticket: CopyTicket? = nil,
+        selection: ClipboardInlineText.Selection? = nil
     ) async -> PasteboardWrite? {
         let useImage = item.kind == .image && !plainText
         guard !Task.isCancelled, useImage || item.canSubmitText else { return nil }
         let request = ticket ?? beginCopy()
-        if useImage {
+        if let selection {
+            guard let payload = selection.value(for: item), isCurrent(request),
+                  setText(payload, recordInStore: false) else { return nil }
+        } else if useImage {
             guard let data = await store.loadImageData(for: item),
                   !Task.isCancelled, isCurrent(request),
                   writeStoredImage(data, item: item) else { return nil }

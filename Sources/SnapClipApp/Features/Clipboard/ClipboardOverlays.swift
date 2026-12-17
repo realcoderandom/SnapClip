@@ -234,6 +234,8 @@ struct ClipboardShortcutsOverlay: View {
             ("Tab / ⇧Tab", L10n.Clipboard.switchFilter),
             ("⌘← / ⌘→", L10n.Clipboard.switchListFilter),
             ("⌘F", L10n.Clipboard.focusSearch),
+            ("⌘A", L10n.Clipboard.selectAll),
+            ("⌘C", L10n.Clipboard.copySelection),
             ("Esc", L10n.Clipboard.clearOrClose)
         ]
     }
@@ -245,7 +247,8 @@ struct ClipboardShortcutsOverlay: View {
         let textItems = canSubmitText ? [("⇧↵", L10n.Clipboard.plainText(returnAction))] : []
         return submitItems + textItems + [
             ("⌘1 – ⌘9", L10n.Clipboard.byNumber(returnAction)),
-            ("Space / ⌘Y", L10n.Clipboard.quickLook),
+            ("Space", L10n.Clipboard.inlineAction),
+            ("⌘Y", L10n.Clipboard.quickLook),
             ("⌘P", L10n.Clipboard.togglePin),
             ("⌘E", L10n.Common.pinToScreen),
             ("⌘O", L10n.Clipboard.openItem),

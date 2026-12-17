@@ -13,6 +13,29 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d "/Applications/Xcode.app/Contents/Developer"
   export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 fi
 
+finish_bundle() {
+  codesign --verify --deep --strict "$APP_BUNDLE"
+  echo "App bundle ready: $APP_BUNDLE"
+  if [[ "${SNAPCLIP_RUN:-}" == 1 && "$CONFIG" == debug ]]; then
+    open "$APP_BUNDLE"
+  fi
+}
+
+# Normal Debug builds share Xcode's output and signing settings. Keep custom
+# SwiftPM preview bundles separate so they never overwrite Xcode's products.
+if [[ "$CONFIG" == debug && -z "${OUTPUT_DIR:-}${APP_VERSION:-}${APP_BUILD_NUMBER:-}" &&
+      -z "${SPARKLE_FEED_URL:-}${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then
+  APP_BUNDLE="$BUILD_DIR/Debug/$APP_NAME.app"
+  XCODE_ARGS=(-project "$ROOT_DIR/SnapClip.xcodeproj" -scheme "$APP_NAME" -configuration Debug
+              -destination "platform=macOS,arch=${ARCH:-$(uname -m)}")
+  if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+    XCODE_ARGS+=("CODE_SIGN_IDENTITY=$SIGN_IDENTITY")
+  fi
+  xcodebuild "${XCODE_ARGS[@]}" build
+  finish_bundle
+  exit 0
+fi
+
 BUILD_ARGS=(-c "$CONFIG")
 if [[ -n "$ARCH" ]]; then
   BUILD_ARGS+=(--arch "$ARCH")
@@ -102,6 +125,4 @@ fi
 
 echo "Signing $APP_BUNDLE with identity: $SIGN_IDENTITY"
 codesign --force --sign "$SIGN_IDENTITY" --entitlements "$ROOT_DIR/Resources/SnapClip.entitlements" "$APP_BUNDLE"
-codesign --verify --deep --strict "$APP_BUNDLE"
-
-echo "App bundle ready: $APP_BUNDLE"
+finish_bundle

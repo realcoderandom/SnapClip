@@ -75,7 +75,7 @@ public struct CaptureExportRequest: Sendable {
                 x: screenFrame.minX + selection.minX, y: screenFrame.maxY - selection.maxY,
                 width: selection.width, height: selection.height
             )
-            return .pin(rendered, screenRect: screenRect)
+            return .pin(detachingSmallCrop(rendered), screenRect: screenRect)
         }
     }
 
@@ -86,8 +86,12 @@ public struct CaptureExportRequest: Sendable {
         if max(crop.width, crop.height) > limit {
             return VisionRecognitionService.downscaleIfNeeded(crop, maxDimension: limit)
         }
-        // A plain CGImage crop retains the entire display through analysis and retry.
-        // Marked images already have their own bitmap. Avoid copying large selections.
+        return detachingSmallCrop(crop)
+    }
+
+    // A pin or recognition retry can outlive the overlay. Detach small crops from
+    // the full display without resampling. Marked images already own their bitmap.
+    private func detachingSmallCrop(_ crop: CGImage) -> CGImage {
         guard annotations.isEmpty,
               crop.width * crop.height <= displayImage.width * displayImage.height / 2,
               let space = crop.colorSpace,
