@@ -2,6 +2,28 @@ import Foundation
 import SnapClipCore
 
 extension L10n {
+    enum GIF {
+        static let record = L10n.text("gif.record", "录制 GIF")
+        static let command = L10n.text("gif.command", "录制 GIF (G)")
+        static let clearMarks = L10n.text("gif.clearMarks", "请先清空标注")
+        static let stop = L10n.text("gif.stop", "停止")
+        static let stopRecording = L10n.text("gif.stopRecording", "停止录制")
+        static let cancel = L10n.text("gif.cancel", "取消录制")
+        static let starting = L10n.text("gif.starting", "准备录制…")
+        static let finishing = L10n.text("gif.finishing", "正在生成 GIF…")
+        static let preview = L10n.text("gif.preview", "GIF 预览")
+        static let save = L10n.text("gif.save", "保存…")
+        static let saving = L10n.text("gif.saving", "保存中…")
+        static let saved = L10n.text("gif.saved", "GIF 已保存")
+        static let discard = L10n.text("gif.discard", "放弃")
+        static let retry = L10n.text("gif.retry", "重录")
+        static let failed = L10n.text("gif.failed", "录制失败，请重试")
+        static let interrupted = L10n.text("gif.interrupted", "录制已中断")
+        static let previewFailed = L10n.text("gif.previewFailed", "无法预览 GIF")
+        static let saveFailed = L10n.text("gif.saveFailed", "保存失败，请重试")
+        static let noSpace = L10n.text("gif.noSpace", "磁盘空间不足")
+    }
+
     enum Capture {
         static let select = L10n.text("capture.select", "选择 (V)")
         static let ellipse = L10n.text("capture.ellipse", "椭圆 (5)")

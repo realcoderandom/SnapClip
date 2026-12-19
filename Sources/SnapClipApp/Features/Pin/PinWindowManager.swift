@@ -19,6 +19,10 @@ public final class PinWindowManager {
         windows.count
     }
 
+    var visibleWindowIDs: Set<CGWindowID> {
+        Set(windows.values.compactMap(\.visibleWindowID))
+    }
+
     public init() {}
 
     public func pin(_ item: PinItem, coordinator: AppCoordinator) {
@@ -95,6 +99,9 @@ private final class PinWindowController: NSObject, PinLiveTextHost {
     private unowned let coordinator: AppCoordinator
     private let onClose: (UUID) -> Void
     private let panel: PinPanel
+    var visibleWindowID: CGWindowID? {
+        panel.isVisible ? CGWindowID(exactly: panel.windowNumber) : nil
+    }
     private let containerView: PinWindowContainerView
     private let viewState: PinWindowViewState
     private let baseSize: CGSize

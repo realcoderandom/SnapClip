@@ -171,7 +171,20 @@ public final class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemVali
             add(title, action, symbol: hotKey.symbolName, hint: hint)
         }
 
-        if isCapturing {
+        if let gif = coordinator.gifSession {
+            switch gif.phase {
+            case .countdown, .starting:
+                add(L10n.GIF.cancel, #selector(handleRecording), symbol: "xmark.circle")
+            case .recording:
+                add(L10n.GIF.stopRecording, #selector(handleRecording), symbol: "stop.circle",
+                    hint: coordinator.hotKeyManager.activeBinding(for: .captureRegion)?.displayLabel)
+            case .preview:
+                add(L10n.GIF.preview, #selector(handleRecording), symbol: "film")
+            case .finishing, .saving:
+                let title = gif.phase == .saving ? L10n.GIF.saving : L10n.GIF.finishing
+                menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+            }
+        } else if isCapturing {
             menu.addItem(withTitle: L10n.Menu.capturing, action: nil, keyEquivalent: "").isEnabled = false
         } else {
             let historyCount = store.revision < 0 ? nil : store.items.count
@@ -259,6 +272,10 @@ public final class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemVali
 
     @objc private func startCapture() {
         coordinator.startRegionCapture(afterMenuDismissal: true)
+    }
+
+    @objc private func handleRecording() {
+        coordinator.gifSession?.captureShortcut()
     }
 
     @objc private func openScreenRecordingSettings() {

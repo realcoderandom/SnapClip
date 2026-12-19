@@ -16,6 +16,7 @@ struct CaptureOverlayView: View {
     let state: CaptureSelectionState
     let previews: CapturePreviewCache
     let onAction: (CaptureAction) -> Void
+    let onRecordGIF: () -> Void
     let onToolbarHoverChanged: (Bool) -> Void
     let onInteractionCursorChanged: (CaptureOverlayCursor?) -> Void
 
@@ -168,6 +169,7 @@ struct CaptureOverlayView: View {
                         toolbarOrigin = nil
                     },
                     onAction: onAction,
+                    onRecordGIF: onRecordGIF,
                     refreshCursor: { onInteractionCursorChanged(nil) }
                 )
                 .onHover(perform: onToolbarHoverChanged)
@@ -401,6 +403,11 @@ private struct CaptureFeedback: View {
                 .lineLimit(2)
                 .modifier(CaptureFeedbackStyle())
                 .allowsHitTesting(false)
+                .task(id: feedback) {
+                    guard feedback == L10n.GIF.clearMarks else { return }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    if state.feedback == feedback { state.feedback = nil }
+                }
         } else if let action = state.exportingAction {
             CaptureProgress { phase in
                 if phase != .hidden {

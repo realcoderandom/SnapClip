@@ -61,6 +61,7 @@ public final class AppCoordinator {
     private var clipboardPanelController: ClipboardPanelController?
     private var captureOverlayController: CaptureOverlayController?
     @ObservationIgnored private var captureSession: CaptureDisplaySession?
+    @ObservationIgnored private(set) var gifSession: GIFRecordingSession?
     @ObservationIgnored private var screenAccessTask: Task<Void, Never>?
     @ObservationIgnored var dismissStatusMenuForCapture: (@MainActor () -> Void)?
     @ObservationIgnored private var isStopping = false
@@ -107,6 +108,7 @@ public final class AppCoordinator {
     }
 
     public func start() {
+        Task(priority: .utility) { await GIFRecording.cleanUpExpiredFiles() }
         monitor.start()
         hotKeyManager.registerDefaults(from: settings)
         updates.start()
@@ -114,6 +116,8 @@ public final class AppCoordinator {
 
     public func stop() async {
         isStopping = true
+        await gifSession?.shutdown()
+        gifSession = nil
         pinManager.closeAll()
         finishCaptureOverlay()
         visionPanelController?.hide()
@@ -228,6 +232,10 @@ public final class AppCoordinator {
             screen: screen, displayID: displayID,
             onCancel: { [weak self] in self?.finishCaptureOverlay() },
             onDisplayChange: { [weak self] in
+                if let recording = self?.gifSession {
+                    recording.displayChanged()
+                    return
+                }
                 self?.finishCaptureOverlay()
                 self?.showHUD(L10n.Feedback.displayChanged, systemImage: "display")
             }
@@ -288,7 +296,42 @@ public final class AppCoordinator {
         }
     }
 
+    func beginGIFRecording(_ region: GIFCaptureRegion, from overlay: CaptureOverlayController) {
+        guard !isStopping, gifSession == nil, captureOverlayController === overlay,
+              let display = captureSession, display.currentScreen != nil else { return }
+        let session = GIFRecordingSession(coordinator: self, display: display, region: region)
+        gifSession = session
+        overlay.hideForRecording()
+        session.begin()
+    }
+
+    func releaseSnapshot(for recording: GIFRecordingSession) {
+        guard gifSession === recording else { return }
+        captureOverlayController?.close()
+        captureOverlayController = nil
+    }
+
+    func endGIF(_ recording: GIFRecordingSession, outcome: GIFRecordingSession.Outcome) {
+        guard gifSession === recording else { return }
+        gifSession = nil
+        let screen = captureSession?.currentScreen
+        if case .restore(let message) = outcome, screen != nil, let overlay = captureOverlayController {
+            overlay.restoreAfterRecording(message)
+            return
+        }
+        finishCaptureOverlay()
+        switch outcome {
+        case .saved:
+            lastStatusMessage = L10n.GIF.saved
+            showHUD(L10n.GIF.saved, sourceScreen: screen)
+        case .failed(let message), .restore(.some(let message)):
+            showHUD(message, systemImage: "exclamationmark.circle", sourceScreen: screen)
+        case .discard, .restore(nil): break
+        }
+    }
+
     public func finishCaptureOverlay() {
+        guard gifSession == nil else { return }
         screenAccessTask?.cancel()
         screenAccessTask = nil
         captureSession?.invalidate()
@@ -663,7 +706,12 @@ public final class AppCoordinator {
         }
 
         hotKeyManager.onAction = { [weak self] action in
-            guard let self, !self.isCapturing, !self.isStopping, NSApp.modalWindow == nil else { return }
+            guard let self, !self.isStopping else { return }
+            if action == .captureRegion, let session = self.gifSession {
+                session.captureShortcut()
+                return
+            }
+            guard !self.isCapturing, NSApp.modalWindow == nil else { return }
             switch action {
             case .toggleClipboard:
                 self.toggleClipboardHistory()
@@ -696,7 +744,7 @@ public final class AppCoordinator {
         visionPanelController?.show(sourceScreen: sourceScreen, mode: mode, analyze: analyze)
     }
 
-    private static let saveFileDateFormatter: DateFormatter = {
+    static let saveFileDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         return formatter

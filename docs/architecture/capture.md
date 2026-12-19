@@ -2,7 +2,7 @@
 
 [架构总览](README.md)
 
-一次截图只处理一个显示器。系统先取得一帧完整图像，之后的选区、标注和五种导出动作都基于这份快照。选择窗口时，窗口边界决定裁剪范围，其他窗口遮住的内容不会被还原。即便桌面内容继续变化，导出也不会重新抓屏。
+一次截图只处理一个显示器。选区、标注和五种静态导出动作都基于同一帧快照。窗口边界决定裁剪范围，其他窗口遮住的内容不会被还原。[录制 GIF](#录制-gif) 复用选区，重新采集该区域的实时画面。
 
 ## 从触发到关闭
 
@@ -16,6 +16,12 @@ flowchart TD
     C --> D["获取屏幕图像和窗口列表"]
     D -->|会话仍有效| E["显示覆盖层，编辑选区与标注"]
     E -->|选区稳定| F["冻结导出参数，在后台裁剪和合成"]
+    E -->|未标注的选区按 G| R["倒计时"]
+    R -->|取消| E
+    R -->|首帧就绪| T["实时录制选区"]
+    T -->|停止或到时| V["循环预览"]
+    V -->|重录| R
+    V -->|保存或放弃| H
     F -->|准备失败或取消| E
     F -->|复制或保存| G{"写入成功"}
     G -->|失败、取消或复制已过期| E
@@ -73,6 +79,14 @@ flowchart TD
 
 工具栏和缩放边框优先接收点击。文字区域将拖选交给 VisionKit，空白处或按住空格拖动时移动窗口。选中文字后，⌘C 通过 `copyTextToClipboard` 记录所选文字，Esc 先清除选区。此功能独立于手动全文识别、二维码识别以及剪贴板图片后台索引。
 
+## 录制 GIF
+
+[GIFRecordingSession](../../Sources/SnapClipApp/Features/Capture/GIFRecordingSession.swift) 在倒计时期间保留截图供取消时恢复。首帧就绪后释放快照和截图快捷键，只保留显示器观察。录制中可用原有的全局截图快捷键停止。重录完成前保留上一段，取消保存回到预览。
+
+[GIFRegionRecorder](../../Sources/SnapClipCore/Capture/GIFRegionRecorder.swift) 配置 `SCStream` 的显示器局部选区，排除本应用窗口并保留已有贴图。使用 3 个系统缓冲，采集回调复制像素后立即归还缓冲。编码繁忙时，待处理队列仅保留最新帧。
+
+[GIFStreamWriter](../../Sources/SnapClipCore/Capture/GIFStreamWriter.swift) 比较相邻帧，按实际时间合并停留时长。首帧之后只写变化矩形。[GIFImageBlock](../../Sources/SnapClipCore/Capture/GIFImageBlock.swift) 使用 Image I/O 压缩单帧并组装局部调色板。预览按文件偏移读取各帧，在同一画布上绘制。私有临时文件由录制、预览和保存任务共同持有，最后一个持有者释放时删除。保存通过同目录临时副本原子替换目标，不调用剪贴板和历史写入接口。
+
 ## 本机识别与资源释放
 
 [VisionRecognitionService](../../Sources/SnapClipCore/Vision/VisionRecognitionService.swift) 由协调器创建，供截图、贴图和剪贴板共享。服务内的 `Worker` actor 逐个解码、缩放和识别。文件请求只在 URL、尺寸上限和工作类型全部相同时复用进行中的任务。取消一个订阅不会中止其他订阅所依赖的文件分析。
@@ -94,6 +108,7 @@ flowchart TD
 
 | 改动 | 对应测试 | 仍需在 macOS 上观察 |
 | --- | --- | --- |
+| GIF 录制 | [选区、帧队列、编码、回放和剪贴板隔离](../../Tests/SnapClipCoreTests/GIFRecordingTests.swift) | 检查录制框、控制条不入镜，切换屏幕、休眠、重录、保存失败和取消后的行为 |
 | 启动与坐标 | [权限与错误分类](../../Tests/SnapClipCoreTests/CaptureStartupTests.swift)、[裁剪与命中](../../Tests/SnapClipCoreTests/ScreenCaptureServiceTests.swift) | 从菜单和快捷键分别启动，在不同缩放比例的副屏截图，中途断开该屏幕 |
 | 选区与标注 | [悬停](../../Tests/SnapClipCoreTests/CaptureHoverSelectionTests.swift)、[手势与撤销](../../Tests/SnapClipCoreTests/CaptureInteractionTests.swift)、[像素合成](../../Tests/SnapClipCoreTests/CaptureAnnotationRendererTests.swift) | 跨出选区再画回，调整裁剪范围，比较预览与导出的打码覆盖范围 |
 | 交付与贴图 | [五种导出](../../Tests/SnapClipCoreTests/CaptureExportTests.swift)、[复制竞争](../../Tests/SnapClipCoreTests/ClipboardCopyTicketTests.swift)、[贴图可达性](../../Tests/SnapClipCoreTests/PinWindowReachabilityTests.swift) | 取消保存后继续编辑，在另一应用复制时确认旧截图不会覆盖新内容 |

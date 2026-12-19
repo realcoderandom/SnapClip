@@ -3,7 +3,7 @@ import Carbon
 /// Both the local responder and temporary Carbon shortcuts use physical key codes.
 /// This also provides a local fallback when another app owns a global shortcut.
 public enum CaptureKeyCommand: Equatable, Sendable {
-    case escape, confirm, pin, ocr, qrCode, save, undo
+    case escape, confirm, pin, ocr, qrCode, save, recordGIF, undo
     case redo, select, selectAll, duplicate, delete, toggleToolbar
     case tool(CaptureAnnotationTool)
 
@@ -15,6 +15,7 @@ public enum CaptureKeyCommand: Equatable, Sendable {
         (kVK_ANSI_O, 0, .ocr),
         (kVK_ANSI_Q, 0, .qrCode),
         (kVK_ANSI_S, 0, .save),
+        (kVK_ANSI_G, 0, .recordGIF),
         (kVK_ANSI_Z, UInt32(cmdKey), .undo),
         (kVK_ANSI_1, 0, .tool(.rectangle)),
         (kVK_ANSI_2, 0, .tool(.arrow)),

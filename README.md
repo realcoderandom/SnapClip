@@ -61,6 +61,8 @@ Click a short entry that fits on one line, then drag over the text you want to c
 
 ![Selecting code and pointing to a line with an arrow](docs/assets/capture.en.gif)
 
+**Record a GIF** — Select an area and press `G` (or choose **More → Record GIF**) to record up to 30 seconds with the pointer, then preview, retake, or save.
+
 ### Floating pins
 
 Hover over a pinned image. When the pointer becomes a text cursor, drag to select text and press `⌘C` to copy it. With no selection, `⌘C` copies the whole image. Drag a blank area or hold Space while dragging to move the pin.
@@ -103,6 +105,7 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | Hold `Option` | Target full window on hover, or pause snapping while dragging or resizing |
 | `O` / `Q` | Recognize text / Scan QR codes |
 | `S` / `P` | Save as PNG / Pin to screen |
+| `G` | Record the selected area as a GIF |
 | `⌘Z` | Undo an annotation, cancel a drag, or restore the previous selection before confirming a new one |
 | `⇧⌘Z` | Redo |
 | `Esc` | Cancel the current action or step back |
@@ -140,7 +143,7 @@ Content flagged by other apps as sensitive, temporary, or auto-generated (such a
 
 | Permission | Why it’s needed |
 | --- | --- |
-| Screen Recording | Required to take screenshots. |
+| Screen Recording | Required for screenshots and GIF recording. |
 | Accessibility | Lets SnapClip paste the selected item into the active app. Without this permission, SnapClip only copies it to the clipboard. |
 
 ## Build from source

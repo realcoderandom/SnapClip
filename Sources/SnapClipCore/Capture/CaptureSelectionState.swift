@@ -118,6 +118,12 @@ public final class CaptureSelectionState {
     public var exportingAction: CaptureAction?
     public var isExporting: Bool { exportingAction != nil }
 
+    /// A live stream cannot honor a mask painted on the frozen screenshot.
+    public var gifSelection: CGRect? {
+        guard !isExporting, dragMode == nil, editor.input == nil, editor.items.isEmpty else { return nil }
+        return finalizedRect
+    }
+
     private struct Selection {
         let rect: CGRect
         let label: String?

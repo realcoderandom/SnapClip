@@ -154,6 +154,7 @@ public final class CaptureOverlayController {
             onAction: { [weak self] action in
                 self?.requestAction(action)
             },
+            onRecordGIF: { [weak self] in self?.requestGIFRecording() },
             onToolbarHoverChanged: { [weak self] hovering in
                 self?.rootView.setHoveringToolbar(hovering)
             },
@@ -368,6 +369,7 @@ public final class CaptureOverlayController {
         case .ocr: requestAction(.ocr)
         case .qrCode: requestAction(.qrCode)
         case .save: requestAction(.save)
+        case .recordGIF: requestGIFRecording()
         case .undo:
             _ = selectionState.undoLastAnnotation()
             handleInteractionCursorChanged(nil)
@@ -391,6 +393,34 @@ public final class CaptureOverlayController {
             }
             handleInteractionCursorChanged(nil)
         }
+    }
+
+    private func requestGIFRecording() {
+        guard isShown, panel.isVisible else { return }
+        guard let rect = selectionState.gifSelection else {
+            if selectionState.dragMode == nil, !selectionState.annotations.isEmpty {
+                selectionState.feedback = L10n.GIF.clearMarks
+            }
+            return
+        }
+        guard let region = GIFCaptureRegion(selection: rect, screenSize: screen.frame.size,
+                                           scale: screen.backingScaleFactor) else {
+            selectionState.feedback = ScreenCaptureError.invalidSelection.localizedDescription
+            return
+        }
+        coordinator.beginGIFRecording(region, from: self)
+    }
+
+    func hideForRecording() {
+        suspendCommands()
+        selectionState.stopHover()
+        rootView.setHoveringToolbar(false)
+        panel.orderOut(nil)
+        NSCursor.arrow.set()
+    }
+
+    func restoreAfterRecording(_ message: String?) {
+        resumeEditing(message)
     }
 
     private func requestAction(_ action: CaptureAction) {

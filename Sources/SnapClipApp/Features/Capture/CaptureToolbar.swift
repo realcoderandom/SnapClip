@@ -9,6 +9,7 @@ struct CaptureToolbar: View {
     let onMove: (CGPoint) -> Void
     let onResetPosition: () -> Void
     let onAction: (CaptureAction) -> Void
+    let onRecordGIF: () -> Void
     let refreshCursor: () -> Void
     @State private var gripStart: CGPoint?
     @State private var customColor: ColorDraft?
@@ -98,6 +99,12 @@ struct CaptureToolbar: View {
                 icon("arrow.uturn.forward", Labels.redo) { editor.redo(); refreshCursor() }
                     .disabled(!editor.canRedo || editor.input != nil)
                 dropdown("ellipsis", Labels.more) {
+                    Button(action: onRecordGIF) {
+                        Label(L10n.GIF.command, systemImage: "record.circle")
+                    }
+                    .disabled(state.gifSelection == nil)
+                    .help(editor.items.isEmpty ? L10n.GIF.command : L10n.GIF.clearMarks)
+                    Divider()
                     if compact {
                         Button(Labels.ellipse) { state.toggleTool(.ellipse) }
                         Button(Labels.line) { state.toggleTool(.line) }

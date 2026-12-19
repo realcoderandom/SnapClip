@@ -250,6 +250,7 @@ struct SettingsView: View {
                 captureShortcut("⌘↵", L10n.Settings.finishText)
                 captureShortcut("Tab", L10n.Settings.toggleBar)
                 captureShortcut("S / P / O / Q", L10n.Settings.captureActions)
+                captureShortcut("G", L10n.GIF.record)
             }
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
