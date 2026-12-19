@@ -4,30 +4,6 @@ import Observation
 import SnapClipCore
 import SwiftUI
 
-enum ClipboardPanelCommand: Equatable {
-    case moveUp
-    case moveDown
-    case jumpTop
-    case jumpBottom
-    case submitPrimary
-    case submitAlternate
-    case submitPlainText
-    case submitDoubleClick(UUID)
-    case escape
-    case nextTab
-    case previousTab
-    case selectQuickSlot(Int)
-    case deleteSelected
-    case undo
-    case toggleDetail
-    case toggleQuickLook
-    case pinToScreen
-    case selectInlineText
-    case copyInlineText
-    case toggleShortcutsHelp
-    case focusSearch
-}
-
 @MainActor
 @Observable
 final class ClipboardPanelState {

@@ -28,17 +28,7 @@ struct ClipboardHistoryView: View {
     @State private var inlineToastMessage: String?
     @State private var inlineToastTask: Task<Void, Never>?
     @State private var searchFailed = false
-    @State private var pendingSearchCommand: PendingSearchCommand?
-
-    private struct PendingSearchCommand {
-        let command: ClipboardPanelCommand
-        let query: String
-        let kind: ClipboardContentKind?
-        let presentation: Int
-        let revision: Int
-        let deadline: ContinuousClock.Instant
-    }
-
+    @State private var searchCommands = ClipboardSearchCommands()
     @State private var selectionToRestore: UUID?
 
     var body: some View {
@@ -154,7 +144,7 @@ struct ClipboardHistoryView: View {
         .onChange(of: panelState.presentationToken, initial: true) { _, _ in
             guard panelState.isPresented else { return }
             referenceDate = Date()
-            pendingSearchCommand = nil
+            searchCommands.cancel()
             panelState.onKeyCommand = { command in
                 handleKeyCommand(command)
             }
@@ -188,7 +178,7 @@ struct ClipboardHistoryView: View {
         }
         .onChange(of: panelState.isPresented) { _, presented in
             if !presented {
-                pendingSearchCommand = nil
+                searchCommands.cancel()
                 resetInteraction()
                 summaryPages.removeAll()
                 clearInlineToast()
@@ -603,7 +593,7 @@ struct ClipboardHistoryView: View {
         let excluding = !coordinator.settings.excludesClipboardApp(app.bundleID)
         return Button {
             guard panelState.isPresented else { return }
-            pendingSearchCommand = nil
+            searchCommands.cancel()
             panelState.focusList()
             panelState.confirmation = .exclusion(ClipboardExclusionRequest(app: app, excluding: excluding))
         } label: {
@@ -766,7 +756,7 @@ struct ClipboardHistoryView: View {
 
     private func requestClear() {
         guard panelState.isPresented, canClearUnpinned else { return }
-        pendingSearchCommand = nil
+        searchCommands.cancel()
         panelState.focusList()
         panelState.confirmation = .clearUnpinned(coordinator.store.unpinnedIDsForClear())
     }
@@ -853,21 +843,13 @@ struct ClipboardHistoryView: View {
         // A command typed immediately after a query bypasses the debounce.
         // Wait for those exact results. Never defer destructive actions or mouse targets.
         if hasStaleResults {
-            switch command {
-            case .submitPrimary, .submitAlternate, .submitPlainText, .selectQuickSlot,
-                 .toggleDetail, .toggleQuickLook, .pinToScreen:
-                guard pendingSearchCommand == nil, !searchFailed else { return true }
-                pendingSearchCommand = PendingSearchCommand(
-                    command: command, query: searchQuery, kind: selectedKind,
-                    presentation: panelState.presentationToken, revision: coordinator.store.revision,
-                    deadline: .now + .milliseconds(750)
-                )
+            switch searchCommands.whileSearching(command, context: searchContext, failed: searchFailed) {
+            case .refresh:
                 refreshFilteredItems(resetSelection: true)
                 return true
-            case .escape, .focusSearch, .nextTab, .previousTab, .toggleShortcutsHelp, .undo:
-                pendingSearchCommand = nil
-            default:
-                pendingSearchCommand = nil
+            case .handleNow:
+                break
+            case .ignore:
                 return true
             }
         }
@@ -989,7 +971,7 @@ struct ClipboardHistoryView: View {
     }
 
     private func showShortcuts() {
-        pendingSearchCommand = nil
+        searchCommands.cancel()
         panelState.focusList()
         textSelection = nil
         panelState.isShowingQuickLook = false
@@ -997,7 +979,7 @@ struct ClipboardHistoryView: View {
     }
 
     private func selectRow(_ id: UUID) {
-        pendingSearchCommand = nil
+        searchCommands.cancel()
         selectionToRestore = nil
         panelState.focusList()
         if selectedItemID != id { selectedItemID = id }
@@ -1022,7 +1004,7 @@ struct ClipboardHistoryView: View {
     }
 
     private func undoDeletion() {
-        pendingSearchCommand = nil
+        searchCommands.cancel()
         coordinator.undoLastClipboardDeletion()
     }
 
@@ -1104,6 +1086,11 @@ struct ClipboardHistoryView: View {
 
     // MARK: - Data & Search
 
+    private var searchContext: ClipboardSearchCommands.Context {
+        .init(query: searchQuery, kind: selectedKind, presentation: panelState.presentationToken,
+              revision: coordinator.store.revision)
+    }
+
     private var hasStaleResults: Bool {
         searchFailed || history.query != searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) ||
             history.kind != selectedKind
@@ -1112,11 +1099,7 @@ struct ClipboardHistoryView: View {
     private func refreshFilteredItems(resetSelection: Bool, debounce: Bool = false) {
         panelState.cancelSearch()
         searchFailed = false
-        if let pending = pendingSearchCommand,
-           pending.query != searchQuery || pending.kind != selectedKind ||
-           pending.presentation != panelState.presentationToken || pending.revision != coordinator.store.revision {
-            pendingSearchCommand = nil
-        }
+        searchCommands.invalidateIfChanged(searchContext)
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let revision = query.isEmpty ? coordinator.store.orderRevision : coordinator.store.revision
         let reset = resetSelection || history.query != query || history.kind != selectedKind
@@ -1140,7 +1123,7 @@ struct ClipboardHistoryView: View {
 
         let presentation = panelState.presentationToken
         let kind = selectedKind
-        let shouldDebounce = debounce && pendingSearchCommand == nil
+        let shouldDebounce = debounce && !searchCommands.hasPending
         panelState.searchTask = Task { @MainActor in
             defer {
                 if !Task.isCancelled { panelState.searchTask = nil }
@@ -1161,21 +1144,18 @@ struct ClipboardHistoryView: View {
                 guard !Task.isCancelled, panelState.isPresented,
                       presentation == panelState.presentationToken,
                       revision == coordinator.store.revision else { return }
-                pendingSearchCommand = nil
+                searchCommands.cancel()
                 searchFailed = true
             }
         }
     }
 
     private func completePendingSearchCommand() {
-        guard let pending = pendingSearchCommand else { return }
-        pendingSearchCommand = nil
-        guard panelState.isPresented, !hasStaleResults,
-              pending.query == searchQuery, pending.kind == selectedKind,
-              pending.revision == coordinator.store.revision,
-              pending.presentation == panelState.presentationToken,
-              ContinuousClock.now < pending.deadline, currentActiveItem != nil else { return }
-        _ = handleKeyCommand(pending.command)
+        guard searchCommands.hasPending else { return }
+        let ready = panelState.isPresented && !hasStaleResults && currentActiveItem != nil
+        if let command = searchCommands.take(for: searchContext, canSubmit: ready) {
+            _ = handleKeyCommand(command)
+        }
     }
 
     private func applyMatches(_ matches: Set<UUID>?, query: String, resetSelection: Bool) {

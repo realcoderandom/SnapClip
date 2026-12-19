@@ -227,6 +227,31 @@ public final class CaptureSelectionState {
         }
     }
 
+    /// Undo can cancel an active gesture and tool changes can be queued during a stroke.
+    /// The remaining editing shortcuts require a settled crop.
+    @discardableResult
+    public func handleEditingCommand(_ command: CaptureKeyCommand) -> Bool {
+        guard !isExporting else { return false }
+        switch command {
+        case .undo: undoLastAnnotation()
+        case .tool(let tool): toggleTool(tool)
+        default:
+            guard let crop = finalizedRect, dragMode == nil else { return false }
+            switch command {
+            case .select: selectTool()
+            case .selectAll:
+                selectTool()
+                editor.selectAll()
+            case .delete: editor.deleteSelected()
+            case .duplicate: editor.duplicate(in: crop)
+            case .redo: editor.redo()
+            case .toggleToolbar: toolbarHidden.toggle()
+            default: return false
+            }
+        }
+        return true
+    }
+
     public func toggleTool(_ tool: CaptureAnnotationTool) {
         guard !isExporting, finalizedRect != nil else { return }
         if dragMode != nil {

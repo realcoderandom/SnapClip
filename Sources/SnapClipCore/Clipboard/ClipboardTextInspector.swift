@@ -332,19 +332,47 @@ public enum ClipboardSearchHighlighter {
         }
     }
 
-    /// All (non-overlapping) occurrences of `query` inside `text`, as UTF-16 ranges.
+    /// The first 16 non-overlapping matches for list highlights, as UTF-16 ranges.
     public static func matchRanges(of query: String, in text: String) -> [NSRange] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
         var ranges: [NSRange] = []
         var searchStart = text.startIndex
         while searchStart < text.endIndex,
-              let found = text.range(of: needle, options: options, range: searchStart..<text.endIndex) {
+              let found = text.range(of: needle, options: options, range: searchStart..<text.endIndex),
+              !found.isEmpty {
             ranges.append(NSRange(found, in: text))
             searchStart = found.upperBound
             if ranges.count >= 16 { break }
         }
         return ranges
+    }
+
+    /// Full-document search runs on the concurrent executor and inherits cancellation
+    /// from the reader's query task. Never publish a partial result for a stale query.
+    #if compiler(>=6.2)
+    @concurrent
+    #endif
+    public static func readerMatches(of query: String, in text: String) async -> [NSRange] {
+        guard !Task.isCancelled else { return [] }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+
+        // Stay in TextKit's UTF-16 coordinates throughout. Converting each Swift
+        // String.Index from the start of a long Unicode document can be quadratic.
+        let source = text as NSString
+        let end = source.length
+        var start = 0
+        var ranges: [NSRange] = []
+        while start < end {
+            guard !Task.isCancelled else { return [] }
+            let remaining = NSRange(location: start, length: end - start)
+            let match = source.range(of: needle, options: options, range: remaining)
+            guard match.location != NSNotFound, match.length > 0 else { break }
+            ranges.append(match)
+            start = NSMaxRange(match)
+        }
+        return Task.isCancelled ? [] : ranges
     }
 
     public static func collapseWhitespace(_ s: String) -> String {

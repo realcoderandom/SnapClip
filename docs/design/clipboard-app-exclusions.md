@@ -93,7 +93,7 @@
 
 ## 验收
 
-[采集测试](../../Tests/SnapClipCoreTests/ClipboardExclusionTests.swift)使用独立剪贴板和可控的前台应用事件，覆盖规则持久化、过滤时机、切换顺序、恢复记录和图片重试。[本地化测试](../../Tests/SnapClipCoreTests/LocalizationTests.swift)覆盖中英文数量显示。原生窗口已用临时历史库验证多选、去重、恢复和右键确认。自动化窗口未取得系统前台焦点，真实跨应用切换与后台复制仍需实机验证。
+[采集测试](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardExclusionTests.swift)使用独立剪贴板和可控的前台应用事件，覆盖规则持久化、过滤时机、切换顺序、恢复记录和图片重试。[本地化测试](../../Tests/SnapClipCoreTests/App/LocalizationTests.swift)覆盖中英文数量显示。原生窗口已用临时历史库验证多选、去重、恢复和右键确认。自动化窗口未取得系统前台焦点，真实跨应用切换与后台复制仍需实机验证。
 
 | 验证 | 通过条件 |
 | --- | --- |

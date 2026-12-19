@@ -370,28 +370,10 @@ public final class CaptureOverlayController {
         case .qrCode: requestAction(.qrCode)
         case .save: requestAction(.save)
         case .recordGIF: requestGIFRecording()
-        case .undo:
-            _ = selectionState.undoLastAnnotation()
-            handleInteractionCursorChanged(nil)
-
-        case .tool(let tool):
-            selectionState.toggleTool(tool)
-            handleInteractionCursorChanged(nil)
-        case .select, .selectAll, .delete, .duplicate, .redo, .toggleToolbar:
-            guard let crop = selectionState.finalizedRect, selectionState.dragMode == nil else { return }
-            let editor = selectionState.editor
-            switch command {
-            case .select: selectionState.selectTool()
-            case .selectAll:
-                selectionState.selectTool()
-                editor.selectAll()
-            case .delete: editor.deleteSelected()
-            case .duplicate: editor.duplicate(in: crop)
-            case .redo: editor.redo()
-            case .toggleToolbar: selectionState.toolbarHidden.toggle()
-            default: break
+        case .undo, .tool, .select, .selectAll, .delete, .duplicate, .redo, .toggleToolbar:
+            if selectionState.handleEditingCommand(command) {
+                handleInteractionCursorChanged(nil)
             }
-            handleInteractionCursorChanged(nil)
         }
     }
 

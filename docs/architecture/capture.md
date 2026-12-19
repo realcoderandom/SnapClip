@@ -109,9 +109,9 @@ flowchart TD
 
 | 改动 | 对应测试 | 仍需在 macOS 上观察 |
 | --- | --- | --- |
-| GIF 录制 | [选区、帧队列、编码、回放和剪贴板隔离](../../Tests/SnapClipCoreTests/GIFRecordingTests.swift) | 检查录制框、控制条不入镜，切换屏幕、休眠、重录、保存失败和取消后的行为 |
-| 启动与坐标 | [权限与错误分类](../../Tests/SnapClipCoreTests/CaptureStartupTests.swift)、[裁剪与命中](../../Tests/SnapClipCoreTests/ScreenCaptureServiceTests.swift) | 从菜单和快捷键分别启动，在不同缩放比例的副屏截图，中途断开该屏幕 |
-| 选区与标注 | [悬停](../../Tests/SnapClipCoreTests/CaptureHoverSelectionTests.swift)、[手势与撤销](../../Tests/SnapClipCoreTests/CaptureInteractionTests.swift)、[像素合成](../../Tests/SnapClipCoreTests/CaptureAnnotationRendererTests.swift) | 跨出选区再画回，调整裁剪范围，比较预览与导出的打码覆盖范围 |
-| 交付与贴图 | [五种导出](../../Tests/SnapClipCoreTests/CaptureExportTests.swift)、[复制竞争](../../Tests/SnapClipCoreTests/ClipboardCopyTicketTests.swift)、[贴图可达性](../../Tests/SnapClipCoreTests/PinWindowReachabilityTests.swift) | 取消保存后继续编辑，在另一应用复制时确认旧截图不会覆盖新内容 |
-| 贴图选字 | [原图复用](../../Tests/SnapClipCoreTests/PinItemTests.swift)、[实况文本调度](../../Tests/SnapClipCoreTests/PinLiveTextQueueTests.swift) | 从历史和截图各贴一张图片，测试内容区和工具栏间移动、跨贴图手动选字、复制和保存 |
-| 识别与取消 | [模式与并发](../../Tests/SnapClipCoreTests/VisionRecognitionServiceTests.swift)、[位图传输](../../Tests/SnapClipCoreTests/VisionBitmapTests.swift)、[结果生命周期](../../Tests/SnapClipCoreTests/VisionResultSessionTests.swift) | 用同时包含文字和二维码的图片切换模式，快速关闭结果面板，观察空闲子进程退出 |
+| GIF 录制 | [选区、帧队列、编码、回放和保存重试](../../Tests/SnapClipCoreTests/Capture/GIFRecordingTests.swift) | 检查录制框、控制条不入镜，切换屏幕、休眠、重录、保存失败和取消后的行为 |
+| 启动与坐标 | [权限与错误分类](../../Tests/SnapClipCoreTests/Capture/CaptureStartupTests.swift)、[裁剪与命中](../../Tests/SnapClipCoreTests/Capture/ScreenCaptureServiceTests.swift) | 从菜单和快捷键分别启动，在不同缩放比例的副屏截图，中途断开该屏幕 |
+| 选区与标注 | [悬停](../../Tests/SnapClipCoreTests/Capture/Selection/CaptureHoverSelectionTests.swift)、[手势与撤销](../../Tests/SnapClipCoreTests/Capture/Selection/CaptureInteractionTests.swift)、[像素合成](../../Tests/SnapClipCoreTests/Capture/Markup/CaptureAnnotationRendererTests.swift) | 跨出选区再画回，调整裁剪范围，比较预览与导出的打码覆盖范围 |
+| 交付与贴图 | [五种导出](../../Tests/SnapClipCoreTests/Capture/CaptureExportTests.swift)、[复制竞争](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardCopyTicketTests.swift)、[贴图可达性](../../Tests/SnapClipCoreTests/Pin/PinWindowReachabilityTests.swift) | 取消保存后继续编辑，在另一应用复制时确认旧截图不会覆盖新内容 |
+| 贴图选字 | [原图复用](../../Tests/SnapClipCoreTests/Pin/PinItemTests.swift)、[实况文本调度](../../Tests/SnapClipCoreTests/Pin/PinLiveTextQueueTests.swift) | 从历史和截图各贴一张图片，测试内容区和工具栏间移动、跨贴图手动选字、复制和保存 |
+| 识别与取消 | [模式与并发](../../Tests/SnapClipCoreTests/Vision/VisionRecognitionServiceTests.swift)、[位图传输](../../Tests/SnapClipCoreTests/Vision/VisionBitmapTests.swift)、[结果生命周期](../../Tests/SnapClipCoreTests/Vision/VisionResultSessionTests.swift) | 用同时包含文字和二维码的图片切换模式，快速关闭结果面板，观察空闲子进程退出 |

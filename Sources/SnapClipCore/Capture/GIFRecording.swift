@@ -74,11 +74,11 @@ final class GIFTemporaryFile: Sendable {
         try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
-    static func cleanUpExpired() {
+    static func cleanUpExpired(in root: URL = root, now: Date = Date()) {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey]
         guard let children = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys)) else { return }
-        let cutOff = Date().addingTimeInterval(-24 * 3600)
+        let cutOff = now.addingTimeInterval(-24 * 3600)
         for child in children where UUID(uuidString: child.lastPathComponent) != nil {
             guard let values = try? child.resourceValues(forKeys: keys), values.isDirectory == true,
                   values.isSymbolicLink != true, let date = values.contentModificationDate, date < cutOff else { continue }

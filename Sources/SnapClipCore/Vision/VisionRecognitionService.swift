@@ -63,6 +63,12 @@ public struct VisionRecognitionService: Sendable {
         worker = Worker(executable: workerExecutable)
     }
 
+    typealias Launch = @Sendable (URL) throws -> any VisionWorkerProcess
+
+    init(workerExecutable: URL, launch: @escaping Launch) {
+        worker = Worker(executable: workerExecutable, launch: launch)
+    }
+
     private enum Input: Sendable {
         case file(URL)
         case data(Data)
@@ -86,10 +92,14 @@ public struct VisionRecognitionService: Sendable {
     /// Queued clipboard files remain URLs until the previous request has released its buffers.
     private actor Worker {
         let executable: URL?
-        var process: VisionProcess?
+        let launch: Launch
+        var process: (any VisionWorkerProcess)?
         var idleTask: Task<Void, Never>?
 
-        init(executable: URL?) { self.executable = executable }
+        init(executable: URL?, launch: @escaping Launch = { try VisionProcess(executable: $0) }) {
+            self.executable = executable
+            self.launch = launch
+        }
 
         private func releaseIfIdle() {
             guard !Task.isCancelled else { return }
@@ -102,7 +112,7 @@ public struct VisionRecognitionService: Sendable {
         ) throws -> VisionAnalysisResult {
             let bitmap = try VisionBitmap(image)
             idleTask?.cancel()
-            let current = try process ?? VisionProcess(executable: executable)
+            let current = try process ?? launch(executable)
             process = current
             defer {
                 idleTask = Task { [weak self] in

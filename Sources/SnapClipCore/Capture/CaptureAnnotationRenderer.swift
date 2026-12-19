@@ -96,12 +96,13 @@ public enum CaptureAnnotationRenderer {
             baseImage = source
         }
 
-        let clampedRadius = max(1, radiusPixels)
-        if let ciBlurred = makeCIGaussianBlurredImage(from: baseImage, radius: clampedRadius) {
-            return ciBlurred
-        }
+        return blur(baseImage, radius: max(1, radiusPixels), primary: makeCIGaussianBlurredImage)
+    }
 
-        return makeVImageBlurredImage(from: baseImage, radius: clampedRadius)
+    static func blur(
+        _ source: CGImage, radius: CGFloat, primary: (CGImage, CGFloat) -> CGImage?
+    ) -> CGImage? {
+        primary(source, radius) ?? makeVImageBlurredImage(from: source, radius: radius)
     }
 
     /// Crops `displayImage` to `selectionRectInView` and composites all `annotations` in chronological order.

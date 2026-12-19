@@ -447,6 +447,21 @@ public final class ClipboardStore {
         return await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
     }
 
+    /// Pins keep the full payload even if the history entry is subsequently removed.
+    public func loadPin(for item: ClipboardItem) async -> PinItem? {
+        let content: PinContent
+        switch item.kind {
+        case .image:
+            guard let data = await loadImageData(for: item) else { return nil }
+            let size = CGSize(width: item.imageWidth ?? 360, height: item.imageHeight ?? 240)
+            content = .image(data: data, pixelSize: size)
+        case .text, .link:
+            guard let text = await loadText(for: item), !text.isEmpty else { return nil }
+            content = .text(text)
+        }
+        return PinItem(content: content, title: item.previewTitle)
+    }
+
     /// Read the last committed WAL snapshot independently of the writer. A new revision
     /// causes the panel to cancel the old query and refresh against the new snapshot.
     public func searchIDs(query: String) async throws -> [UUID] {
@@ -586,12 +601,8 @@ private final class ClipboardStorage {
         let hash = Self.sha256Hex(Data(text.utf8))
         let kind: ClipboardContentKind = isLikelyURL(trimmed) ? .link : .text
 
-        if let existing = bumpExistingIfFound(
-            contentHash: hash,
-            sourceAppName: sourceAppName,
-            sourceAppBundleID: sourceAppBundleID
-        ) {
-            return existing
+        if let index = existingIndex(for: hash) {
+            return bumpExisting(at: index, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
         }
 
         let item = ClipboardItem(
@@ -601,7 +612,13 @@ private final class ClipboardStorage {
             sourceAppBundleID: sourceAppBundleID,
             contentHash: hash
         )
-        insertNewItem(item)
+        // Text remains available in memory even if the database is temporarily unavailable.
+        let saved = (try? database?.insert(item)) != nil
+        let resident = item.compactedForMemory(limit: summaryLimit)
+        if !saved, resident.isTextContentTruncated {
+            cacheFullString(text, key: Self.textCacheKey(for: item.id))
+        }
+        publishNewItem(resident)
         return item
     }
 
@@ -617,22 +634,22 @@ private final class ClipboardStorage {
         guard !pngData.isEmpty else { return nil }
 
         let hash = precomputedHash ?? Self.sha256Hex(pngData)
-        if let existing = bumpExistingIfFound(
-            contentHash: hash,
-            sourceAppName: sourceAppName,
-            sourceAppBundleID: sourceAppBundleID
-        ) {
-            return existing
+        if let index = existingIndex(for: hash) {
+            // A duplicate can outlive its backing PNG. Repair it in place so the pin,
+            // OCR and pasteboard provider still refer to one usable history entry.
+            guard let fileName = items[index].imageFileName, fileName.hasSuffix(".png"),
+                  fileName == (fileName as NSString).lastPathComponent else { return nil }
+            let url = imagesDirectory.appendingPathComponent(fileName)
+            let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard info?.isRegularFile != false else { return nil }
+            if info?.fileSize != pngData.count {
+                guard writeImageFile(pngData, to: url) else { return nil }
+            }
+            return bumpExisting(at: index, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
         }
 
-        ensureDirectories()
         let fileName = "\(UUID().uuidString).png"
-        let fileURL = imagesDirectory.appendingPathComponent(fileName)
-        do {
-            try pngData.write(to: fileURL, options: .atomic)
-        } catch {
-            return nil
-        }
+        guard writeImageFile(pngData, to: imagesDirectory.appendingPathComponent(fileName)) else { return nil }
 
         let item = ClipboardItem(
             kind: .image,
@@ -643,7 +660,15 @@ private final class ClipboardStorage {
             sourceAppBundleID: sourceAppBundleID,
             contentHash: hash
         )
-        insertNewItem(item)
+        // A returned image is also a persistence receipt for the pasteboard provider.
+        // Keep the provider in memory and discard only our new file on rollback.
+        do {
+            try openDatabase().insert(item)
+        } catch {
+            removeImageFile(named: fileName)
+            return nil
+        }
+        publishNewItem(item)
         return item
     }
 
@@ -1063,16 +1088,14 @@ private final class ClipboardStorage {
 
     // MARK: - Private Mutation Helpers
 
-    private func bumpExistingIfFound(
-        contentHash: String,
-        sourceAppName: String?,
-        sourceAppBundleID: String?
-    ) -> ClipboardItem? {
-        guard let existingID = itemIDByHash[contentHash],
-              let existingIndex = items.firstIndex(where: { $0.id == existingID }) else {
-            return nil
-        }
+    private func existingIndex(for contentHash: String) -> Int? {
+        guard let id = itemIDByHash[contentHash] else { return nil }
+        return items.firstIndex { $0.id == id }
+    }
 
+    private func bumpExisting(
+        at existingIndex: Int, sourceAppName: String?, sourceAppBundleID: String?
+    ) -> ClipboardItem {
         var existing = items.remove(at: existingIndex)
         let now = Date()
         existing.updatedAt = now
@@ -1103,18 +1126,7 @@ private final class ClipboardStorage {
         return existing
     }
 
-    private func insertNewItem(_ item: ClipboardItem) {
-        let saved = (try? database?.insert(item)) != nil
-
-        // Populate the full-text cache on actual reads, not every clipboard event.
-        let resident = item.compactedForMemory(limit: summaryLimit)
-        if !saved, resident.isTextContentTruncated, let fullText = item.textContent {
-            cacheFullString(fullText, key: Self.textCacheKey(for: item.id))
-        }
-        if !saved, resident.isOCRTextTruncated, let fullOCR = item.ocrText {
-            cacheFullString(fullOCR, key: Self.ocrCacheKey(for: item.id))
-        }
-
+    private func publishNewItem(_ resident: ClipboardItem) {
         let targetIndex = resident.isPinned ? 0 : min(pinnedCount, items.count)
         items.insert(resident, at: targetIndex)
         if resident.isPinned {
@@ -1235,6 +1247,16 @@ private final class ClipboardStorage {
             if let fileName = item.imageFileName {
                 removeImageFile(named: fileName)
             }
+        }
+    }
+
+    private func writeImageFile(_ data: Data, to url: URL) -> Bool {
+        ensureDirectories()
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 

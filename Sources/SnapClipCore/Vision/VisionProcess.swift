@@ -2,9 +2,16 @@ import CoreGraphics
 import Darwin
 import Foundation
 
+protocol VisionWorkerProcess: AnyObject {
+    func analyze(
+        _ image: CGImage, bitmap: VisionBitmap, work: VisionWork, maxDimension: Int
+    ) throws -> VisionAnalysisResult
+    func terminate()
+}
+
 /// A private, local connection to a headless copy of SnapClip. Closing the
 /// connection ends the helper, including any model caches retained by Vision.
-final class VisionProcess {
+final class VisionProcess: VisionWorkerProcess {
     private struct Request: Codable {
         let bitmap: VisionBitmap
         let maxDimension: Int

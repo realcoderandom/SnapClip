@@ -92,9 +92,9 @@ flowchart TD
 
 | 改动 | 对应测试 | 仍需在 macOS 上观察 |
 | --- | --- | --- |
-| 采集与识别 | [图片队列](../../Tests/SnapClipCoreTests/ClipboardImageBufferTests.swift)、[后台写入](../../Tests/SnapClipCoreTests/ClipboardBackgroundTests.swift) | 交替复制图片和文本，检查顺序。复制文件，确认图标未入库 |
-| 排除应用 | [规则、来源与重试](../../Tests/SnapClipCoreTests/ClipboardExclusionTests.swift) | 在设置和历史右键中分别排除与恢复，验证快速切换时的采集、系统粘贴和旧记录保留 |
-| 搜索与预览 | [搜索](../../Tests/SnapClipCoreTests/ClipboardSearchTests.swift)、[摘要分页](../../Tests/SnapClipCoreTests/ClipboardMemoryTests.swift) | 搜索长文本尾部，快速切换查询和分类，复制后核对完整原文 |
-| 列表操作 | [行内选取](../../Tests/SnapClipCoreTests/ClipboardInlineTextTests.swift)、[默认操作与双击设置](../../Tests/SnapClipCoreTests/ClipboardTextInspectorTests.swift) | 对调回车操作，分别用双击、行尾序号和键盘提交。检查中文选词、搜索空格、图片识别和贴图后的面板状态 |
-| 删除与保留 | [数据库撤销](../../Tests/SnapClipCoreTests/ClipboardSQLiteUndoTests.swift)、[历史上限](../../Tests/SnapClipCoreTests/HistoryLimitTests.swift) | 在测试历史库删除图片，重新复制相同内容后撤销，确认只保留新记录 |
-| 复制与粘贴 | [复制顺序](../../Tests/SnapClipCoreTests/ClipboardCopyTicketTests.swift)、[粘贴权限](../../Tests/SnapClipCoreTests/ClipboardPermissionTests.swift) | 分别验证正常粘贴、无权限仅复制，以及切到第三个应用时取消粘贴 |
+| 采集与识别 | [图片队列](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardImageBufferTests.swift)、[后台写入](../../Tests/SnapClipCoreTests/Clipboard/History/ClipboardBackgroundTests.swift) | 交替复制图片和文本，检查顺序。复制文件，确认图标未入库 |
+| 排除应用 | [规则、来源与重试](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardExclusionTests.swift) | 在设置和历史右键中分别排除与恢复，验证快速切换时的采集、系统粘贴和旧记录保留 |
+| 搜索与预览 | [搜索](../../Tests/SnapClipCoreTests/Clipboard/Search/ClipboardSearchTests.swift)、[摘要分页](../../Tests/SnapClipCoreTests/Clipboard/History/ClipboardMemoryTests.swift) | 搜索长文本尾部，快速切换查询和分类，复制后核对完整原文 |
+| 列表操作 | [行内选取](../../Tests/SnapClipCoreTests/Clipboard/Panel/ClipboardInlineTextTests.swift)、[回车操作](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardPermissionTests.swift)、[面板与双击设置](../../Tests/SnapClipCoreTests/Clipboard/Panel/ClipboardPanelSettingsTests.swift) | 对调回车操作，分别用双击、行尾序号和键盘提交。检查中文选词、搜索空格、图片识别和贴图后的面板状态 |
+| 删除与保留 | [数据库撤销](../../Tests/SnapClipCoreTests/Clipboard/History/ClipboardSQLiteUndoTests.swift)、[历史上限](../../Tests/SnapClipCoreTests/Clipboard/History/HistoryLimitTests.swift) | 在测试历史库删除图片，重新复制相同内容后撤销，确认只保留新记录 |
+| 复制与粘贴 | [复制顺序](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardCopyTicketTests.swift)、[粘贴权限](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardPermissionTests.swift) | 分别验证正常粘贴、无权限仅复制，以及切到第三个应用时取消粘贴 |

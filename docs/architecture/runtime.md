@@ -83,4 +83,4 @@ sequenceDiagram
 | 摘要分页 | [分页缓存](../../Sources/SnapClipCore/Clipboard/ClipboardSummaryPages.swift)核对任务取消状态、整页记录 ID 列表和数据版本。不同查询可复用同一页，隐藏面板时清空 |
 | 识别 | [结果会话](../../Sources/SnapClipCore/Vision/VisionResultSession.swift)核对请求 ID。历史内的手动任务按记录 ID 和识别模式区分，后台任务只补齐缺失字段 |
 
-对应测试包括[热键注册与回滚](../../Tests/SnapClipCoreTests/AppSettingsHotKeyTests.swift)、[截屏授权状态](../../Tests/SnapClipCoreTests/CaptureStartupTests.swift)和[粘贴权限降级](../../Tests/SnapClipCoreTests/ClipboardPermissionTests.swift)。实际焦点、输入法和系统弹窗需在[桌面环境验证](build.md#桌面验证)。
+对应测试包括[热键注册与回滚](../../Tests/SnapClipCoreTests/App/AppSettingsHotKeyTests.swift)、[截屏授权状态](../../Tests/SnapClipCoreTests/Capture/CaptureStartupTests.swift)和[粘贴权限降级](../../Tests/SnapClipCoreTests/Clipboard/Transfer/ClipboardPermissionTests.swift)。实际焦点、输入法和系统弹窗需在[桌面环境验证](build.md#桌面验证)。

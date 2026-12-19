@@ -419,23 +419,11 @@ public final class AppCoordinator {
 
     public func pinClipboardItem(_ item: ClipboardItem, onResult: @escaping @MainActor (Bool, String) -> Void) {
         Task { @MainActor in
-            let content: PinContent
-            switch item.kind {
-            case .image:
-                guard let data = await store.loadImageData(for: item) else {
-                    onResult(false, L10n.Feedback.unreadableItem)
-                    return
-                }
-                let size = CGSize(width: item.imageWidth ?? 360, height: item.imageHeight ?? 240)
-                content = .image(data: data, pixelSize: size)
-            case .text, .link:
-                guard let text = await store.loadText(for: item), !text.isEmpty else {
-                    onResult(false, L10n.Feedback.unreadableItem)
-                    return
-                }
-                content = .text(text)
+            guard let pin = await store.loadPin(for: item) else {
+                onResult(false, L10n.Feedback.unreadableItem)
+                return
             }
-            pinManager.pin(PinItem(content: content, title: item.previewTitle), coordinator: self)
+            pinManager.pin(pin, coordinator: self)
             lastStatusMessage = L10n.Common.pinnedToScreen
             onResult(true, L10n.Common.pinnedToScreen)
         }

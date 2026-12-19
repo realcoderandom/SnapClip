@@ -31,8 +31,12 @@ actor ClipboardSearchReader {
         self.fileURL = fileURL
     }
 
-    func searchIDs(query: String) throws -> [UUID] {
-        try read { try $0.searchIDs(query: query) }
+    typealias ProgressHandler = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+
+    func searchIDs(
+        query: String, progress: @escaping ProgressHandler = { _ in Task.isCancelled ? 1 : 0 }
+    ) throws -> [UUID] {
+        try read { try $0.searchIDs(query: query, progress: progress) }
     }
 
     func fetchSummaries(ids: [UUID]) throws -> [ClipboardItem] {
@@ -284,13 +288,15 @@ final class ClipboardSQLiteDatabase {
         return nil
     }
 
-    fileprivate func searchIDs(query: String) throws -> [UUID] {
+    fileprivate func searchIDs(
+        query: String, progress: @escaping ClipboardSearchReader.ProgressHandler
+    ) throws -> [UUID] {
         guard let db else {
             throw ClipboardDatabaseError.executionFailed(message: "Database connection is closed")
         }
 
         // A LIKE scan can run for a long time without producing even one row.
-        sqlite3_progress_handler(db, 1_000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        sqlite3_progress_handler(db, 1_000, progress, nil)
         defer { sqlite3_progress_handler(db, 0, nil, nil) }
 
         let stmt = try prepareSearch(query: query, kind: nil, columns: .ids)

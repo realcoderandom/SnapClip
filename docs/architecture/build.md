@@ -41,14 +41,14 @@ Release 和显式覆盖输出目录、版本、更新地址或公钥的预览包
 
 ## 自动化测试
 
-在 macOS 上使用 Xcode 16 或更高版本。从[测试目录](../../Tests/SnapClipCoreTests)按改动选择用例，也可以先单独运行一个套件，例如 `swift test --filter ClipboardSQLiteUndoTests`。
+在 macOS 上使用 Xcode 16 或更高版本。[测试目录](../../Tests/SnapClipCoreTests)按功能分组，所有子目录共用 `SnapClipCoreTests` 测试目标。运行单个套件时直接使用套件名，例如 `swift test --filter ClipboardSQLiteUndoTests`。
 
 | 改动范围 | 优先检查 |
 | --- | --- |
-| 热键、上限与菜单 | [注册冲突及回滚](../../Tests/SnapClipCoreTests/AppSettingsHotKeyTests.swift)、[保留策略](../../Tests/SnapClipCoreTests/HistoryLimitTests.swift)、[最近记录排序](../../Tests/SnapClipCoreTests/ClipboardStoreTests.swift) |
+| 热键、上限与菜单 | [注册冲突及回滚](../../Tests/SnapClipCoreTests/App/AppSettingsHotKeyTests.swift)、[保留策略](../../Tests/SnapClipCoreTests/Clipboard/History/HistoryLimitTests.swift)、[最近记录排序](../../Tests/SnapClipCoreTests/Clipboard/History/ClipboardStoreTests.swift) |
 | 历史、图片和检索 | [剪贴板回归检查](clipboard.md#修改时如何验证)，特别是跨队列顺序、删除后重启和全文搜索 |
 | 截图、贴图与识别 | [截图验证表](capture.md#修改时如何验证)，覆盖选区、渲染、导出、子进程使用的位图和请求取消 |
-| 本地化与资源 | [LocalizationTests](../../Tests/SnapClipCoreTests/LocalizationTests.swift) 显式读取源码目录中的语言包。另需检查构建后的应用是否包含这些文件 |
+| 本地化与资源 | [LocalizationTests](../../Tests/SnapClipCoreTests/App/LocalizationTests.swift) 显式读取源码目录中的语言包。另需检查构建后的应用是否包含这些文件 |
 | 含 Sparkle 的发布构建 | `make test-updates` 使用临时密钥检查两种架构的安装包和更新清单，并验证不匹配的密钥会被拒绝。该脚本独立于 `make test` |
 
 ## 桌面验证
