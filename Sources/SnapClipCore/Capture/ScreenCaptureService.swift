@@ -5,6 +5,17 @@ import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
+public enum CaptureTrigger: Sendable {
+    case shortcut, menu, recapture
+
+    /// A shortcut captures what the user sees. In-panel actions reveal the desktop first.
+    public var capturesVisibleUI: Bool { self == .shortcut }
+
+    public func needsRefresh(menuWasOpen: Bool, panelsVisible: Bool, hudVisible: Bool) -> Bool {
+        hudVisible || self == .menu || (!capturesVisibleUI && (menuWasOpen || panelsVisible))
+    }
+}
+
 public enum ScreenCaptureError: Error, LocalizedError, Sendable {
     case permissionDenied
     case displayNotFound
@@ -106,7 +117,8 @@ public struct ScreenCaptureService: Sendable {
     public func captureDisplaySnapshot(
         displayID: CGDirectDisplayID,
         scaleFactor: CGFloat,
-        excludingWindowIDs: Set<CGWindowID> = []
+        excludingWindowIDs: Set<CGWindowID> = [],
+        includingMenus: Bool = false
     ) async throws -> DisplayCaptureSnapshot {
         try Task.checkCancellation()
         let content = try await SCShareableContent.excludingDesktopWindows(
@@ -129,7 +141,9 @@ public struct ScreenCaptureService: Sendable {
         config.showsCursor = false
 
         // Collect hit-test information alongside the image request.
-        async let windows = Self.detectOnScreenWindows(in: displayFrame)
+        async let windows = Self.detectOnScreenWindows(
+            in: displayFrame, excludingWindowIDs: excludingWindowIDs, includingMenus: includingMenus
+        )
 
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter,
@@ -148,7 +162,9 @@ public struct ScreenCaptureService: Sendable {
     /// ordered front-to-back by system Z-order.
     public static func detectOnScreenWindows(
         in displayFrame: CGRect,
-        excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier
+        excludingPID: pid_t? = nil,
+        excludingWindowIDs: Set<CGWindowID> = [],
+        includingMenus: Bool = false
     ) -> [CapturedWindowInfo] {
         guard let rawList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
@@ -157,11 +173,30 @@ public struct ScreenCaptureService: Sendable {
             return []
         }
 
+        return captureWindows(
+            from: rawList, in: displayFrame, excludingPID: excludingPID,
+            excludingWindowIDs: excludingWindowIDs, includingMenus: includingMenus
+        )
+    }
+
+    static func captureWindows(
+        from rawList: [[String: Any]], in displayFrame: CGRect,
+        excludingPID: pid_t? = nil, excludingWindowIDs: Set<CGWindowID> = [],
+        includingMenus: Bool = false
+    ) -> [CapturedWindowInfo] {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let floatingLayer = Int(CGWindowLevelForKey(.floatingWindow))
+        let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
         var results: [CapturedWindowInfo] = []
         results.reserveCapacity(rawList.count)
 
         for entry in rawList {
-            guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0 else {
+            let ownerPID = entry[kCGWindowOwnerPID as String] as? pid_t
+            if let excludingPID, ownerPID == excludingPID { continue }
+            // Native dropdowns and their previews share the overlay level. Only
+            // target that layer while a SnapClip menu is actually being captured.
+            guard let layer = entry[kCGWindowLayer as String] as? Int,
+                  layer == 0 || (ownerPID == ownPID && (layer == floatingLayer || (includingMenus && layer == menuLayer))) else {
                 continue
             }
 
@@ -169,11 +204,8 @@ public struct ScreenCaptureService: Sendable {
                 continue
             }
 
-            if let ownerPID = entry[kCGWindowOwnerPID as String] as? pid_t, ownerPID == excludingPID {
-                continue
-            }
-
             guard let windowNumber = entry[kCGWindowNumber as String] as? UInt32,
+                  !excludingWindowIDs.contains(windowNumber),
                   let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
                   let globalBounds = CGRect(dictionaryRepresentation: boundsDict) else {
                 continue

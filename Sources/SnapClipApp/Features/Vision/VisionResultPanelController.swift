@@ -24,7 +24,7 @@ public final class VisionResultPanelController: NSObject, NSWindowDelegate {
         let view = VisionResultView(
             session: session,
             onDismiss: { [weak self] in self?.hide() },
-            onRecapture: { [weak coordinator] in coordinator?.startRegionCapture() },
+            onRecapture: { [weak coordinator] in coordinator?.startRegionCapture(from: .recapture) },
             onCopy: { [weak self, weak coordinator] text in
                 guard let coordinator, coordinator.copyTextToClipboard(text) else { return false }
                 self?.hide()

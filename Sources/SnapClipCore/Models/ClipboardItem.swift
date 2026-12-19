@@ -147,6 +147,14 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         !detectedQRCodes.isEmpty
     }
 
+    /// Count visible graphemes without the layout whitespace inserted by OCR.
+    public static func recognizedCharacterCount(_ text: String) -> Int {
+        text.reduce(into: 0) { if !$1.isWhitespace { $0 += 1 } }
+    }
+
+    /// Match the foreground scanner's Copy All behavior, preserving scan order.
+    public var qrCodePayload: String { detectedQRCodes.joined(separator: "\n") }
+
     public var hasVisionMetadata: Bool {
         hasOCRText || hasQRCodes
     }

@@ -4,6 +4,29 @@ import Testing
 
 @Suite("Clipboard history paging")
 struct ClipboardHistoryIndexTests {
+    @Test("Numbered actions use the filtered order across sections and pages")
+    func quickSlots() {
+        let pinned = ClipboardItem(kind: .text, contentHash: "pinned", isPinned: true)
+        let link = ClipboardItem(kind: .link, contentHash: "link")
+        let other = ClipboardItem(kind: .text, contentHash: "other")
+        let rows = (0..<(ClipboardHistoryIndex.pageSize + 10)).map { ClipboardItem(kind: .text, contentHash: "\($0)") }
+        let items = [pinned, link, other] + rows
+        let matches = Set(items.map(\.id)).subtracting([other.id])
+        var index = ClipboardHistoryIndex(items: items, query: "note", matches: matches, kind: .text)
+        #expect(index.quickSlot(for: link.id) == nil)
+        #expect(index.quickSlot(for: other.id) == nil)
+        #expect(index.quickSlot(for: pinned.id) == 1)
+        #expect(index.quickSlot(for: rows[7].id) == 9)
+        #expect(index.quickSlot(for: rows[8].id) == nil)
+        index.showBoundaryPage(atEnd: true)
+        #expect(!index.loadedRange.contains(8))
+        #expect(index.id(forQuickSlot: 1) == pinned.id)
+        #expect(index.id(forQuickSlot: 9) == rows[7].id)
+        #expect(index.id(forQuickSlot: 0) == nil)
+        #expect(index.id(forQuickSlot: 10) == nil)
+        #expect(ClipboardHistoryIndex(items: [link]).id(forQuickSlot: 2) == nil)
+    }
+
     @Test("Deleting selects the next displayed row across pages, falling back at the end")
     func selectionAfterDeletion() {
         let size = ClipboardHistoryIndex.pageSize

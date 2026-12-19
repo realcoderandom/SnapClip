@@ -157,7 +157,7 @@ final class SettingsViewModel {
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     static let windowWidth: CGFloat = 500
     private static let minContentHeight: CGFloat = 156
-    private static let maxContentHeight: CGFloat = 640
+    static let maxContentHeight: CGFloat = 640
 
     private unowned let coordinator: AppCoordinator
     private let viewModel: SettingsViewModel

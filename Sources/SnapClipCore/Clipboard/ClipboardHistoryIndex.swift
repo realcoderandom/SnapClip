@@ -105,6 +105,20 @@ public struct ClipboardHistoryIndex: Sendable {
         loadedRange = loadedRange.lowerBound..<min(ids.count, loadedRange.upperBound + Self.pageSize)
     }
 
+    /// Row labels, clicks and Command-number all use the same filtered order,
+    /// even after scrolling to a page that no longer contains the first nine items.
+    private static let quickSlots = 1...9
+
+    public func quickSlot(for id: UUID) -> Int? {
+        guard let position = locations[id]?.display, Self.quickSlots.contains(position + 1) else { return nil }
+        return position + 1
+    }
+
+    public func id(forQuickSlot slot: Int) -> UUID? {
+        guard Self.quickSlots.contains(slot), ids.indices.contains(slot - 1) else { return nil }
+        return ids[slot - 1]
+    }
+
     /// Choose a neighbor in the current filtered order, even across page boundaries.
     public func selection(afterDeleting id: UUID, selected: UUID?) -> UUID? {
         guard selected == id, let position = locations[id]?.display else { return selected }

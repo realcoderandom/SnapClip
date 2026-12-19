@@ -179,6 +179,11 @@ public final class ClipboardStore {
 
     // MARK: - Nonblocking desktop operations
 
+    /// Freeze the scope when a clear is requested. The writer rechecks pin status at deletion.
+    public func unpinnedIDsForClear() -> Set<UUID> {
+        Set(items.lazy.filter { !$0.isPinned }.map(\.id))
+    }
+
     /// Merge the two newest-first sections of the published snapshot, keeping store order on ties.
     public func recentItems(limit: Int) -> [ClipboardItem] {
         guard limit > 0, snapshot.revision >= 0 else { return [] }
@@ -1071,8 +1076,13 @@ private final class ClipboardStorage {
         var existing = items.remove(at: existingIndex)
         let now = Date()
         existing.updatedAt = now
-        let fillAppName = existing.sourceAppName == nil ? sourceAppName : nil
-        let fillBundleID = existing.sourceAppBundleID == nil ? sourceAppBundleID : nil
+        // A rule created from a row must not combine one app's name with a
+        // different app's bundle ID when the same content is copied again.
+        let sameID = existing.sourceAppBundleID == nil
+            || existing.sourceAppBundleID?.lowercased() == sourceAppBundleID?.lowercased()
+        let sameName = existing.sourceAppName == nil || existing.sourceAppName == sourceAppName
+        let fillAppName = existing.sourceAppName == nil && sameID ? sourceAppName : nil
+        let fillBundleID = existing.sourceAppBundleID == nil && sameName ? sourceAppBundleID : nil
         if let fillAppName {
             existing.sourceAppName = fillAppName
         }

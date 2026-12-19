@@ -63,7 +63,7 @@ public final class AppCoordinator {
     @ObservationIgnored private var captureSession: CaptureDisplaySession?
     @ObservationIgnored private(set) var gifSession: GIFRecordingSession?
     @ObservationIgnored private var screenAccessTask: Task<Void, Never>?
-    @ObservationIgnored var dismissStatusMenuForCapture: (@MainActor () -> Void)?
+    @ObservationIgnored private var captureMenus: CaptureMenuTracker?
     @ObservationIgnored private var isStopping = false
     var isCapturing: Bool { captureSession != nil }
     private var visionPanelController: VisionResultPanelController?
@@ -111,11 +111,16 @@ public final class AppCoordinator {
         Task(priority: .utility) { await GIFRecording.cleanUpExpiredFiles() }
         monitor.start()
         hotKeyManager.registerDefaults(from: settings)
+        captureMenus = CaptureMenuTracker(hotKeys: hotKeyManager) { [weak self] in
+            self?.isCapturing == false && NSApp.modalWindow == nil
+        }
         updates.start()
     }
 
     public func stop() async {
         isStopping = true
+        captureMenus?.stop()
+        captureMenus = nil
         await gifSession?.shutdown()
         gifSession = nil
         pinManager.closeAll()
@@ -195,15 +200,15 @@ public final class AppCoordinator {
         clipboardPanelController?.toggle()
     }
 
-    public func startRegionCapture(afterMenuDismissal: Bool = false) {
-        resolveScreenAccess(.capture, afterMenuDismissal: afterMenuDismissal)
+    public func startRegionCapture(from trigger: CaptureTrigger) {
+        resolveScreenAccess(.capture, trigger: trigger)
     }
 
-    func resolveScreenAccess(_ intent: ScreenRecordingAccess.Intent, afterMenuDismissal: Bool = false) {
+    func resolveScreenAccess(_ intent: ScreenRecordingAccess.Intent, trigger: CaptureTrigger = .menu) {
         guard !isCapturing, screenAccessTask == nil, !isStopping, NSApp.modalWindow == nil else { return }
-        let tracking = dismissStatusMenuForCapture != nil
+        let tracking = !trigger.capturesVisibleUI && captureMenus?.isTracking == true
         let menuWindows = tracking ? NSApp.windows.filter(\.isVisible).map { ($0, $0.windowNumber) } : []
-        dismissStatusMenuForCapture?()
+        if tracking { captureMenus?.dismiss() }
         screenAccessTask = Task { @MainActor [weak self, screenAccess] in
             let action = await screenAccess.resolve(intent)
             guard let self, !Task.isCancelled else { return }
@@ -217,12 +222,12 @@ public final class AppCoordinator {
                 self.screenSettingsUnavailable = !PermissionsManager.openScreenRecordingSettings()
                 if self.screenSettingsUnavailable { self.openSettings(tab: .permissions) }
             case .capture:
-                self.beginRegionCapture(afterMenuDismissal: afterMenuDismissal || tracking, menuWindows: menuWindows)
+                self.beginRegionCapture(from: trigger, menuWasOpen: tracking, menuWindows: menuWindows)
             }
         }
     }
 
-    private func beginRegionCapture(afterMenuDismissal: Bool, menuWindows: [(NSWindow, Int)]) {
+    private func beginRegionCapture(from trigger: CaptureTrigger, menuWasOpen: Bool, menuWindows: [(NSWindow, Int)]) {
         guard let screen = Self.screenContainingMouse() ?? NSScreen.main ?? NSScreen.screens.first,
               let displayID = screen.displayID else {
             handleCaptureFailure(.displayNotFound)
@@ -242,19 +247,18 @@ public final class AppCoordinator {
         )
         captureSession = session
 
-        // Exclude only windows dismissed for this request. Intentional desktop
-        // content such as pinned screenshots must remain in the captured image.
-        let clipboardVisible = clipboardPanelController?.isVisible == true
-        let needsRefresh = afterMenuDismissal || dismissStatusMenuForCapture != nil || clipboardVisible
-            || visionPanelController?.isVisible == true || StatusHUDController.shared.isVisible
+        let menuOpen = captureMenus?.isTracking == true
+        let needsRefresh = trigger.needsRefresh(
+            menuWasOpen: menuWasOpen || menuOpen,
+            panelsVisible: clipboardPanelController?.isVisible == true || visionPanelController?.isVisible == true,
+            hudVisible: StatusHUDController.shared.isVisible
+        )
         let visible = menuWindows + (needsRefresh ? NSApp.windows.filter(\.isVisible).map { ($0, $0.windowNumber) } : [])
-        dismissStatusMenuForCapture?()
-        if clipboardVisible {
-            clipboardPanelController?.hide(restoreFocus: false)
-        } else {
-            cancelClipboardTransfer()
+        cancelClipboardTransfer()
+        if !trigger.capturesVisibleUI {
+            captureMenus?.dismiss()
+            dismissCapturePanels()
         }
-        visionPanelController?.hide()
         StatusHUDController.shared.hide()
         let excluded = Set(visible.compactMap { window, number -> CGWindowID? in
             guard !window.isVisible, number > 0 else { return nil }
@@ -271,11 +275,16 @@ public final class AppCoordinator {
                     try await self.captureService.captureDisplaySnapshot(
                         displayID: displayID,
                         scaleFactor: session.scale,
-                        excludingWindowIDs: excluded
+                        excludingWindowIDs: excluded,
+                        includingMenus: trigger.capturesVisibleUI && menuOpen
                     )
                 }
                 guard !Task.isCancelled, self.captureSession === session else { return }
                 self.screenAccess.recordCapture(granted: true)
+                if trigger.capturesVisibleUI && menuOpen {
+                    await self.captureMenus?.dismissAfterSnapshot()
+                    guard !Task.isCancelled, self.captureSession === session else { return }
+                }
                 guard let screen = session.currentScreen else { throw ScreenCaptureError.displayNotFound }
                 session.releaseStartupEscape()
                 let overlay = CaptureOverlayController(
@@ -285,6 +294,9 @@ public final class AppCoordinator {
                 )
                 self.captureOverlayController = overlay
                 overlay.show()
+                // The frozen frame now covers the live panels. Release their input monitors
+                // without restoring focus to the previous app or flashing the desktop.
+                if trigger.capturesVisibleUI { self.dismissCapturePanels() }
                 session.finishStartup(overlayReady: true)
             } catch {
                 guard !Task.isCancelled, self.captureSession === session else { return }
@@ -294,6 +306,13 @@ public final class AppCoordinator {
                 }
             }
         }
+    }
+
+    private func dismissCapturePanels() {
+        if clipboardPanelController?.isVisible == true {
+            clipboardPanelController?.hide(restoreFocus: false)
+        }
+        visionPanelController?.hide()
     }
 
     func beginGIFRecording(_ region: GIFCaptureRegion, from overlay: CaptureOverlayController) {
@@ -398,27 +417,27 @@ public final class AppCoordinator {
         }
     }
 
-    public func pinClipboardItem(_ item: ClipboardItem, onResult: @escaping @MainActor (String) -> Void) {
+    public func pinClipboardItem(_ item: ClipboardItem, onResult: @escaping @MainActor (Bool, String) -> Void) {
         Task { @MainActor in
             let content: PinContent
             switch item.kind {
             case .image:
                 guard let data = await store.loadImageData(for: item) else {
-                    onResult(L10n.Feedback.unreadableItem)
+                    onResult(false, L10n.Feedback.unreadableItem)
                     return
                 }
                 let size = CGSize(width: item.imageWidth ?? 360, height: item.imageHeight ?? 240)
                 content = .image(data: data, pixelSize: size)
             case .text, .link:
                 guard let text = await store.loadText(for: item), !text.isEmpty else {
-                    onResult(L10n.Feedback.unreadableItem)
+                    onResult(false, L10n.Feedback.unreadableItem)
                     return
                 }
                 content = .text(text)
             }
             pinManager.pin(PinItem(content: content, title: item.previewTitle), coordinator: self)
             lastStatusMessage = L10n.Common.pinnedToScreen
-            onResult(L10n.Common.pinnedToScreen)
+            onResult(true, L10n.Common.pinnedToScreen)
         }
     }
 
@@ -584,23 +603,6 @@ public final class AppCoordinator {
         }
     }
 
-    func presentCachedVisionResult(for item: ClipboardItem, mode: VisionRecognitionMode) {
-        guard item.kind == .image else { return }
-        presentVisionPanel(mode: mode) { [store] in
-            switch mode {
-            case .text:
-                let text = await store.loadOCRText(for: item)
-                if item.isOCRTextTruncated && text == nil { throw CocoaError(.fileReadNoSuchFile) }
-                return VisionAnalysisResult(fullText: text ?? "", textBlocks: [], barcodes: [], processingTimeMs: 0)
-            case .qrCode:
-                let codes = item.detectedQRCodes.map {
-                    DetectedBarcode(payload: $0, symbology: "QR", boundingBox: .zero)
-                }
-                return VisionAnalysisResult(fullText: "", textBlocks: [], barcodes: codes, processingTimeMs: 0)
-            }
-        }
-    }
-
     func clearVisionMetadata(for item: ClipboardItem, mode: VisionRecognitionMode) async -> Bool {
         cancelVisionWork(for: item.id, mode: mode)
         return switch mode {
@@ -716,7 +718,7 @@ public final class AppCoordinator {
             case .toggleClipboard:
                 self.toggleClipboardHistory()
             case .captureRegion:
-                self.startRegionCapture()
+                self.startRegionCapture(from: .shortcut)
             }
         }
 
@@ -829,7 +831,7 @@ public final class AppCoordinator {
         alert.addButton(withTitle: L10n.Common.cancel)
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Task { @MainActor [weak self] in self?.startRegionCapture(afterMenuDismissal: true) }
+        Task { @MainActor [weak self] in self?.startRegionCapture(from: .menu) }
     }
 
     private static func screenContainingMouse() -> NSScreen? {

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import SnapClipCore
 
@@ -66,6 +67,62 @@ struct ScreenCaptureServiceTests {
         #expect(throws: ScreenCaptureError.invalidSelection) {
             try ScreenCaptureService().crop(displayImage: image, selectionRectInView: liveDrag, viewSize: view)
         }
+    }
+
+    @Test("SnapClip floating panels and settings are selectable above other apps on the target display")
+    func snapClipWindowSelection() throws {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let display = CGRect(x: -1440, y: 100, width: 1440, height: 900)
+        let panel = CGRect(x: -1200, y: 200, width: 720, height: 500)
+        let settings = CGRect(x: -600, y: 300, width: 500, height: 500)
+        func window(_ id: CGWindowID, _ level: CGWindowLevelKey, _ frame: CGRect, owner: pid_t) -> [String: Any] {
+            [
+                kCGWindowNumber as String: id,
+                kCGWindowOwnerName as String: owner == pid ? "SnapClip" : "Editor",
+                kCGWindowOwnerPID as String: owner,
+                kCGWindowLayer as String: Int(CGWindowLevelForKey(level)),
+                kCGWindowBounds as String: frame.dictionaryRepresentation
+            ]
+        }
+        let menu = CGRect(x: -590, y: 320, width: 180, height: 200)
+        let submenu = CGRect(x: -415, y: 360, width: 110, height: 80)
+        let entries = [
+            window(7, .popUpMenuWindow, display, owner: pid + 1),
+            window(8, .popUpMenuWindow, submenu, owner: pid),
+            window(1, .popUpMenuWindow, menu, owner: pid),
+            window(2, .statusWindow, display, owner: pid),
+            window(3, .floatingWindow, display, owner: pid + 1),
+            window(4, .floatingWindow, panel, owner: pid),
+            window(5, .normalWindow, settings, owner: pid),
+            window(6, .normalWindow, display, owner: pid + 1)
+        ]
+        let windows = ScreenCaptureService.captureWindows(from: entries, in: display)
+        #expect(windows.map(\.id) == [4, 5, 6])
+        let snapshot = DisplayCaptureSnapshot(
+            image: try makeImage(width: 1440, height: 900), displayFrame: display, windows: windows
+        )
+        let overlap = CGPoint(x: 900, y: 300)
+        #expect(snapshot.topWindow(at: overlap)?.id == 4)
+        #expect(snapshot.topWindow(at: overlap)?.frameInDisplay == CGRect(x: 240, y: 100, width: 720, height: 500))
+        #expect(snapshot.topWindow(at: CGPoint(x: 1200, y: 300))?.id == 5)
+        #expect(snapshot.topWindow(at: CGPoint(x: 20, y: 20))?.id == 6)
+
+        let tracked = ScreenCaptureService.captureWindows(from: entries, in: display, includingMenus: true)
+        #expect(tracked.map(\.id) == [8, 1, 4, 5, 6])
+        let withMenu = DisplayCaptureSnapshot(image: snapshot.image, displayFrame: display, windows: tracked)
+        #expect(withMenu.topWindow(at: overlap)?.id == 1)
+        #expect(withMenu.topWindow(at: CGPoint(x: 1028, y: 300))?.id == 8)
+        #expect(withMenu.topWindow(at: CGPoint(x: 500, y: 300))?.id == 4)
+        let excluded = ScreenCaptureService.captureWindows(
+            from: entries, in: display, excludingWindowIDs: [1, 8], includingMenus: true
+        )
+        #expect(excluded == windows)
+
+        // A panel just dismissed by a menu action may still be in the compositor's list.
+        let dismissed = ScreenCaptureService.captureWindows(from: entries, in: display, excludingWindowIDs: [4])
+        #expect(dismissed.map(\.id) == [5, 6])
+        let external = ScreenCaptureService.captureWindows(from: entries, in: display, excludingPID: pid)
+        #expect(external.map(\.id) == [6])
     }
 
     @Test("Picks the frontmost window by Z-order at a given point")

@@ -263,6 +263,18 @@ public struct ClipboardSearchSnippet: Equatable, Sendable {
         self.text = text
         self.matchRanges = matchRanges
     }
+
+    /// Reduce a bounded, formatted excerpt to the line containing its first hit.
+    /// A query spanning lines keeps the entire matching phrase.
+    public var matchingLine: Self {
+        guard let first = matchRanges.first, let hit = Range(first, in: text) else { return self }
+        let start = text[..<hit.lowerBound].lastIndex(where: \.isNewline).map { text.index(after: $0) }
+            ?? text.startIndex
+        let end = text[hit.upperBound...].firstIndex(where: \.isNewline) ?? text.endIndex
+        let line = ClipboardSearchHighlighter.collapseWhitespace(String(text[start..<end]))
+        let term = ClipboardSearchHighlighter.collapseWhitespace(String(text[hit]))
+        return Self(text: line, matchRanges: ClipboardSearchHighlighter.matchRanges(of: term, in: line))
+    }
 }
 
 public enum ClipboardSearchHighlighter {

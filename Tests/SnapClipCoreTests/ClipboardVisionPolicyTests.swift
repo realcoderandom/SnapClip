@@ -5,6 +5,22 @@ import Testing
 @Suite("ClipboardVisionPolicy")
 @MainActor
 struct ClipboardVisionPolicyTests {
+    @Test("Recognition counts ignore layout whitespace and preserve composed characters")
+    func recognizedCharacterCount() {
+        #expect(ClipboardItem.recognizedCharacterCount("  中\n文\t e\u{301}\r\n 👩🏽‍💻 ") == 4)
+        #expect(ClipboardItem.recognizedCharacterCount(" \n\u{3000}") == 0)
+    }
+
+    @Test("Copying QR contents preserves ordering, line breaks and the original OCR")
+    func qrPayload() {
+        let codes = ["https://example.com/a", "  line 1\nline 2  "]
+        var item = ClipboardItem(kind: .image, contentHash: "scan", ocrText: "OCR", detectedQRCodes: codes)
+        #expect(item.qrCodePayload == "https://example.com/a\n  line 1\nline 2  ")
+        item.detectedQRCodes.removeFirst()
+        #expect(item.qrCodePayload == codes[1])
+        #expect(item.ocrText == "OCR")
+    }
+
     @Test("Defaults to manual on-demand OCR and persists user selection")
     func defaultOCRModeIsManual() throws {
         let suiteName = "SnapClipTests.OCRMode.\(UUID().uuidString)"

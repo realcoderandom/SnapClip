@@ -6,6 +6,27 @@ import Testing
 @Suite("Screenshot startup")
 @MainActor
 struct CaptureStartupTests {
+    @Test("Shortcut snapshots keep open menus and panels and wait only for dismissed feedback")
+    func shortcutWithVisiblePanels() {
+        let trigger = CaptureTrigger.shortcut
+        #expect(trigger.capturesVisibleUI)
+        #expect(!trigger.needsRefresh(menuWasOpen: false, panelsVisible: true, hudVisible: false))
+        #expect(!trigger.needsRefresh(menuWasOpen: true, panelsVisible: true, hudVisible: false))
+        #expect(!trigger.needsRefresh(menuWasOpen: true, panelsVisible: false, hudVisible: false))
+        #expect(trigger.needsRefresh(menuWasOpen: true, panelsVisible: true, hudVisible: true))
+        #expect(trigger.needsRefresh(menuWasOpen: false, panelsVisible: true, hudVisible: true))
+    }
+
+    @Test("Menu capture and recognition retakes dismiss panels before taking the snapshot")
+    func captureFromPanel() {
+        for trigger in [CaptureTrigger.menu, .recapture] {
+            #expect(!trigger.capturesVisibleUI)
+            #expect(trigger.needsRefresh(menuWasOpen: false, panelsVisible: true, hudVisible: false))
+            #expect(trigger.needsRefresh(menuWasOpen: true, panelsVisible: false, hudVisible: false))
+        }
+        #expect(CaptureTrigger.menu.needsRefresh(menuWasOpen: false, panelsVisible: false, hudVisible: false))
+    }
+
     @Test("An authorized capture does not prompt again")
     func alreadyAuthorized() async {
         var checks = 0

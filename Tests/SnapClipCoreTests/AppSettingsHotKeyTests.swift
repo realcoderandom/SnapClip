@@ -24,6 +24,57 @@ private final class TestHotKeyRegistry: HotKeyRegistry {
 @Suite("AppSettings HotKeys & Storage")
 @MainActor
 struct AppSettingsHotKeyTests {
+    @Test("Menu capture uses the active shortcut and restores only its Carbon registration")
+    func menuCapture() throws {
+        let registry = TestHotKeyRegistry()
+        let manager = HotKeyManager(registry: registry)
+        let history = HotKeyAction.toggleClipboard.defaultBinding
+        let standard = HotKeyAction.captureRegion.defaultBinding
+        let custom = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_ANSI_X), cocoaModifiers: [.command, .shift]))
+        #expect(manager.register(action: .toggleClipboard, binding: history))
+        #expect(!manager.beginMenuCapture())
+        #expect(manager.register(action: .captureRegion, binding: custom))
+        let original = registry.active
+
+        #expect(manager.beginMenuCapture())
+        #expect(!manager.beginMenuCapture())
+        #expect(Array(registry.active.values) == [history])
+        #expect(manager.activeBinding(for: .captureRegion) == custom)
+        #expect(manager.matchesMenuCapture(keyCode: custom.keyCode, modifiers: custom.modifiers))
+        #expect(!manager.matchesMenuCapture(keyCode: custom.keyCode, modifiers: 0))
+        #expect(!manager.matchesMenuCapture(keyCode: standard.keyCode, modifiers: standard.modifiers))
+        manager.endMenuCapture()
+        manager.endMenuCapture()
+        #expect(registry.active == original)
+        #expect(!manager.matchesMenuCapture(keyCode: custom.keyCode, modifiers: custom.modifiers))
+    }
+
+    @Test("Closing a menu respects shortcut changes, failed re-registration and shutdown")
+    func menuCaptureCleanup() throws {
+        let registry = TestHotKeyRegistry()
+        let manager = HotKeyManager(registry: registry)
+        let standard = HotKeyAction.captureRegion.defaultBinding
+        let replacement = try #require(HotKeyBinding.make(keyCode: UInt32(kVK_F6), cocoaModifiers: []))
+        #expect(manager.register(action: .captureRegion, binding: standard))
+        #expect(manager.beginMenuCapture())
+        #expect(manager.register(action: .captureRegion, binding: replacement))
+        manager.endMenuCapture()
+        #expect(Array(registry.active.values) == [replacement])
+
+        #expect(manager.beginMenuCapture())
+        registry.unavailable = [replacement]
+        manager.endMenuCapture()
+        #expect(manager.activeBinding(for: .captureRegion) == nil)
+        #expect(manager.failedActions == [.captureRegion])
+        #expect(!manager.beginMenuCapture())
+
+        #expect(manager.register(action: .captureRegion, binding: standard))
+        #expect(manager.beginMenuCapture())
+        manager.unregisterAll()
+        manager.endMenuCapture()
+        #expect(registry.active.isEmpty)
+    }
+
     @Test("Live Text in pins defaults on and persists independently of clipboard OCR")
     func pinLiveTextPreference() throws {
         let suiteName = "SnapClipTests.PinLiveText.\(UUID().uuidString)"

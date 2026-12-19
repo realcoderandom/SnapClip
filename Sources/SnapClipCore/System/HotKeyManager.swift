@@ -60,6 +60,7 @@ public final class HotKeyManager {
 
     private let registry: any HotKeyRegistry
     private var registrations: [UInt32: Registration] = [:]
+    @ObservationIgnored private var menuCaptureID: UInt32?
     private var nextID: UInt32 = 1
 
     public private(set) var failedActions: Set<HotKeyAction> = []
@@ -77,6 +78,32 @@ public final class HotKeyManager {
 
     public func activeBinding(for action: HotKeyAction) -> HotKeyBinding? {
         registrations.values.first { $0.action == action }?.binding
+    }
+
+    /// Carbon can defer a registered hot key until the menu closes. Let the menu
+    /// receive this combination locally while keeping the binding and its label.
+    public func beginMenuCapture() -> Bool {
+        guard menuCaptureID == nil,
+              let id = registrations.first(where: { $0.value.action == .captureRegion })?.key else { return false }
+        menuCaptureID = id
+        registry.unregister(id: id)
+        return true
+    }
+
+    public func matchesMenuCapture(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        guard let id = menuCaptureID, let entry = registrations[id], entry.action == .captureRegion else { return false }
+        return entry.binding.keyCode == keyCode && entry.binding.modifiers == modifiers
+    }
+
+    public func endMenuCapture() {
+        guard let id = menuCaptureID else { return }
+        menuCaptureID = nil
+        // Settings or shutdown may have retired this registration during tracking.
+        guard let entry = registrations[id] else { return }
+        if !registry.register(entry.binding, id: id) {
+            registrations.removeValue(forKey: id)
+            failedActions.insert(entry.action)
+        }
     }
 
     @discardableResult
@@ -172,6 +199,7 @@ public final class HotKeyManager {
     }
 
     public func unregisterAll() {
+        menuCaptureID = nil
         for id in registrations.keys {
             registry.unregister(id: id)
         }

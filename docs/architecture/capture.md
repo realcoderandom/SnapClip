@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TD
     A["触发截图"] --> B{"屏幕录制权限"}
-    B -->|已获准| C["锁定目标显示器，收起临时窗口"]
+    B -->|已获准| C["锁定目标显示器，按触发方式处理面板"]
     B -->|未获准| Z["结束本次请求"]
     C --> D["获取屏幕图像和窗口列表"]
     D -->|会话仍有效| E["显示覆盖层，编辑选区与标注"]
@@ -31,9 +31,10 @@ flowchart TD
 ```
 
 1. **检查权限**　截图与设置页共享[屏幕录制授权状态](runtime.md#权限边界)。仅在获得授权后创建截图会话。ScreenCaptureKit 仍可能拒绝实际请求，协调器会记下结果。其他抓屏错误可重试。
-2. **选择显示器**　优先选择鼠标所在屏幕，找不到时依次尝试主屏和第一块屏幕。[CaptureDisplaySession](../../Sources/SnapClipApp/App/CaptureDisplaySession.swift) 保存显示器 ID、屏幕位置、尺寸和缩放因子。菜单、剪贴板面板、识别面板或状态提示刚收起时，等待一次显示刷新，最多等 120 毫秒。无临时窗口的快捷键路径跳过等待。
-3. **获取快照**　[ScreenCaptureService](../../Sources/SnapClipCore/Capture/ScreenCaptureService.swift) 调用 `SCScreenshotManager` 截取不含鼠标指针的图像，并行读取按前后顺序排列的窗口信息。两者过滤规则不同。图像只排除本次收起的窗口，已有贴图可以入镜。悬停命中列表排除本进程和部分系统窗口，只保留与目标屏幕相交的有效区域。
-4. **结束会话**　抓屏期间由会话接收 Esc，覆盖层显示后由 [CaptureOverlayController](../../Sources/SnapClipApp/Features/Capture/CaptureOverlayController.swift) 接管按键。目标屏幕消失，或其位置、尺寸、缩放因子发生变化，都会使会话失效。`finishCaptureOverlay()` 取消任务、解除观察、停止悬停探测、清空预览缓存并收起面板。异步回调还要核对会话或覆盖层实例，避免旧结果影响下一次截图。
+2. **选择显示器**　优先选择鼠标所在屏幕，找不到时依次尝试主屏和第一块屏幕。[CaptureDisplaySession](../../Sources/SnapClipApp/App/CaptureDisplaySession.swift) 保存显示器 ID、屏幕位置、尺寸和缩放因子。
+3. **处理面板与菜单**　快捷键截图保留历史面板、识别结果、展开的菜单和已显示的详情预览。点击菜单中的截图命令或识别结果中的「重新框选」会先收起菜单和面板。两种路径都先收起状态提示。抓屏前有窗口刚收起时，等待一次显示刷新，最多等 120 毫秒。
+4. **获取快照**　[ScreenCaptureService](../../Sources/SnapClipCore/Capture/ScreenCaptureService.swift) 调用 `SCScreenshotManager` 截取不含鼠标指针的图像，并行读取按前后顺序排列的窗口信息。图像和悬停命中列表都排除本次收起的窗口。面板和贴图可单独选中。快捷键截取菜单时，命中列表还包含本进程的菜单、子菜单及预览。快照完成后，[CaptureMenuTracker](../../Sources/SnapClipApp/App/CaptureMenuTracker.swift) 结束菜单跟踪，等 AppKit 退出菜单事件循环后再让覆盖层接管键盘。覆盖层显示后才收起实际面板。
+5. **结束会话**　抓屏期间由会话接收 Esc，覆盖层显示后由 [CaptureOverlayController](../../Sources/SnapClipApp/Features/Capture/CaptureOverlayController.swift) 接管按键。目标屏幕消失，或其位置、尺寸、缩放因子发生变化，都会使会话失效。`finishCaptureOverlay()` 取消任务、解除观察、停止悬停探测、清空预览缓存并收起面板。异步回调还要核对会话或覆盖层实例，避免旧结果影响下一次截图。
 
 ## 坐标与交互
 

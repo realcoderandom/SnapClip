@@ -12,12 +12,17 @@ public final class ClipboardMonitor {
         NSPasteboard.PasteboardType("com.agilebits.onepassword")
     ]
     private static let legacyFilenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    private static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
+
+    typealias Source = (name: String?, bundleID: String?)
 
     private let pasteboard: NSPasteboard
     private let store: ClipboardStore
     private let settings: AppSettings
     private let imageBuffer: ClipboardImageBuffer
-    private var deferredImage: (change: Int, requiredBytes: Int)?
+    private let frontmostApp: () -> Source
+    private var lastFrontmostID: String?
+    private var deferredImage: (change: Int, requiredBytes: Int, source: Source)?
     var imageQueueStats: ClipboardImageBuffer.Stats { imageBuffer.stats }
     private var timer: Timer?
     private var isMonitoring = false
@@ -27,6 +32,7 @@ public final class ClipboardMonitor {
     private var activeImagePasteboardProvider: LazyImagePasteboardProvider?
     private nonisolated(unsafe) var sleepObserver: Any?
     private nonisolated(unsafe) var wakeObserver: Any?
+    private nonisolated(unsafe) var deactivationObserver: Any?
 
     public var onNewImageItem: ((ClipboardItem) -> Void)?
 
@@ -38,11 +44,18 @@ public final class ClipboardMonitor {
         self.init(store: store, settings: settings, pasteboard: pasteboard, imageBuffer: ClipboardImageBuffer())
     }
 
-    init(store: ClipboardStore, settings: AppSettings, pasteboard: NSPasteboard, imageBuffer: ClipboardImageBuffer) {
+    init(
+        store: ClipboardStore, settings: AppSettings, pasteboard: NSPasteboard, imageBuffer: ClipboardImageBuffer,
+        frontmostApp: @escaping @MainActor () -> Source = {
+            let app = NSWorkspace.shared.frontmostApplication
+            return (app?.localizedName, app?.bundleIdentifier)
+        }
+    ) {
         self.store = store
         self.settings = settings
         self.pasteboard = pasteboard
         self.imageBuffer = imageBuffer
+        self.frontmostApp = frontmostApp
         self.lastChangeCount = pasteboard.changeCount
     }
 
@@ -53,6 +66,9 @@ public final class ClipboardMonitor {
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
+        if let deactivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(deactivationObserver)
+        }
     }
 
     public func start() {
@@ -60,6 +76,7 @@ public final class ClipboardMonitor {
         isMonitoring = true
         lastChangeCount = pasteboard.changeCount
         installSleepWakeObservers()
+        updateExclusionObserver()
         scheduleTimer()
     }
 
@@ -70,6 +87,75 @@ public final class ClipboardMonitor {
         timer?.invalidate()
         timer = nil
         removeSleepWakeObservers()
+        updateExclusionObserver()
+    }
+
+    // MARK: - Application exclusions
+
+    public func excludeClipboardApps(_ apps: [ClipboardSourceApp]) {
+        settings.excludeClipboardApps(apps)
+        updateExclusionObserver()
+        discardExcludedChange()
+    }
+
+    public func resumeClipboardRecording(for app: ClipboardSourceApp) {
+        guard settings.excludesClipboardApp(app.bundleID) else { return }
+        // The last copy may still be on the pasteboard, waiting for the next tick.
+        discardExcludedChange()
+        settings.removeClipboardExclusion(app)
+        updateExclusionObserver()
+    }
+
+    private func updateExclusionObserver() {
+        let center = NSWorkspace.shared.notificationCenter
+        guard isMonitoring, !settings.excludedClipboardApps.isEmpty else {
+            if let deactivationObserver { center.removeObserver(deactivationObserver) }
+            deactivationObserver = nil
+            lastFrontmostID = nil
+            return
+        }
+        guard deactivationObserver == nil else { return }
+        lastFrontmostID = frontmostApp().bundleID
+        deactivationObserver = center.addObserver(
+            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let id = app?.bundleIdentifier
+            MainActor.assumeIsolated { self?.applicationDidDeactivate(id) }
+        }
+    }
+
+    func applicationDidDeactivate(_ bundleID: String?) {
+        guard isMonitoring, settings.excludesClipboardApp(bundleID) else { return }
+        lastFrontmostID = nil
+        // Only skip the version present at the boundary. A copy in the next app
+        // must not be dropped, nor should we reattribute an earlier queued image.
+        let change = pasteboard.changeCount
+        if change != lastChangeCount, deferredImage?.change != change {
+            consume(change)
+        }
+    }
+
+    private func consume(_ change: Int) {
+        deferredImage = nil
+        lastChangeCount = change
+    }
+
+    private func discardExcludedChange() {
+        let change = pasteboard.changeCount
+        guard change != lastChangeCount else { return }
+        let retry = deferredImage?.change == change ? deferredImage : nil
+        let source = retry?.source ?? frontmostApp()
+        if settings.excludesClipboardApp(source.bundleID)
+            || (retry == nil && settings.excludesClipboardApp(lastFrontmostID))
+            || settings.excludesClipboardApp(declaredSource(in: pasteboard.types ?? [])) {
+            consume(change)
+        }
+    }
+
+    private func declaredSource(in types: [NSPasteboard.PasteboardType]) -> String? {
+        guard !settings.excludedClipboardApps.isEmpty, types.contains(Self.sourceType) else { return nil }
+        return pasteboard.string(forType: Self.sourceType)
     }
 
     private func scheduleTimer() {
@@ -288,9 +374,14 @@ public final class ClipboardMonitor {
 
     public func checkPasteboard() {
         let currentCount = pasteboard.changeCount
+        let previousID = lastFrontmostID
+        let hasRules = !settings.excludedClipboardApps.isEmpty
+        guard hasRules || currentCount != lastChangeCount else { return }
+        let front = frontmostApp()
+        if hasRules { lastFrontmostID = front.bundleID }
         guard currentCount != lastChangeCount else { return }
-        if let deferredImage, deferredImage.change == currentCount,
-           !imageBuffer.canAccept(deferredImage.requiredBytes) { return }
+        let retry = deferredImage?.change == currentCount ? deferredImage : nil
+        if let retry, !imageBuffer.canAccept(retry.requiredBytes) { return }
         deferredImage = nil
 
         if suppressedChangeCount == currentCount {
@@ -299,10 +390,13 @@ public final class ClipboardMonitor {
             return
         }
 
+        // The poll may see a focus change before the deactivation notification.
+        if retry == nil, settings.excludesClipboardApp(previousID) {
+            consume(currentCount)
+            return
+        }
+        let source = retry?.source ?? front
         let types = pasteboard.types ?? []
-        let frontApp = NSWorkspace.shared.frontmostApplication
-        let sourceAppName = frontApp?.localizedName
-        let sourceAppBundleID = frontApp?.bundleIdentifier
 
         let requiredBytes = processPasteboardContent(
             types: types,
@@ -310,13 +404,15 @@ public final class ClipboardMonitor {
             pngData: { types.contains(.png) ? pasteboard.data(forType: .png) : nil },
             tiffData: { types.contains(.tiff) ? pasteboard.data(forType: .tiff) : nil },
             text: { types.contains(.string) ? pasteboard.string(forType: .string) : nil },
-            sourceAppName: sourceAppName,
-            sourceAppBundleID: sourceAppBundleID
+            sourceAppName: source.name,
+            sourceAppBundleID: source.bundleID,
+            declaredSource: declaredSource(in: types),
+            isCurrent: { pasteboard.changeCount == currentCount }
         )
         if let requiredBytes {
             // A newer copy supersedes this one. Never reread the same large payload
             // on every timer tick while the writer is still draining.
-            deferredImage = (currentCount, requiredBytes)
+            deferredImage = (currentCount, requiredBytes, source)
         } else {
             lastChangeCount = currentCount
         }
@@ -339,12 +435,22 @@ public final class ClipboardMonitor {
         tiffData: () -> Data? = { nil },
         text: () -> String?,
         sourceAppName: String?,
-        sourceAppBundleID: String?
+        sourceAppBundleID: String?,
+        declaredSource: @autoclosure () -> String? = nil,
+        isCurrent: () -> Bool = { true }
     ) -> Int? {
+        guard !settings.excludesClipboardApp(sourceAppBundleID) else { return nil }
         if settings.ignoreConcealedPasteboard,
            !Self.ignoredTypes.isDisjoint(with: types) {
             return nil
         }
+
+        // A source marker is only a hint. It can suppress a copy but can never
+        // override an excluded foreground app or the sensitive-content filter.
+        if !settings.excludedClipboardApps.isEmpty, settings.excludesClipboardApp(declaredSource()) {
+            return nil
+        }
+        guard isCurrent() else { return nil }
 
         // Ignore file copies (Finder also puts file names/icons onto the pasteboard)
         if hasFileURLs() {
@@ -356,7 +462,7 @@ public final class ClipboardMonitor {
         if (types.contains(.png) || types.contains(.tiff)), !imageBuffer.canAccept(1) { return 1 }
         let png = pngData()
         if let data = png ?? tiffData() {
-            guard !data.isEmpty else { return nil }
+            guard !data.isEmpty, isCurrent() else { return nil }
             guard let input = imageBuffer.stage(data) else { return data.count }
             let needsConversion = png == nil
             store.enqueueImage(sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID) {
@@ -368,7 +474,7 @@ public final class ClipboardMonitor {
                 guard let self, self.isMonitoring, let created else { return }
                 self.onNewImageItem?(created)
             }
-        } else if let string = text() {
+        } else if let string = text(), isCurrent() {
             store.enqueueText(string, sourceAppName: sourceAppName, sourceAppBundleID: sourceAppBundleID)
         }
         return nil

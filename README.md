@@ -53,11 +53,23 @@ If you don’t see SnapClip in settings, double-click it in Applications again a
 
 ### Clipboard history
 
-Click a short entry that fits on one line, then drag over the text you want to copy or paste. Click longer text, links or images to expand details below the original title. Click again to collapse. Hover over a row and choose **Copy** to keep the panel open.
+Start typing as soon as the panel opens. Press `Tab` to switch filters and `↑` or `↓` to select an item. Click an item or press Space to expand it in place. Press Space again to collapse it. Drag to select part of a short entry. Image dimensions appear beside the title. Hover over the thumbnail to see its format and file size, or click it for a larger view.
+
+By default, Return copies the item and closes the panel. `⌘Return` pastes it into the previous app. Choose **… → Default Action** at the top right to swap these actions. Both shortcuts copy if Accessibility permission or a paste target is missing.
+
+Double-click an item, click its number, or press `⌘1` through `⌘9` to run the default action. The first nine results show their numbers. Hold `⌘` to highlight them. Double-clicking is enabled by default. To turn it off, uncheck **Double-click to perform Return action** in the **…** menu.
+
+Press `⌘P` to pin the item to the screen. The panel closes once the pin appears. Right-click an item to choose **Copy and Keep Open**, pin it to the top of the list, or delete it.
+
+Choose **… → Clear Unpinned Items…** at the top right and confirm to clear unpinned items across all categories, including items hidden by search. After deleting or clearing items, click **Undo** at the top within 8 seconds to restore them.
+
+Choose **… → Keyboard Shortcuts** at the top right or press `⌘/` to see common shortcuts.
 
 ![Searching for “Capture” finds both an image and a text entry](docs/assets/clipboard.en.webp)
 
 ### Screenshots
+
+Press the screenshot shortcut (default `⌃1`) while clipboard history, recognition results, or a menu is open. Hold `⌥` and click to select the whole panel or menu. Drag to include a menu and its submenu together. To capture what's behind the history panel, choose **More Options → Capture Selection** in the panel.
 
 ![Selecting code and pointing to a line with an arrow](docs/assets/capture.en.gif)
 
@@ -77,7 +89,9 @@ For images over four megapixels, right-click and choose **Select Text in Image**
 
 Select a region and choose **Recognize Text** (`O`) to extract text or **Scan QR Codes** (`Q`) to read QR codes. Each command runs only the selected scan. Both commands are also available in clipboard history and when you right-click a pinned image.
 
-With automatic recognition enabled, SnapClip indexes both text and QR code contents in new clipboard images for search.
+In clipboard history, expand an image and click **Recognize Text** or **Scan QR Codes** below the thumbnail. If results are available, the button opens them immediately. Right-click it to copy the results. In the preview, you can select or edit text, copy individual QR codes, or use **…** to rescan or clear results. Press `Esc` to return to the list. Edits apply only to the open preview.
+
+With automatic recognition enabled, SnapClip indexes both text and QR code contents in new clipboard images for search. The image row shows one line of matching context. Click the corresponding scan button to jump to the match.
 
 ## Shortcuts
 
@@ -120,17 +134,15 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | `↑` / `↓` | Move selection (hold `⌘` to jump to top or bottom) |
 | `Tab` / `⇧Tab` | Switch filters |
 | `⌘F` | Focus search |
-| `Return` / `⌘Return` | Paste or copy (swappable in Settings) |
+| `Return` / `⌘Return` | Copy / paste (swappable in Settings) |
 | `⇧Return` | Paste or copy as plain text (uses OCR text for images) |
 | `⌘1` – `⌘9` | Run default action on numbered item |
-| `Space` | Expand or collapse inline details (inserts a space while typing a search) |
+| `Space` / `⇧Space` | Toggle inline details / Insert a space in search |
+| `⌘Y` | Open or close Quick Look |
+| `⌘P` | Pin the selected item to the screen |
 | `⌘A` / `⌘C` | Select all or copy within a short entry. Copy uses the full entry when no text is selected. |
-| `⌘Y` | Quick Look preview |
-| `⌘P` | Pin or unpin item at top of list |
-| `⌘E` | Pin item to screen |
-| `⌘O` | Open link, email, or file path |
-| `⌘⌫` / `⌘Z` | Delete item / Undo deletion |
-| `⌘/` | Show keyboard shortcuts |
+| `⌘⌫` / `⌘Z` | Delete item / Undo deletion. While editing a search, these keys act on the text first. |
+| `⌘/` | Show or hide common shortcuts |
 | `Esc` | Deselect text, close preview, clear search, or dismiss panel |
 
 </details>
@@ -140,6 +152,8 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 SnapClip stores clipboard history and images locally in `~/Library/Application Support/SnapClip/`. From **Settings → General → History**, you can jump straight to that folder, change the history limit, or clear unpinned items. Update checks contact GitHub Releases without uploading clipboard contents, screenshots, or recognition results.
 
 Content flagged by other apps as sensitive, temporary, or auto-generated (such as passwords from a password manager) is skipped by default. About to share your screen? Set **Recent items in menu bar** to **Off** so previews stay hidden.
+
+To skip new copies from specific apps, go to **Settings → General → History → Excluded apps → Manage…**, or right-click a history item and choose **Stop Recording Copies from “…”**. Existing items stay in history, and you can still copy and paste normally. Resuming recording only affects future copies. SnapClip infers the source primarily from the frontmost app, so fast app switches and background copies can affect accuracy.
 
 | Permission | Why it’s needed |
 | --- | --- |

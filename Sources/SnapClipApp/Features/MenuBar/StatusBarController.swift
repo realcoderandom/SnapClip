@@ -86,18 +86,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemVali
 
     public func menuWillOpen(_ menu: NSMenu) {
         tracking = true
-        // A global capture shortcut can also arrive while this menu is tracking.
-        coordinator.dismissStatusMenuForCapture = { [weak menu, weak detailPreview] in
-            detailPreview?.hide()
-            menu?.cancelTrackingWithoutAnimation()
-        }
     }
 
     public func menuDidClose(_ menu: NSMenu) {
         tracking = false
         detailPreview.hide()
         cancelThumbnails()
-        coordinator.dismissStatusMenuForCapture = nil
     }
 
     public func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
@@ -271,7 +265,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemVali
     }
 
     @objc private func startCapture() {
-        coordinator.startRegionCapture(afterMenuDismissal: true)
+        coordinator.startRegionCapture(from: .menu)
     }
 
     @objc private func handleRecording() {

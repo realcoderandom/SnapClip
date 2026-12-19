@@ -10,12 +10,18 @@ struct SettingsView: View {
     @State private var confirmedItems: Set<UUID> = []
     @State private var showClearConfirmation = false
     @State private var showResetConfirmation = false
+    @State private var showExcludedApps = false
     @State private var launchFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             switch viewModel.selectedTab {
-            case .general: generalTab
+            case .general:
+                ViewThatFits(in: .vertical) {
+                    generalContent.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { generalContent }
+                }
+                .frame(maxHeight: SettingsWindowController.maxContentHeight - 35)
             case .hotKeys: hotKeysTab
             case .permissions: permissionsTab
             }
@@ -25,6 +31,9 @@ struct SettingsView: View {
         .padding(.bottom, 20)
         .frame(width: SettingsWindowController.windowWidth, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
+        .sheet(isPresented: $showExcludedApps) {
+            ExcludedClipboardAppsView(settings: coordinator.settings, monitor: coordinator.monitor)
+        }
         .onChange(of: coordinator.store.revision) { _, _ in
             viewModel.refreshDiskUsage(store: coordinator.store, debounce: true)
         }
@@ -46,6 +55,10 @@ struct SettingsView: View {
     }
 
     // MARK: - General
+
+    private var generalContent: some View {
+        VStack(alignment: .leading, spacing: 15) { generalTab }
+    }
 
     @ViewBuilder
     private var generalTab: some View {
@@ -170,6 +183,16 @@ struct SettingsView: View {
             }
             Divider()
             SettingsRow {
+                Text(L10n.Exclusions.title)
+                Spacer()
+                Text(L10n.Exclusions.count(settings.excludedClipboardApps.count))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Button(L10n.Exclusions.manage) { showExcludedApps = true }
+                    .accessibilityLabel(L10n.Exclusions.manageLabel)
+            }
+            Divider()
+            SettingsRow {
                 Text(L10n.Settings.limit)
                 Spacer()
                 HistoryLimitControl(settings: settings, store: coordinator.store)
@@ -203,7 +226,7 @@ struct SettingsView: View {
                 if canUndo {
                     coordinator.undoLastClipboardDeletion()
                 } else {
-                    confirmedItems = Set(coordinator.store.items.lazy.filter { !$0.isPinned }.map(\.id))
+                    confirmedItems = coordinator.store.unpinnedIDsForClear()
                     showClearConfirmation = true
                 }
             }
@@ -537,7 +560,7 @@ private struct SettingsToggle: View {
 }
 
 private struct SettingsRow<Content: View>: View {
-    var height: CGFloat = 43
+    var height: CGFloat = 40
     @ViewBuilder let content: () -> Content
 
     var body: some View {

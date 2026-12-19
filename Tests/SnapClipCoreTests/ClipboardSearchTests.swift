@@ -79,6 +79,21 @@ struct ClipboardSearchTests {
         #expect(ClipboardSearchHighlighter.snippet(in: "word", query: "word", maxLength: 0) == nil)
     }
 
+    @Test("Image result excerpts exclude neighboring OCR lines and rebase highlights")
+    func recognitionLine() throws {
+        let source = "上一段？\r\n  🚄  为什么复制按钮在这里？\n为什么复制按钮在这里？"
+        let snippet = try #require(ClipboardSearchHighlighter.snippet(
+            in: source, query: "复制按钮", preserveFormatting: true
+        ))
+        #expect(snippet.matchingLine.text == "🚄 为什么复制按钮在这里？")
+        #expect(snippet.matchingLine.matchRanges == [NSRange(location: 6, length: 4)])
+        let phrase = try #require(ClipboardSearchHighlighter.snippet(
+            in: "first\nsecond\nthird\nlast", query: "second\nthird", preserveFormatting: true
+        ))
+        #expect(phrase.matchingLine.text == "second third")
+        #expect(phrase.matchingLine.matchRanges == [NSRange(location: 0, length: 12)])
+    }
+
     @Test("Visible snippets span UTF-8 read boundaries and leave paged summaries and full text intact")
     @MainActor
     func deepTextSnippets() async throws {

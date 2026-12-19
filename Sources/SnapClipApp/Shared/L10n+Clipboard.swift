@@ -5,7 +5,7 @@ extension L10n {
     enum Clipboard {
         // MARK: - Search and list
 
-        static let searchPlaceholder = L10n.text("clipboard.searchPlaceholder", "搜索剪贴板")
+        static let searchPlaceholder = L10n.text("clipboard.searchPlaceholder", "搜索剪贴板历史")
         static let searchLabel = L10n.text("clipboard.searchLabel", "搜索剪贴板历史")
         static let clearSearch = L10n.text("clipboard.clearSearch", "清除搜索")
         static let clearSearchShortcut = L10n.text("clipboard.clearSearchShortcut", "清除搜索 (Esc)")
@@ -22,10 +22,10 @@ extension L10n {
         static let emptyImages = L10n.text("clipboard.emptyImages", "暂无图片记录")
         static let restored = L10n.text("clipboard.restored", "已恢复")
         static let undo = L10n.text("clipboard.undo", "撤销")
-        static let select = L10n.text("clipboard.select", "选择")
-        static let selectAll = L10n.text("clipboard.selectAll", "全选")
         static let cancelSelection = L10n.text("clipboard.cancelSelection", "取消选取")
         static let copySelection = L10n.text("clipboard.copySelection", "复制所选")
+        static let copyAndClose = L10n.text("clipboard.copyAndClose", "复制并关闭")
+        static let copyAndKeepOpen = L10n.text("clipboard.copyAndKeepOpen", "复制并保留窗口")
         static let pasteSelection = L10n.text("clipboard.pasteSelection", "粘贴所选")
         static let expand = L10n.text("clipboard.expand", "展开")
         static let collapse = L10n.text("clipboard.collapse", "收起")
@@ -36,13 +36,13 @@ extension L10n {
         static let deleteItem = L10n.text("clipboard.deleteItem", "删除记录")
         static let pin = L10n.text("clipboard.pin", "置顶")
         static let unpin = L10n.text("clipboard.unpin", "取消置顶")
-        static let pinShortcut = L10n.text("clipboard.pinShortcut", "置顶 (⌘P)")
-        static let unpinShortcut = L10n.text("clipboard.unpinShortcut", "取消置顶 (⌘P)")
 
         // MARK: - Actions and menus
 
         static let allowPaste = L10n.text("clipboard.allowPaste", "授权粘贴…")
         static let moreOptions = L10n.text("clipboard.moreOptions", "更多选项")
+        static let clearUnpinned = L10n.text("clipboard.clearUnpinned", "清空未置顶记录…")
+        static let clearUnpinnedScope = L10n.text("clipboard.clearUnpinnedScope", "包括当前未显示的记录。置顶记录会保留。")
         static let captureArea = L10n.text("clipboard.captureArea", "局部截屏")
         static let openInBrowser = L10n.text("clipboard.openInBrowser", "在浏览器中打开")
         static let showImageInFinder = L10n.text("clipboard.showImageInFinder", "在访达中显示原图")
@@ -63,6 +63,13 @@ extension L10n {
         static let email = L10n.text("clipboard.email", "邮箱")
         static let phone = L10n.text("clipboard.phone", "电话")
         static let path = L10n.text("clipboard.path", "路径")
+        static let copyAll = L10n.text("clipboard.copyAll", "复制全部")
+        static let editText = L10n.text("clipboard.editText", "编辑…")
+        static let finishEditing = L10n.text("clipboard.finishEditing", "完成")
+        static let temporaryEdit = L10n.text("clipboard.temporaryEdit", "编辑仅用于本次复制或贴到屏幕，关闭后还原")
+        static let textDetected = L10n.text("clipboard.textDetected", "已识别文字")
+        static let view = L10n.text("clipboard.view", "查看")
+        static let viewText = L10n.text("clipboard.viewText", "查看识别文字")
         static let viewQR = L10n.text("clipboard.viewQR", "查看二维码内容")
         static let recognizedText = L10n.text("clipboard.recognizedText", "识别文字")
         static let copyText = L10n.text("clipboard.copyText", "复制文字")
@@ -85,27 +92,17 @@ extension L10n {
         static let imagePreview = L10n.text("clipboard.imagePreview", "图片预览")
         static let linkPreview = L10n.text("clipboard.linkPreview", "链接预览")
         static let codePreview = L10n.text("clipboard.codePreview", "代码预览")
-        static let or = L10n.text("clipboard.or", "或")
-        static let back = L10n.text("clipboard.back", "返回")
 
         // MARK: - Keyboard shortcuts
 
-        static let selectItem = L10n.text("clipboard.selectItem", "上下选择条目")
-        static let jump = L10n.text("clipboard.jump", "跳到顶部 / 底部")
-        static let page = L10n.text("clipboard.page", "快速翻页")
-        static let switchFilter = L10n.text("clipboard.switchFilter", "切换分类筛选")
-        static let switchListFilter = L10n.text("clipboard.switchListFilter", "列表中切换分类")
-        static let focusSearch = L10n.text("clipboard.focusSearch", "聚焦搜索框")
-        static let clearOrClose = L10n.text("clipboard.clearOrClose", "取消选取、收起或关闭")
-        static let pasteByNumber = L10n.text("clipboard.pasteByNumber", "按序号粘贴")
-        static let copyByNumber = L10n.text("clipboard.copyByNumber", "按序号复制")
-        static let togglePin = L10n.text("clipboard.togglePin", "置顶 / 取消置顶")
-        static let openItem = L10n.text("clipboard.openItem", "打开链接 / 邮箱 / 路径")
-        static let deleteSelected = L10n.text("clipboard.deleteSelected", "列表中删除选中项")
-        static let undoDelete = L10n.text("clipboard.undoDelete", "列表中撤销删除")
+        static let selectItem = L10n.text("clipboard.selectItem", "选择记录")
+        static let copyByNumber = L10n.text("clipboard.copyByNumber", "复制对应记录")
+        static let pasteByNumber = L10n.text("clipboard.pasteByNumber", "粘贴对应记录")
+        static let insertSpace = L10n.text("clipboard.insertSpace", "在搜索框输入空格")
+        static let backOrClose = L10n.text("clipboard.backOrClose", "返回或关闭面板")
+        static let deleteInSearch = L10n.text("clipboard.deleteInSearch", "编辑搜索词时，⌘⌫ 优先删除文字。")
+        static let switchFilter = L10n.text("clipboard.switchFilter", "切换分类")
         static let closeShortcuts = L10n.text("clipboard.closeShortcuts", "关闭快捷键帮助")
-        static let navigation = L10n.text("clipboard.navigation", "导航与筛选")
-        static let actions = L10n.text("clipboard.actions", "常用操作")
 
         // MARK: - Actions and formatted labels
 
@@ -118,16 +115,12 @@ extension L10n {
         }
 
         static func submit(_ action: ClipboardReturnAction, kind: ClipboardContentKind) -> String {
-            guard kind == .image else { return action.shortLabel }
-            return action == .paste ? pasteImage : copyImage
+            if kind == .image { return action == .paste ? pasteImage : copyImage }
+            return action.shortLabel
         }
 
         static func plainText(_ action: ClipboardReturnAction) -> String {
             action == .paste ? pasteAsText : copyAsText
-        }
-
-        static func byNumber(_ action: ClipboardReturnAction) -> String {
-            action == .paste ? pasteByNumber : copyByNumber
         }
 
         static func showAll(_ count: Int) -> String {
@@ -166,6 +159,14 @@ extension L10n {
 
         static func lineCount(_ count: Int) -> String {
             L10n.text("clipboard.lineCount", "\(Int64(count)) 行")
+        }
+
+        static func recognizedCharacters(_ count: Int) -> String {
+            L10n.text("clipboard.recognizedCharacters", "已识别 \(characterCount(count))")
+        }
+
+        static func qrCount(_ count: Int) -> String {
+            L10n.text("clipboard.qrCount", "\(Int64(count)) 个二维码")
         }
 
         static func characterCount(_ count: Int) -> String {

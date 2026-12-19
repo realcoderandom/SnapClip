@@ -21,8 +21,10 @@ flowchart TD
     M -->|写入并跳过自身变更| PB
 ```
 
-[ClipboardMonitor](../../Sources/SnapClipCore/Clipboard/ClipboardMonitor.swift) 在主线程轮询 `changeCount`，默认间隔 0.35 秒。启动时以当前版本为基线，睡眠时暂停，唤醒时立即检查。轮询之间连续复制的内容可能只留下最后一次，来源应用也只取采样时的前台应用。
+[ClipboardMonitor](../../Sources/SnapClipCore/Clipboard/ClipboardMonitor.swift) 在主线程轮询 `changeCount`，默认间隔 0.35 秒。启动时以当前版本为基线，睡眠时暂停，唤醒时立即检查。轮询之间连续复制的内容可能只留下最后一次。历史记录的来源取首次采样时的前台应用。
 
+- 偏好设置和历史记录右键共用[排除应用名单](../design/clipboard-app-exclusions.md)。[AppSettings](../../Sources/SnapClipCore/Models/AppSettings.swift) 在本机保存 [Bundle ID 和显示名](../../Sources/SnapClipCore/Clipboard/ClipboardSourceApp.swift)，按完整 ID 忽略大小写匹配。命中时只记下已处理的剪贴板版本，在读取文件、文本和图片前退出。不修改系统剪贴板、已有历史或 SnapClip 的主动写入行为。
+- 名单非空时，监视器在被排除应用失去前台时核对版本，并在轮询先于通知时参考上次前台应用。应用自报的 `org.nspasteboard.source` 只能作为额外跳过依据。快速切换、后台写入和浏览器扩展仍可能造成误判。延迟重试的图片始终沿用首次来源并复核当前规则。恢复记录前先跳过仍待处理的匹配版本，避免补录。
 - 默认跳过带有隐藏、临时、自动生成或 1Password 标记的内容。过滤依赖来源应用提供标记，未标记的敏感文本仍可能入库。复制文件时跳过文件 URL 及伴随的图标和文件名。
 - 同一份内容优先取 PNG，其次取 TIFF，再取字符串。主线程取出字节，写队列负责 TIFF 转换、尺寸读取和入库，避免后来的文本越过较慢的图片。
 - [ClipboardImageBuffer](../../Sources/SnapClipCore/Clipboard/ClipboardImageBuffer.swift) 在排队的源数据超过预算时尝试用临时文件做内存映射，写入前先移除文件的目录项。容量不足时，外部图片只在剪贴板版本未变时重试。截图则可从仍有效的剪贴板数据提供者取回 PNG。队列排空后允许单张超大图进入，队列预算不能用来推算进程内存上限。
@@ -51,8 +53,20 @@ flowchart TD
 2. [ClipboardHistoryIndex](../../Sources/SnapClipCore/Clipboard/ClipboardHistoryIndex.swift) 将命中 ID 与当前快照相交，计算分类计数、分组和选中位置。桌面端常驻的 [ClipboardItem](../../Sources/SnapClipCore/Models/ClipboardItem.swift) 只保留正文和 OCR 各 128 字符的前缀。[ClipboardSummaryPages](../../Sources/SnapClipCore/Clipboard/ClipboardSummaryPages.swift) 按 64 条一页取扩展摘要，正文和 OCR 各取最多 2,048 字符，最多缓存 3 页。
 3. [详情面板](../../Sources/SnapClipApp/Features/Clipboard/ClipboardDetailPane.swift) 先显示有限预览。正文或 OCR 摘要被截断时，`loadPreview` 在首次加载后通过只读连接取已提交的预览，避免排在图片转码后面。同一版本、记录和内容类型的并发预览共享一次读取，最后一个调用方取消时才取消底层任务。只有数据库读取出错才回退到写队列。匹配落在摘要之外时，按块读取命中上下文。展开或复制仍按原有顺序按需读取全文。
 4. [ClipboardImageCache](../../Sources/SnapClipApp/Features/Clipboard/ClipboardImageCache.swift) 分开解码缩略图和大图，合并同一文件、同一尺寸的请求。快速预览的大图仅由可见视图持有。隐藏面板时取消图片请求并清空预览，持续空闲后释放缩略图和全文缓存。
+5. 展开图片时，缩略图按原比例显示，搜索命中时补一行上下文。下方的[识别按钮](../../Sources/SnapClipApp/Features/Clipboard/ClipboardRecognitionActions.swift)分别处理文字和二维码。已有结果时，悬停可查看字数或二维码数量，右键可直接复制。若有限预览仍被截断，只提示已识别文字，避免把前缀长度当作总字数。
+6. 点击识别按钮可查看已有结果或发起识别。手动识别完成后，只有当前会话中仍展开的原记录可以自动打开[识别浮层](../../Sources/SnapClipApp/Features/Clipboard/ClipboardRecognitionPopover.swift)。浮层按对应按钮定位，按需读取 OCR 全文或列出每个二维码。编辑只影响浮层内用于复制和贴图的副本。按 `Esc` 关闭浮层后，快捷键重新交由历史面板处理。
 
 图片识别默认手动触发。开启自动识别后，应用将后续采集到的图片文件 URL 交给 [ClipboardVisionIndexer](../../Sources/SnapClipCore/Vision/ClipboardVisionIndexer.swift) 串行处理，不批量回扫旧库。它跳过已有识别结果、尺寸不符或重复排队的图片。等待队列满时，移除最早排队的任务以容纳新图。手动识别分别更新 OCR 或二维码列，后台任务返回时只补齐仍缺失的字段。用户删除记录时，协调器取消相关识别任务。识别模式和子进程的区别见[本机识别与资源释放](capture.md#本机识别与资源释放)。
+
+## 列表操作
+
+[面板控制器](../../Sources/SnapClipApp/Features/Clipboard/ClipboardPanelController.swift)打开面板时聚焦[搜索框](../../Sources/SnapClipApp/Features/Clipboard/ClipboardSearchField.swift)。`Tab` 和 `⇧Tab` 在顶栏切换分类。输入法组词时，按键交给系统处理。编辑非空搜索词时，`⌘⌫` 优先删除文字。搜索框有焦点时，`⌘Z` 撤销编辑，焦点回到列表后才撤销删除。
+
+单击记录或按空格切换[选中行](../../Sources/SnapClipApp/Features/Clipboard/ClipboardRowView.swift)的详情，`⇧空格` 在搜索框输入空格，`⌘Y` 切换快速预览。长文本展开时用正文替换摘要。能在一行完整显示的[短文本](../../Sources/SnapClipCore/Clipboard/ClipboardInlineText.swift)沿用原生文本视图，拖选后按回车只传输所选部分。列表底部渐隐，并预留滚动空间让末行完整显示。反馈和「撤销」入口临时显示在顶栏。
+
+双击默认执行回车操作，已有的开关设置会保留。第一次单击时保存记录 ID，第二次按下鼠标时先核对选中项，避免展开后误点移到光标下的其他内容。当前结果的前九条始终显示序号，按住 `⌘` 时高亮。点击序号或按 `⌘1` 到 `⌘9` 对整条记录执行默认操作，滚动列表不会重新编号。
+
+右上角「…」和记录的右键菜单共用复制、粘贴和贴到屏幕操作。`⌘P` 将记录贴到屏幕，成功后收起面板，读取失败则保留面板并提示。复制并保留窗口、置顶和删除可从右键菜单进入。
 
 ## 删除、撤销与容量
 
@@ -79,6 +93,8 @@ flowchart TD
 | 改动 | 对应测试 | 仍需在 macOS 上观察 |
 | --- | --- | --- |
 | 采集与识别 | [图片队列](../../Tests/SnapClipCoreTests/ClipboardImageBufferTests.swift)、[后台写入](../../Tests/SnapClipCoreTests/ClipboardBackgroundTests.swift) | 交替复制图片和文本，检查顺序。复制文件，确认图标未入库 |
+| 排除应用 | [规则、来源与重试](../../Tests/SnapClipCoreTests/ClipboardExclusionTests.swift) | 在设置和历史右键中分别排除与恢复，验证快速切换时的采集、系统粘贴和旧记录保留 |
 | 搜索与预览 | [搜索](../../Tests/SnapClipCoreTests/ClipboardSearchTests.swift)、[摘要分页](../../Tests/SnapClipCoreTests/ClipboardMemoryTests.swift) | 搜索长文本尾部，快速切换查询和分类，复制后核对完整原文 |
+| 列表操作 | [行内选取](../../Tests/SnapClipCoreTests/ClipboardInlineTextTests.swift)、[默认操作与双击设置](../../Tests/SnapClipCoreTests/ClipboardTextInspectorTests.swift) | 对调回车操作，分别用双击、行尾序号和键盘提交。检查中文选词、搜索空格、图片识别和贴图后的面板状态 |
 | 删除与保留 | [数据库撤销](../../Tests/SnapClipCoreTests/ClipboardSQLiteUndoTests.swift)、[历史上限](../../Tests/SnapClipCoreTests/HistoryLimitTests.swift) | 在测试历史库删除图片，重新复制相同内容后撤销，确认只保留新记录 |
 | 复制与粘贴 | [复制顺序](../../Tests/SnapClipCoreTests/ClipboardCopyTicketTests.swift)、[粘贴权限](../../Tests/SnapClipCoreTests/ClipboardPermissionTests.swift) | 分别验证正常粘贴、无权限仅复制，以及切到第三个应用时取消粘贴 |

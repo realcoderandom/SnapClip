@@ -149,26 +149,28 @@ struct ClipboardTextInspectorTests {
         #expect(!FileManager.default.fileExists(atPath: imgURL.path))
     }
 
-    @Test("AppSettings persists return action, placement, and custom panel size")
+    @Test("AppSettings persists return action, double-click preference, placement, and custom panel size")
     func settingsPersistence() throws {
         let suiteName = "SnapClipSettingsTest-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = AppSettings(defaults: defaults)
-        #expect(settings.clipboardReturnAction == .paste)
-        #expect(!settings.clipboardDoubleClickSubmits)
+        #expect(settings.clipboardReturnAction == .copy)
+        #expect(settings.clipboardDoubleClickSubmits)
         #expect(settings.clipboardPanelPlacement == .screenCenter)
         #expect(settings.clipboardPanelSize == nil)
 
-        settings.clipboardReturnAction = .copy
-        settings.clipboardDoubleClickSubmits = true
+        settings.clipboardReturnAction = .paste
+        settings.clipboardDoubleClickSubmits = false
         settings.clipboardPanelPlacement = .nearMouse
         settings.clipboardPanelSize = CGSize(width: 900, height: 640)
 
         let reloaded = AppSettings(defaults: defaults)
-        #expect(reloaded.clipboardReturnAction == .copy)
-        #expect(reloaded.clipboardDoubleClickSubmits)
+        #expect(reloaded.clipboardReturnAction == .paste)
+        #expect(!reloaded.clipboardDoubleClickSubmits)
+        reloaded.clipboardDoubleClickSubmits = true
+        #expect(AppSettings(defaults: defaults).clipboardDoubleClickSubmits)
         #expect(reloaded.clipboardPanelPlacement == .nearMouse)
         #expect(reloaded.clipboardPanelSize == CGSize(width: 900, height: 640))
     }

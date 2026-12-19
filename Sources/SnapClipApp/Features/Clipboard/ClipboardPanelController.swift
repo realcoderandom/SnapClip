@@ -7,24 +7,21 @@ import SwiftUI
 enum ClipboardPanelCommand: Equatable {
     case moveUp
     case moveDown
-    case pageUp
-    case pageDown
     case jumpTop
     case jumpBottom
     case submitPrimary
     case submitAlternate
     case submitPlainText
+    case submitDoubleClick(UUID)
     case escape
     case nextTab
     case previousTab
     case selectQuickSlot(Int)
-    case togglePin
     case deleteSelected
     case undo
-    case openPrimaryLink
-    case pinToScreen
+    case toggleDetail
     case toggleQuickLook
-    case space
+    case pinToScreen
     case selectInlineText
     case copyInlineText
     case toggleShortcutsHelp
@@ -34,30 +31,41 @@ enum ClipboardPanelCommand: Equatable {
 @MainActor
 @Observable
 final class ClipboardPanelState {
+    enum Confirmation {
+        case exclusion(ClipboardExclusionRequest)
+        case clearUnpinned(Set<UUID>)
+    }
+
     var presentationToken: Int = 0
     var isPresented: Bool = false
     var isDormant: Bool = true
     var isShowingQuickLook: Bool = false
     var isShowingShortcutsHelp: Bool = false
+    var confirmation: Confirmation?
+    var recognitionMode: VisionRecognitionMode?
     var pasteTarget: NSRunningApplication?
     var searchTask: Task<Void, Never>?
     var searchQuery = ""
     var isSearchFocused = false
-    var hoveredRowID: UUID?
+    var isCommandHeld = false
     @ObservationIgnored weak var searchField: NSTextField?
+    @ObservationIgnored var clickedRowID: UUID?
 
     func beginPresentation() {
-        hoveredRowID = nil
+        clickedRowID = nil
         searchQuery = ""
+        isCommandHeld = false
         isDormant = false
         isShowingQuickLook = false
         isShowingShortcutsHelp = false
+        confirmation = nil
+        recognitionMode = nil
         isPresented = true
         presentationToken &+= 1
     }
 
     func focusSearch(selectAll: Bool = false) {
-        guard let searchField, let window = searchField.window else { return }
+        guard confirmation == nil, recognitionMode == nil, let searchField, let window = searchField.window else { return }
         let entering = searchField.currentEditor() == nil
         if entering { window.makeFirstResponder(searchField) }
         guard let editor = searchField.currentEditor() else { return }
@@ -204,6 +212,8 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         // canBecomeKey = true, so makeKeyAndOrderFront gives us keyboard focus without
         // stealing app activation.
         panel.makeKeyAndOrderFront(nil)
+        // The opening hotkey may already have delivered its modifier press.
+        if panel.isKeyWindow { updateCommandState(NSEvent.modifierFlags) }
         panelState.focusSearch()
         panel.invalidateShadow()
         startEventMonitors()
@@ -226,8 +236,11 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         panelState.focusList()
         panelState.cancelSearch()
         panelState.onKeyCommand = nil
+        panelState.isCommandHeld = false
         panelState.isShowingQuickLook = false
         panelState.isShowingShortcutsHelp = false
+        panelState.confirmation = nil
+        panelState.recognitionMode = nil
         panelState.isPresented = false
         ClipboardImageCache.shared.panelDidHide()
         effectView.setActive(false)
@@ -264,7 +277,13 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
 
     // MARK: - NSWindowDelegate
 
+    public func windowDidBecomeKey(_ notification: Notification) {
+        guard panelState.isPresented else { return }
+        updateCommandState(NSEvent.modifierFlags)
+    }
+
     public func windowDidResignKey(_ notification: Notification) {
+        panelState.isCommandHeld = false
         guard panelState.isPresented, panel.isVisible else { return }
         if let keyWindow = NSApp.keyWindow, isOwnedAuxiliaryWindow(keyWindow) {
             return
@@ -298,22 +317,34 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             localMouseMonitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
             ) { [weak self] event in
-                MainActor.assumeIsolated {
-                    guard let self, self.panel.isVisible else { return }
+                let handled = MainActor.assumeIsolated {
+                    guard let self, self.panel.isVisible else { return false }
+                    // Expanding a row moves other targets under the pointer. Use
+                    // AppKit's click count and the *first* tap's record, before
+                    // the second mouse-down can reach a new row or thumbnail.
+                    let clicked = self.panelState.clickedRowID
+                    self.panelState.clickedRowID = nil
+                    if event.window === self.panel, event.type == .leftMouseDown,
+                       event.clickCount == 2, let clicked {
+                        return self.panelState.onKeyCommand?(.submitDoubleClick(clicked)) == true
+                    }
                     if !self.shouldKeepOpen(forLocalEvent: event) {
                         self.hide(restoreFocus: false)
                     }
+                    return false
                 }
-                return event
+                return handled ? nil : event
             }
         }
 
         if localKeyMonitor == nil {
-            localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
                 let handled = MainActor.assumeIsolated {
                     guard let self, self.panel.isVisible, self.panel.isKeyWindow else {
                         return false
                     }
+                    self.updateCommandState(event.modifierFlags)
+                    guard event.type == .keyDown else { return false }
                     return self.handleLocalKeyDown(event)
                 }
                 return handled ? nil : event
@@ -336,10 +367,34 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    private static let shortcutModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
+    private func updateCommandState(_ flags: NSEvent.ModifierFlags) {
+        let held = flags.intersection(Self.shortcutModifiers) == .command
+        if panelState.isCommandHeld != held { panelState.isCommandHeld = held }
+    }
+
     private func handleLocalKeyDown(_ event: NSEvent) -> Bool {
+        if panelState.confirmation != nil {
+            // Keep Tab and Space available to the dialog's buttons. Never send
+            // the dialog's Return to the selected history item.
+            guard let command = Self.mapKeyEventToCommand(event),
+                  command == .escape || command == .submitPrimary else { return false }
+            return panelState.onKeyCommand?(command) ?? false
+        }
         // Never steal keys while a Chinese/Japanese/Korean IME is composing text.
         if let textView = panel.firstResponder as? NSTextView, textView.hasMarkedText() {
             return false
+        }
+
+        if panelState.recognitionMode != nil {
+            // The popover owns its editor, navigation and Return. Escape closes only this layer.
+            if Self.mapKeyEventToCommand(event) == .escape {
+                panelState.recognitionMode = nil
+                return true
+            }
+            guard let editor = panel.firstResponder as? NSTextView else { return false }
+            return ClipboardSearchField.handleEditingKey(event, editor: editor)
         }
 
         let overlay = panelState.isShowingQuickLook || panelState.isShowingShortcutsHelp
@@ -354,20 +409,27 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             }
             return false
         }
-        if !overlay, panelState.searchField?.currentEditor() != nil {
+        // The search field starts focused. Let ⌘⌫ act on history only when
+        // there is no search text to edit, and preserve the editor's undo.
+        if !overlay, let editor = panelState.searchField?.currentEditor(),
+           command == .undo || (command == .deleteSelected && !editor.string.isEmpty) {
+            return false
+        }
+        if event.isARepeat {
             switch command {
-            case .deleteSelected, .undo:
-                return false
-            case .previousTab, .nextTab:
-                if event.modifierFlags.contains(.command) { return false }
-            default: break
+            case .toggleDetail, .toggleQuickLook, .pinToScreen, .toggleShortcutsHelp, .deleteSelected,
+                 .submitPrimary, .submitAlternate, .submitPlainText, .selectQuickSlot:
+                // In particular, holding ⌘⌫ to clear the query must not start deleting rows.
+                return true
+            default:
+                break
             }
         }
         return panelState.onKeyCommand?(command) ?? false
     }
 
     private static func mapKeyEventToCommand(_ event: NSEvent) -> ClipboardPanelCommand? {
-        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let modifiers = event.modifierFlags.intersection(shortcutModifiers)
         let keyCode = Int(event.keyCode)
 
         switch keyCode {
@@ -381,12 +443,6 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         case kVK_DownArrow:
             if modifiers == .command { return .jumpBottom }
             if modifiers.isEmpty { return .moveDown }
-
-        case kVK_PageUp where modifiers.isEmpty:
-            return .pageUp
-
-        case kVK_PageDown where modifiers.isEmpty:
-            return .pageDown
 
         case kVK_Home where modifiers.isEmpty:
             return .jumpTop
@@ -403,14 +459,9 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             if modifiers.isEmpty { return .nextTab }
             if modifiers == .shift { return .previousTab }
 
-        case kVK_LeftArrow where modifiers == .command:
-            return .previousTab
-
-        case kVK_RightArrow where modifiers == .command:
-            return .nextTab
-
         case kVK_Space where modifiers.isEmpty:
-            return .space
+            // Shift-Space still goes through AppKit for a literal space in search.
+            return .toggleDetail
 
         case kVK_Delete, kVK_ForwardDelete:
             if modifiers == .command { return .deleteSelected }
@@ -433,21 +484,13 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             case "7": return .selectQuickSlot(7)
             case "8": return .selectQuickSlot(8)
             case "9": return .selectQuickSlot(9)
-            case "p": return .togglePin
             case "z": return .undo
-            case "o": return .openPrimaryLink
-            case "e": return .pinToScreen
-            case "y": return .toggleQuickLook
             case "f": return .focusSearch
+            case "p": return .pinToScreen
+            case "y": return .toggleQuickLook
             case "/": return .toggleShortcutsHelp
             default: break
             }
-        }
-
-        if modifiers == [.command, .shift],
-           let chars = event.charactersIgnoringModifiers?.lowercased(),
-           chars == "/" || chars == "?" {
-            return .toggleShortcutsHelp
         }
 
         return nil

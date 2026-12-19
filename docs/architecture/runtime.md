@@ -42,12 +42,14 @@ sequenceDiagram
 | --- | --- | --- |
 | [菜单栏](../../Sources/SnapClipApp/Features/MenuBar/StatusBarController.swift) | `AppDelegate` 持有一个控制器 | 打开前构建菜单，展开期间保持行的位置稳定。关闭时取消缩略图任务并隐藏详情预览 |
 | [历史面板](../../Sources/SnapClipApp/Features/Clipboard/ClipboardPanelController.swift) | 协调器按需创建并复用 | 每次显示都记录有效的外部前台应用。普通隐藏会取消传输，成功回写后的 `dismissAfterTransfer()` 保留待发的粘贴动作。点击其他应用时避免抢回焦点 |
-| [截图覆盖层](../../Sources/SnapClipApp/Features/Capture/CaptureOverlayController.swift) | 协调器为一次截图创建一个显示器会话，抓屏成功后创建覆盖层 | 抓屏前收起临时窗口，保留桌面贴图。目标屏幕消失、位置、尺寸或缩放变化时结束会话并释放覆盖层 |
+| [截图覆盖层](../../Sources/SnapClipApp/Features/Capture/CaptureOverlayController.swift) | 协调器为一次截图创建一个显示器会话，抓屏成功后创建覆盖层 | 快捷键截图保留历史和识别结果面板的画面，菜单截图和重新框选先收起面板。目标屏幕消失、位置、尺寸或缩放变化时结束会话并释放覆盖层 |
 | [识别结果面板](../../Sources/SnapClipApp/Features/Vision/VisionResultPanelController.swift) | 协调器复用控制器，每次展示创建新请求 | 打开前收起历史面板。只有用户发起的展示动作将其前置，异步结果只更新已有视图 |
 | [屏幕贴图](../../Sources/SnapClipApp/Features/Pin/PinWindowManager.swift) | `PinWindowManager` 按 UUID 持有多个控制器 | 每个窗口可独立拖动、缩放和关闭。关闭贴图不改变历史置顶状态 |
 | [偏好设置](../../Sources/SnapClipApp/Features/Settings/SettingsWindowController.swift) | 协调器在窗口打开期间复用控制器 | 使用会激活应用的 `NSWindow`。关闭时结束录制、轮询和本地事件监听，清除控制器引用 |
 
-常驻的全局快捷键由 Carbon 接收。截图期间，`CaptureHotKeySession` 临时注册[截图命令](../../Sources/SnapClipCore/Capture/CaptureKeyCommand.swift)，覆盖层也可通过本地按键事件处理相同的命令。原生菜单展开期间暂停截图命令，让菜单处理回车和 Esc。
+常驻的全局快捷键由 Carbon 接收。SnapClip 的菜单展开时，Carbon 可能等菜单关闭后才分发截图按键。[CaptureMenuTracker](../../Sources/SnapClipApp/App/CaptureMenuTracker.swift) 监听[菜单跟踪通知](https://developer.apple.com/documentation/appkit/nsmenu/didbegintrackingnotification)，仅暂停截图键的全局注册，在菜单事件循环中匹配当前设定的按键组合，菜单关闭后恢复注册。方向键和其他未匹配的按键仍交给菜单。
+
+进入截图后，`CaptureHotKeySession` 临时注册[截图命令](../../Sources/SnapClipCore/Capture/CaptureKeyCommand.swift)，覆盖层也可通过本地按键事件处理相同的命令。截图工具栏的菜单展开期间暂停这些命令，让菜单处理回车和 Esc。
 
 历史面板通过本地事件监听处理搜索、删除和预览。输入法尚有未提交的组合文本时，面板把按键交还给编辑器。修改按键逻辑时还要检查搜索框编辑状态，以免把撤销输入误判成撤销删除。
 

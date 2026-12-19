@@ -2,6 +2,44 @@ import AppKit
 import SnapClipCore
 import SwiftUI
 
+struct ClipboardClearConfirmation: View {
+    let count: Int
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "trash")
+                .font(.system(size: 28))
+                .foregroundStyle(.red)
+                .accessibilityHidden(true)
+            Text(L10n.Settings.confirmClear(count))
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text(L10n.Clipboard.clearUnpinnedScope)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button(action: onCancel) {
+                    Text(L10n.Common.cancel).frame(minWidth: 88)
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(role: .destructive, action: onConfirm) {
+                    Text(L10n.Settings.clear).frame(minWidth: 88)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+            }
+            .controlSize(.large)
+            .padding(.top, 8)
+        }
+        .multilineTextAlignment(.center)
+        .padding(22)
+        .frame(width: 338)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 // MARK: - Quick Look Overlay
 
 struct ClipboardQuickLookOverlay: View {
@@ -35,8 +73,6 @@ struct ClipboardQuickLookOverlay: View {
                 headerBar
                 Rectangle().fill(theme.hairline).frame(height: 0.5)
                 contentBody
-                Rectangle().fill(theme.hairline).frame(height: 0.5)
-                bottomBar
             }
             .background {
                 if theme.reduceTransparency {
@@ -86,6 +122,18 @@ struct ClipboardQuickLookOverlay: View {
                 .foregroundStyle(theme.tertiaryText)
                 .lineLimit(1)
 
+            if item.kind == .image {
+                MinimalIconButton(
+                    systemImage: "square.and.arrow.down", accessibilityTitle: L10n.Common.savePNG,
+                    size: 25, iconSize: 13, theme: theme
+                ) { coordinator.saveClipboardImage(item) }
+            }
+            let action = coordinator.effectiveClipboardReturnAction
+            ClipboardSubmitButton(title: L10n.Clipboard.submit(action, kind: item.kind), theme: theme) {
+                coordinator.performClipboardReturnAction(item)
+            }
+            .help(action == .copy ? L10n.Clipboard.copyAndClose : action.title)
+
             MinimalIconButton(
                 systemImage: "xmark",
                 accessibilityTitle: L10n.Clipboard.closeQuickLook,
@@ -124,7 +172,6 @@ struct ClipboardQuickLookOverlay: View {
         switch item.kind {
         case .image:
             ZStack {
-                theme.imageBackdropFill
                 if let fileName = item.imageFileName, let imageURL {
                     let pixels = Int(min(2560, max(1440, ClipboardPanelController.maxPanelSize.width * displayScale)))
                     let size = ClipboardImageCache.Size.quickLook(pixels)
@@ -191,140 +238,94 @@ struct ClipboardQuickLookOverlay: View {
         }
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 8) {
-            KeycapLabel(key: "Space", theme: theme)
-            Text(L10n.Clipboard.or)
-                .font(ClipboardType.caption())
-                .foregroundStyle(theme.tertiaryText)
-            KeycapLabel(key: "Esc", theme: theme)
-            Text(L10n.Clipboard.back)
-                .font(ClipboardType.caption())
-                .foregroundStyle(theme.tertiaryText)
-
-            Spacer()
-
-            if item.kind == .image {
-                MinimalButton(title: L10n.Common.savePNG, systemImage: "square.and.arrow.down", style: .secondary, theme: theme) {
-                    coordinator.saveClipboardImage(item)
-                }
-            }
-
-            ClipboardSubmitButton(item: item, coordinator: coordinator, theme: theme)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
 }
 
-// MARK: - Keyboard Shortcuts Help Overlay
+// MARK: - Keyboard Shortcuts
 
 struct ClipboardShortcutsOverlay: View {
     let returnAction: ClipboardReturnAction
     let canPaste: Bool
-    let canSubmitText: Bool
     let theme: ClipboardGlassTheme
     let onClose: () -> Void
 
-    private var navigationItems: [(String, String)] {
-        [
-            ("↑ / ↓", L10n.Clipboard.selectItem),
-            ("⌘↑ / ⌘↓", L10n.Clipboard.jump),
-            ("PgUp / PgDn", L10n.Clipboard.page),
-            ("Tab / ⇧Tab", L10n.Clipboard.switchFilter),
-            ("⌘← / ⌘→", L10n.Clipboard.switchListFilter),
-            ("⌘F", L10n.Clipboard.focusSearch),
-            ("⌘A", L10n.Clipboard.selectAll),
-            ("⌘C", L10n.Clipboard.copySelection),
-            ("Esc", L10n.Clipboard.clearOrClose)
-        ]
-    }
-
-    private var actionItems: [(String, String)] {
-        let submitItems = canPaste
-            ? [("↵", returnAction.title), ("⌘↵", returnAction.alternate.title)]
-            : [("↵ / ⌘↵", returnAction.title)]
-        let textItems = canSubmitText ? [("⇧↵", L10n.Clipboard.plainText(returnAction))] : []
-        return submitItems + textItems + [
-            ("⌘1 – ⌘9", L10n.Clipboard.byNumber(returnAction)),
-            ("Space", L10n.Clipboard.inlineAction),
-            ("⌘Y", L10n.Clipboard.quickLook),
-            ("⌘P", L10n.Clipboard.togglePin),
-            ("⌘E", L10n.Common.pinToScreen),
-            ("⌘O", L10n.Clipboard.openItem),
-            ("⌘⌫", L10n.Clipboard.deleteSelected),
-            ("⌘Z", L10n.Clipboard.undoDelete),
-            ("⌘/", L10n.Common.keyboardShortcuts)
-        ]
-    }
-
     var body: some View {
-        ZStack {
-            theme.scrim
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onClose)
+        ZStack(alignment: .topTrailing) {
+            Color.clear.contentShape(Rectangle()).onTapGesture(perform: onClose)
 
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Label(L10n.Common.keyboardShortcuts, systemImage: "keyboard")
+            VStack(spacing: 0) {
+                HStack(spacing: 7) {
+                    Image(systemName: "keyboard")
+                        .foregroundStyle(theme.secondaryText)
+                    Text(L10n.Common.keyboardShortcuts)
                         .font(ClipboardType.body(.semibold))
-                        .foregroundStyle(.primary)
                     Spacer()
                     MinimalIconButton(
-                        systemImage: "xmark",
-                        accessibilityTitle: L10n.Clipboard.closeShortcuts,
-                        size: 24,
-                        iconSize: 11,
-                        theme: theme,
-                        action: onClose
+                        systemImage: "xmark.circle.fill", accessibilityTitle: L10n.Clipboard.closeShortcuts,
+                        size: 22, iconSize: 15, theme: theme, action: onClose
                     )
                 }
-
-                Rectangle().fill(theme.hairline).frame(height: 0.5)
-
-                HStack(alignment: .top, spacing: 24) {
-                    shortcutColumn(title: L10n.Clipboard.navigation, items: navigationItems)
-                    shortcutColumn(title: L10n.Clipboard.actions, items: actionItems)
+                .frame(height: 38)
+                theme.hairline.frame(height: 0.5)
+                VStack(spacing: 0) {
+                    shortcut("↑ ↓", L10n.Clipboard.selectItem)
+                    shortcut("↵", actionTitle(returnAction))
+                    shortcut("⌘↵", canPaste ? actionTitle(returnAction.alternate) : L10n.Settings.copyOnlyForNow)
+                    shortcut("⌘P", L10n.Common.pinToScreen)
+                    shortcut("Space", L10n.Clipboard.inlineAction)
+                    shortcut("⌘⌫", L10n.Clipboard.deleteItem)
+                    shortcut("Tab", L10n.Clipboard.switchFilter)
+                    shortcut("⌘1–⌘9", returnAction == .copy ? L10n.Clipboard.copyByNumber : L10n.Clipboard.pasteByNumber)
                 }
+                .padding(.top, 7)
+                theme.hairline.frame(height: 0.5).padding(.vertical, 4)
+                VStack(spacing: 0) {
+                    shortcut("⌘Y", L10n.Clipboard.quickLook)
+                    shortcut("⇧Space", L10n.Clipboard.insertSpace)
+                    shortcut("⌘Z", L10n.Clipboard.undo)
+                    shortcut("Esc", L10n.Clipboard.backOrClose)
+                }
+                .padding(.bottom, 7)
+                theme.hairline.frame(height: 0.5)
+                Text(L10n.Clipboard.deleteInSearch)
+                    .font(ClipboardType.caption())
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 9)
             }
-            .padding(20)
-            .frame(width: 540)
+            .padding(.horizontal, 14)
+            .frame(width: 276)
             .background {
-                if theme.reduceTransparency {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor))
-                } else {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.regularMaterial)
+                let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+                Group {
+                    if theme.reduceTransparency {
+                        shape.fill(Color(nsColor: .controlBackgroundColor))
+                    } else {
+                        shape.fill(.regularMaterial)
+                    }
                 }
+                .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.19), radius: 15, y: 7)
+                .overlay(shape.strokeBorder(theme.modalBorder, lineWidth: 0.5))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(theme.modalBorder, lineWidth: 0.75)
-            )
-            .shadow(color: Color.black.opacity(theme.isDark ? 0.55 : 0.22), radius: 26, y: 12)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .padding(.trailing, 12)
+            .padding(.top, 46)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func shortcutColumn(title: String, items: [(String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(ClipboardType.caption(.semibold))
-                .foregroundStyle(theme.tertiaryText)
+    private func actionTitle(_ action: ClipboardReturnAction) -> String {
+        action == .copy ? L10n.Clipboard.copyAndClose : action.title
+    }
 
-            ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
-                HStack(spacing: 8) {
-                    KeycapLabel(key: pair.0, theme: theme)
-                    Text(pair.1)
-                        .font(ClipboardType.callout())
-                        .foregroundStyle(theme.secondaryText)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-            }
+    private func shortcut(_ key: String, _ title: String) -> some View {
+        HStack(spacing: 7) {
+            Text(title)
+                .font(ClipboardType.callout())
+            Spacer()
+            KeycapLabel(key: key, theme: theme)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 24)
+        .accessibilityElement(children: .combine)
     }
 }

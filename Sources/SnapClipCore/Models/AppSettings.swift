@@ -347,6 +347,28 @@ public final class AppSettings {
         didSet { defaults.set(ignoreConcealedPasteboard, forKey: Keys.ignoreConcealedPasteboard) }
     }
 
+    public private(set) var excludedClipboardApps: [ClipboardSourceApp] {
+        didSet {
+            defaults.set(excludedClipboardApps.map { ["bundleID": $0.bundleID, "name": $0.name] },
+                         forKey: Keys.excludedClipboardApps)
+        }
+    }
+
+    public func excludesClipboardApp(_ bundleID: String?) -> Bool {
+        guard !excludedClipboardApps.isEmpty, let id = bundleID?.lowercased() else { return false }
+        return excludedClipboardApps.contains { $0.id == id }
+    }
+
+    func excludeClipboardApps(_ apps: [ClipboardSourceApp]) {
+        var ids = Set(excludedClipboardApps.map(\.id))
+        let additions = apps.filter { ids.insert($0.id).inserted }
+        if !additions.isEmpty { excludedClipboardApps.append(contentsOf: additions) }
+    }
+
+    func removeClipboardExclusion(_ app: ClipboardSourceApp) {
+        excludedClipboardApps.removeAll { $0.id == app.id }
+    }
+
     public var pollingIntervalSeconds: Double {
         didSet { defaults.set(pollingIntervalSeconds, forKey: Keys.pollingIntervalSeconds) }
     }
@@ -384,6 +406,7 @@ public final class AppSettings {
         static let clipboardImageOCRMode = "snapclip.clipboardImageOCRMode"
         static let pinLiveTextEnabled = "snapclip.pinLiveTextEnabled"
         static let ignoreConcealedPasteboard = "snapclip.ignoreConcealedPasteboard"
+        static let excludedClipboardApps = "snapclip.excludedClipboardApps"
         static let pollingIntervalSeconds = "snapclip.pollingIntervalSeconds"
         static let clipboardReturnAction = "snapclip.clipboardReturnAction"
         static let clipboardDoubleClickSubmits = "snapclip.clipboardDoubleClickSubmits"
@@ -421,12 +444,20 @@ public final class AppSettings {
             self.ignoreConcealedPasteboard = true
         }
 
+        var seenIDs = Set<String>()
+        self.excludedClipboardApps = (defaults.array(forKey: Keys.excludedClipboardApps) ?? []).compactMap {
+            guard let row = $0 as? [String: String],
+                  let app = ClipboardSourceApp(bundleID: row["bundleID"], name: row["name"]),
+                  seenIDs.insert(app.id).inserted else { return nil }
+            return app
+        }
+
         let storedInterval = defaults.double(forKey: Keys.pollingIntervalSeconds)
         self.pollingIntervalSeconds = storedInterval > 0 ? storedInterval : 0.35
 
         self.clipboardReturnAction = defaults.string(forKey: Keys.clipboardReturnAction)
-            .flatMap(ClipboardReturnAction.init(rawValue:)) ?? .paste
-        self.clipboardDoubleClickSubmits = defaults.bool(forKey: Keys.clipboardDoubleClickSubmits)
+            .flatMap(ClipboardReturnAction.init(rawValue:)) ?? .copy
+        self.clipboardDoubleClickSubmits = defaults.object(forKey: Keys.clipboardDoubleClickSubmits) as? Bool ?? true
 
         self.clipboardPanelPlacement = defaults.string(forKey: Keys.clipboardPanelPlacement)
             .flatMap(ClipboardPanelPlacement.init(rawValue:)) ?? .screenCenter
