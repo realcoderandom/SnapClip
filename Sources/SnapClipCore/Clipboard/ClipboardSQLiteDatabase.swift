@@ -31,7 +31,7 @@ actor ClipboardSearchReader {
         self.fileURL = fileURL
     }
 
-    typealias ProgressHandler = @convention(c) (UnsafeMutableRawPointer?) -> Int32
+    typealias ProgressHandler = @Sendable @convention(c) (UnsafeMutableRawPointer?) -> Int32
 
     func searchIDs(
         query: String, progress: @escaping ProgressHandler = { _ in Task.isCancelled ? 1 : 0 }
