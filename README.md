@@ -17,7 +17,7 @@
   </p>
 </div>
 
-![SnapClip shows a code review prompt pinned alongside Git and Docker commands above an AI coding assistant](docs/assets/overview.en.webp)
+![SnapClip pixelates the authorization token in an order API screenshot and marks the 504 Gateway Timeout error with a numbered red arrow](docs/assets/scenes/01-annotate.en.webp)
 
 ## Install
 
@@ -60,15 +60,26 @@ Press `⌥⇧V` in the prompt box, select the pinned prompt, and press Space to 
 
 ### Clipboard history
 
+You copied a company name, then an email address. To paste the name into Excel, select cell `A3` and press `⌥⇧V` to open clipboard history. Press `↓` to select the company name, then `⌘↵` to paste it.
+
+![Excel has cell A3 selected. In SnapClip, Qingyu Creative Ltd. is selected just below the more recent email address.](docs/assets/scenes/excel-history.en.webp)
+
+By default, Return copies the item and closes the panel. `⌘Return` pastes it into the previous app. Choose **… → Default Action** at the top right to swap these actions. Both shortcuts copy if Accessibility permission or a paste target is missing.
+
 Start typing as soon as the panel opens. Press `Tab` to switch filters and `↑` or `↓` to select an item. Click an item or press Space to expand it in place. Press Space again to collapse it. Drag to select part of a short entry. Image dimensions appear beside the title. Hover over the thumbnail to see its format and file size, or click it for a larger view.
 
 Long entries expand to a four-line summary. Select or hover over the row and click **Preview Full Text**, or press `⌘Y` to read in the same panel. Use **AA** to adjust type size and spacing. Press `⌘F` to find text and `⌘G` or `⇧⌘G` to move between matches. Press `⌘C` to copy the selection or the entire entry if nothing is selected. Esc closes Find first, then returns to the list.
 
 To check for duplicate orders, search history for `is_test`, open the old SQL query with `⌘Y`, and copy just the `WHERE` clause into the new query.
 
+![A search for is_test in SnapClip history opens a SQL query with just the five lines of the WHERE clause selected](docs/assets/scenes/02-sql-partial.en.webp)
+
+<details>
+<summary>Demo · Copy the filter conditions and find duplicate orders</summary>
+
 ![Selecting five lines of SQL in SnapClip and reusing them to find two orders with the same request ID](docs/assets/clipboard.en.gif)
 
-By default, Return copies the item and closes the panel. `⌘Return` pastes it into the previous app. Choose **… → Default Action** at the top right to swap these actions. Both shortcuts copy if Accessibility permission or a paste target is missing.
+</details>
 
 Double-click an item, click its number, or press `⌘1` through `⌘9` to run the default action. The first nine results show their numbers. Hold `⌘` to highlight them. Double-clicking is enabled by default. To turn it off, uncheck **Double-click to perform Return action** in the **…** menu.
 
@@ -79,6 +90,8 @@ Choose **… → Clear Unpinned Items…** at the top right and confirm to clear
 Choose **… → Keyboard Shortcuts** at the top right or press `⌘/` to see common shortcuts.
 
 ### Screenshots
+
+Before sharing an error, press `⌃1` to select the API response and `4` to redact the authorization token. Press `8` and drag from a blank spot toward the error to draw a numbered arrow. Press Return to copy the annotated screenshot.
 
 Press the screenshot shortcut (default `⌃1`) while clipboard history, recognition results, or a menu is open. Hold `⌥` and click to select the whole panel or menu. Drag to include a menu and its submenu together. To capture what's behind the history panel, choose **More Options → Capture Selection** in the panel.
 
@@ -93,9 +106,9 @@ Press the screenshot shortcut (default `⌃1`) while clipboard history, recognit
 
 ### Floating pins
 
-In the API docs, press `⌃1`, drag around the response table, then press `P` to pin it. Switch back to your editor and hover over the pinned image until the pointer becomes a text cursor. Drag to select `request_id` and press `⌘C` to copy just the field name.
+In the API docs, press `⌃1`, drag around the response table, then press `P` to pin it. Switch back to your editor and hover over the pinned image until the pointer becomes a text cursor. Drag to select `idempotency_key` and press `⌘C` to copy just the field name.
 
-![The request_id field is selected in a screenshot of the orders API pinned beside the TypeScript editor](docs/assets/pin.webp)
+![The idempotency_key field is selected in a screenshot of the orders API pinned beside createOrder.ts](docs/assets/scenes/03-pin-select.en.webp)
 
 With no selection, `⌘C` copies the whole image. Drag a blank area or hold Space while dragging to move the pin.
 
