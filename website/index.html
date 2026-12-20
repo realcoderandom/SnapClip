@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SnapClip · Mac 剪贴板与截图工具</title>
+  <meta name="description" content="SnapClip 是免费开源的原生 Mac 菜单栏工具。搜索剪贴板历史、截图标注、录制 GIF、识别文字和二维码，把参考图贴在窗口上方。">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" type="image/svg+xml" href="./assets/app-icon.svg">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./main.js"></script>
+  <script defer src="./releases.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell header-row">
+      <a class="brand" href="#top"><img src="./assets/app-icon.svg" width="44" height="44" alt="">SnapClip</a>
+      <nav id="navigation" aria-label="主导航" data-aria-en="Main navigation">
+        <a href="#features" data-en="Features">功能</a>
+        <a href="#shortcuts" data-en="Shortcuts">快捷键</a>
+        <a href="#privacy" data-en="Privacy">隐私</a>
+        <a href="#download" data-en="Installation">下载与安装</a>
+      </nav>
+      <div class="external">
+        <button type="button" id="language">
+          <svg aria-hidden="true"><use href="./assets/icons.svg#globe"/></svg><span lang="en">English</span>
+        </button>
+        <a href="https://github.com/realcoderandom/SnapClip" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="./assets/icons.svg#github"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button type="button" id="menu" aria-label="导航菜单" data-aria-en="Navigation menu" aria-expanded="false" aria-controls="navigation">
+          <svg aria-hidden="true"><use href="./assets/icons.svg#menu"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero shell" aria-labelledby="headline">
+      <h1 id="headline"><span data-en="Capture now.">随手截图，</span><span class="focus" data-en="Find it later.">随时找回</span></h1>
+      <p data-en="Search your Mac clipboard for text, links and screenshots. Pin any clip above your work.">在 Mac 上搜索复制过的文字、链接和截图，把常用内容贴在窗口上方。</p>
+      <div class="call-to-action">
+        <a class="primary" href="#download">
+          <svg aria-hidden="true"><use href="./assets/icons.svg#download"/></svg><span data-en="Download for Mac">下载 Mac 版</span>
+        </a>
+        <span data-en="macOS 14+ · Free &amp; open source">macOS 14+ · 免费开源</span>
+      </div>
+
+      <!-- The full-size scene cards in docs/assets/scenes also include shortcut guides. -->
+      <div class="showcase">
+        <div class="stage">
+          <div id="find" class="scene" role="tabpanel" aria-labelledby="tab-find">
+            <button type="button" class="enlarge" aria-haspopup="dialog" aria-label="放大剪贴板历史示例图" data-aria-en="Enlarge the clipboard history example">
+              <picture>
+                <source media="(max-width: 500px) and (orientation: portrait)" srcset="./assets/scenes/excel-history.portrait.zh-CN.webp">
+                <img src="./assets/scenes/excel-history.zh-CN.webp" alt="Excel 的 A3 单元格留空，SnapClip 历史面板中选中了上一条复制的公司名" data-alt-en="A company name selected in SnapClip history above an empty cell in Excel" width="1600" height="1000" fetchpriority="high">
+              </picture>
+            </button>
+          </div>
+          <div id="capture" class="scene" role="tabpanel" aria-labelledby="tab-capture" hidden>
+            <button type="button" class="enlarge" aria-haspopup="dialog" aria-label="放大截图标注示例图" data-aria-en="Enlarge the annotation example">
+              <picture>
+                <source media="(max-width: 500px) and (orientation: portrait)" srcset="./assets/scenes/01-annotate.portrait.zh-CN.webp">
+                <img src="./assets/scenes/01-annotate.zh-CN.webp" alt="截图选区内的令牌已打码，红色序号箭头指向 504 报错，下方显示标注工具栏" data-alt-en="The screenshot toolbar below a masked token and a numbered arrow pointing to a 504 response" width="1600" height="1000" loading="lazy">
+              </picture>
+            </button>
+          </div>
+          <div id="pin" class="scene" role="tabpanel" aria-labelledby="tab-pin" hidden>
+            <button type="button" class="enlarge" aria-haspopup="dialog" aria-label="放大屏幕贴图示例图" data-aria-en="Enlarge the pinned screenshot example">
+              <picture>
+                <source media="(max-width: 500px) and (orientation: portrait)" srcset="./assets/scenes/03-pin-select.portrait.zh-CN.webp">
+                <img src="./assets/scenes/03-pin-select.zh-CN.webp" alt="接口文档贴在编辑器旁，贴图里的 idempotency_key 已被选中" data-alt-en="API documentation pinned over a code editor with the field idempotency_key selected" width="1600" height="1000" loading="lazy">
+              </picture>
+            </button>
+          </div>
+        </div>
+        <div class="tabs" role="tablist" aria-label="功能演示" data-aria-en="App walkthrough">
+          <button role="tab" id="tab-find" aria-selected="true" aria-controls="find"><svg aria-hidden="true"><use href="./assets/icons.svg#history"/></svg><span data-en="History">剪贴板历史</span></button>
+          <button role="tab" id="tab-capture" aria-selected="false" aria-controls="capture" tabindex="-1"><svg aria-hidden="true"><use href="./assets/icons.svg#capture"/></svg><span data-en="Capture">截图标注</span></button>
+          <button role="tab" id="tab-pin" aria-selected="false" aria-controls="pin" tabindex="-1"><svg aria-hidden="true"><use href="./assets/icons.svg#pin"/></svg><span data-en="Pin">屏幕贴图</span></button>
+        </div>
+        <div class="captions" aria-live="polite">
+          <p data-en="In Excel, press ⌥⇧V, select the company name you copied earlier, then press ⌘↵ to paste.">填表时按 ⌥⇧V，选中刚才复制的公司名，按 ⌘↵ 粘贴到单元格。</p>
+          <p data-en="Press ⌃1 to capture a region, 4 to mask the token and 8 to draw a numbered arrow. Press Return to copy." hidden>按 ⌃1 框选报错，按 4 给令牌打码，按 8 画序号箭头，回车复制。</p>
+          <p data-en="Press P after selecting an area to pin it. Select a field name on the image and press ⌘C to copy it." hidden>框选文档后按 P 贴到屏幕。拖选贴图中的字段名，按 ⌘C 复制。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="shell features" aria-label="功能详解" data-aria-en="Features">
+      <article>
+        <div class="copy">
+          <div class="kicker"><svg aria-hidden="true"><use href="./assets/icons.svg#history"/></svg><span data-en="Clipboard history">剪贴板历史</span></div>
+          <h2 data-en="Copied something else? It’s still here.">又复制了邮箱，<br>公司名还在。</h2>
+          <p data-en="Press ⌥⇧V to search by keyword or filter by type. Press Return to copy a result, or ⌘↵ to paste it with Accessibility access.">按 ⌥⇧V 搜索历史或按类型筛选。默认回车复制，授权辅助功能后按 ⌘↵ 粘贴。</p>
+          <p data-en="Turn on automatic recognition to search the text in new images, too.">开启自动识别后，还能搜索新图片里的文字。</p>
+          <button type="button" class="more reader-demo" aria-haspopup="dialog">
+            <svg aria-hidden="true"><use href="./assets/icons.svg#play"/></svg>
+            <span data-en="Copy part of a long clip">从长文本里只复制几行</span>
+            <small data-en="Dev preview">开发版演示</small>
+          </button>
+        </div>
+        <div class="sample">
+          <div class="mini-app" role="search" aria-label="搜索示例记录" data-aria-en="Search sample clips">
+            <div class="mini-header">
+              <label>
+                <svg aria-hidden="true"><use href="./assets/icons.svg#search"/></svg>
+                <input type="search" placeholder="试试搜索「青屿」" aria-label="搜索示例记录" data-aria-en="Search sample clips" autocomplete="off" spellcheck="false" maxlength="100">
+              </label>
+              <div class="filters" role="group" aria-label="按类型筛选" data-aria-en="Filter by type">
+                <button type="button" data-kind="all" aria-pressed="true" data-en="All">全部</button>
+                <button type="button" data-kind="text" aria-pressed="false" data-en="Text">文本</button>
+                <button type="button" data-kind="link" aria-pressed="false" data-en="Links">链接</button>
+                <button type="button" data-kind="image" aria-pressed="false" data-en="Images">图片</button>
+              </div>
+            </div>
+            <div class="sample-info" aria-live="polite"><span data-en="Sample clips">示例记录</span><span id="count">5 / 5</span></div>
+            <div class="mini-list">
+              <div class="mini-row" data-kind="text"><img src="./assets/mail.png" alt=""><span>linyue@example.com</span><small data-en="Just now">刚刚</small></div>
+              <div class="mini-row" data-kind="text"><img src="./assets/safari.png" alt=""><span data-en="Qingyu Creative Ltd.">杭州青屿文化创意有限公司</span><small data-en="1 min ago">1 分钟前</small></div>
+              <div class="mini-row" data-kind="link"><img src="./assets/safari.png" alt=""><span>github.com/realcoderandom/SnapClip</span><small data-en="2 min ago">2 分钟前</small></div>
+              <div class="mini-row" data-kind="image"><img src="./assets/app-icon.svg" alt=""><span data-en="Image · 504 Gateway Timeout">图片 · 504 Gateway Timeout</span><small data-en="4 min ago">4 分钟前</small></div>
+              <div class="mini-row" data-kind="text"><img src="./assets/notes.png" alt=""><span data-en="Qingyu Spring Launch · Partners">青屿春夏新品发布会 · 合作方名单</span><small data-en="5 min ago">5 分钟前</small></div>
+              <p class="empty" data-en="No matches. Try another keyword or filter." hidden>没有匹配的示例，试试其他关键词或分类。</p>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article>
+        <div class="copy">
+          <div class="kicker"><svg aria-hidden="true"><use href="./assets/icons.svg#capture"/></svg><span data-en="Screenshots &amp; GIFs">截图与录制</span></div>
+          <h2 data-en="Point out the detail that matters.">截下画面，<br>顺手标出重点。</h2>
+          <p data-en="Capture a window, menu or region. Press 4 to mask the email address and 2 to point to the new meeting time.">截取窗口、菜单或自选区域。分享会议改期的截图时，按 4 给邮箱打码，按 2 画箭头标出新时间。</p>
+          <p data-en="Press O to extract text or Q to scan a QR code.">按 O 提取文字，按 Q 识别二维码。</p>
+          <p data-en="For a sequence of steps, press G to record a GIF of the selection for up to 30 seconds.">框选后按 G，录制最长 30 秒的 GIF。</p>
+        </div>
+        <figure class="movie">
+          <video data-clip="annotate" width="1680" height="930" muted playsinline loop preload="none" aria-label="框选会议详情，给邮箱打码，用箭头标出新的会议时间" data-aria-en="Selecting a meeting, masking the email address and drawing an arrow to the new time"></video>
+          <button type="button" class="playback" aria-label="播放演示"><svg aria-hidden="true"><use href="./assets/icons.svg#play"/></svg></button>
+          <button type="button" class="expand" aria-haspopup="dialog" aria-label="放大截图演示" data-aria-en="Enlarge the capture demo"><svg aria-hidden="true"><use href="./assets/icons.svg#expand"/></svg></button>
+        </figure>
+      </article>
+      <article>
+        <div class="copy">
+          <div class="kicker"><svg aria-hidden="true"><use href="./assets/icons.svg#pin"/></svg><span data-en="Pin to screen">屏幕贴图</span></div>
+          <h2 data-en="Keep a reference in sight.">参考图，<br>一直在眼前。</h2>
+          <p data-en="Select a table in the docs and press P. It stays above your editor as you switch apps. Move, resize or adjust the opacity of the pin.">框选文档中的表格，按 P 贴到屏幕。切回编辑器，表格还在眼前。你可以拖动、缩放贴图，或调整透明度。</p>
+          <p data-en="With Live Text enabled, select a field name like request_id directly on the image and press ⌘C to copy it.">启用贴图实况文本后，在图中拖选 request_id 这样的字段名，按 ⌘C 就能单独复制。</p>
+        </div>
+        <figure class="movie">
+          <video data-clip="pin-text" width="1680" height="930" muted playsinline loop preload="none" aria-label="框选接口文档并贴到编辑器旁，拖选并复制 request_id" data-aria-en="Pinning API documentation above the editor and copying request_id from the image"></video>
+          <button type="button" class="playback" aria-label="播放演示"><svg aria-hidden="true"><use href="./assets/icons.svg#play"/></svg></button>
+          <button type="button" class="expand" aria-haspopup="dialog" aria-label="放大贴图演示" data-aria-en="Enlarge the pin demo"><svg aria-hidden="true"><use href="./assets/icons.svg#expand"/></svg></button>
+        </figure>
+      </article>
+    </section>
+
+    <div class="utility">
+      <div class="shell columns">
+        <section id="shortcuts">
+          <h2><svg aria-hidden="true"><use href="./assets/icons.svg#keyboard"/></svg><span data-en="Keyboard shortcuts">常用快捷键</span></h2>
+          <dl>
+            <div><dt data-en="Open clipboard history">呼出剪贴板历史</dt><dd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>V</kbd></dd></div>
+            <div><dt data-en="Start a screenshot">开始截图</dt><dd><kbd>⌃</kbd><kbd>1</kbd></dd></div>
+            <div><dt data-en="Paste the selected clip">粘贴选中记录</dt><dd><kbd>⌘</kbd><kbd>↵</kbd></dd></div>
+            <div><dt data-en="Pin the selected clip to screen">将选中记录贴到屏幕</dt><dd><kbd>⌘</kbd><kbd>P</kbd></dd></div>
+          </dl>
+          <a class="more" data-doc="shortcuts" href="https://github.com/realcoderandom/SnapClip/blob/main/README.zh-CN.md#快捷键"><span data-en="All shortcuts">查看所有快捷键</span><svg aria-hidden="true"><use href="./assets/icons.svg#external"/></svg></a>
+        </section>
+        <section id="privacy">
+          <h2><svg aria-hidden="true"><use href="./assets/icons.svg#lock"/></svg><span data-en="Private by design">内容留在你的 Mac 上</span></h2>
+          <p data-en="Clipboard history and screenshots are stored locally. Text and QR recognition run on your Mac. Update checks contact GitHub without sending any of your clips.">剪贴板历史和图片保存在本机。文字和二维码识别也在本机完成。检查更新时会访问 GitHub，不会上传剪贴板内容、截图或识别结果。</p>
+          <p data-en="Exclude apps in Settings. Clips marked as sensitive or temporary are skipped by default.">你可以在偏好设置中排除指定应用。其他应用标记为敏感或临时的内容，默认不会被收录。</p>
+          <a class="more" data-doc="privacy" href="https://github.com/realcoderandom/SnapClip/blob/main/README.zh-CN.md#隐私与权限"><span data-en="Privacy &amp; permissions">了解隐私与权限</span><svg aria-hidden="true"><use href="./assets/icons.svg#external"/></svg></a>
+        </section>
+      </div>
+    </div>
+
+    <section class="shell install" id="download">
+      <img src="./assets/app-icon.svg" loading="lazy" width="88" height="88" alt="">
+      <h2 data-en="Get SnapClip for Mac">下载 SnapClip</h2>
+      <p class="version"><a data-release-link href="https://github.com/realcoderandom/SnapClip/releases/latest"><span data-release><span data-en="Latest release">最新版本</span></span><svg aria-hidden="true"><use href="./assets/icons.svg#external"/></svg></a> · <span data-en="Requires macOS 14 or later">适用于 macOS 14 及以上</span></p>
+      <div class="builds">
+        <a class="primary" data-dmg="arm64" href="https://github.com/realcoderandom/SnapClip/releases/latest"><svg aria-hidden="true"><use href="./assets/icons.svg#download"/></svg><span data-en="Apple silicon">Apple 芯片</span></a>
+        <a class="secondary" data-dmg="x86_64" href="https://github.com/realcoderandom/SnapClip/releases/latest"><svg aria-hidden="true"><use href="./assets/icons.svg#download"/></svg>Intel Mac</a>
+      </div>
+      <p class="fallback" data-en="Choose the matching DMG on GitHub Releases. Apple silicon uses arm64, and Intel uses x86_64.">请在 GitHub 发布页选择对应的 DMG。Apple 芯片选 arm64，Intel 选 x86_64。</p>
+      <p class="notice" data-en="SnapClip uses ad hoc signing and hasn’t been notarized by Apple. Verify the download before opening it.">目前采用临时签名，尚未经过 Apple 公证。首次打开前，请确认安装包来源并核对校验值。</p>
+      <div class="help">
+        <details>
+          <summary data-en="Which version do I need?">我应该选哪个版本？</summary>
+          <p data-en="Choose About This Mac from the Apple menu. For an Apple M-series chip choose Apple silicon (arm64). For an Intel processor choose Intel Mac (x86_64).">点屏幕左上角的苹果菜单，选择「关于本机」。芯片是 Apple M 系列，选 Apple 芯片（arm64）。处理器是 Intel，选 Intel Mac（x86_64）。</p>
+        </details>
+        <details>
+          <summary data-en="How do I install and open SnapClip?">如何安装和首次打开？</summary>
+          <p data-en="Open the DMG and drag SnapClip into Applications. Launch it there, then look for its icon in the menu bar. If macOS shows a warning, check the source and SHA256SUMS.txt on GitHub Releases before proceeding.">打开 DMG，把 SnapClip 拖进「应用程序」，再双击启动。启动后可在菜单栏找到 SnapClip。如果遇到系统拦截，请先用 GitHub Releases 中的 SHA256SUMS.txt 核对安装包。</p>
+          <a class="more" data-doc="install" href="https://github.com/realcoderandom/SnapClip/blob/main/README.zh-CN.md#安装"><span data-en="Installation guide">查看完整安装说明</span><svg aria-hidden="true"><use href="./assets/icons.svg#external"/></svg></a>
+        </details>
+        <details>
+          <summary data-en="Which permissions does SnapClip need?">需要开启哪些系统权限？</summary>
+          <p data-en="Screen Recording is required for screenshots and GIFs. Accessibility lets SnapClip paste into other apps. Without it, you can still copy a clip and paste it yourself.">截图和录制 GIF 需要「屏幕录制」权限。允许「辅助功能」后，可以直接粘贴到其他应用。不开启这个权限，仍然可以复制记录，再手动粘贴。</p>
+        </details>
+        <details>
+          <summary data-en="How do updates work?">如何更新 SnapClip？</summary>
+          <p data-en="Choose Check for Updates in the menu bar. Starting with v0.5.0, SnapClip checks daily by default. Installation and restart always require your confirmation.">从菜单栏选择「检查更新…」。从 v0.5.0 起，SnapClip 默认每天检查一次更新，安装和重启都需要你确认。</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="viewer" aria-labelledby="viewer-title">
+    <div class="viewer-bar">
+      <h2 id="viewer-title"></h2>
+      <button type="button" class="zoom" aria-label="放大细节" data-aria-en="Zoom in" aria-pressed="false" hidden><svg aria-hidden="true"><use href="./assets/icons.svg#zoom"/></svg></button>
+      <button type="button" class="close-viewer" autofocus aria-label="关闭预览" data-aria-en="Close preview"><svg aria-hidden="true"><use href="./assets/icons.svg#close"/></svg></button>
+    </div>
+    <div class="viewer-content"></div>
+  </dialog>
+
+  <footer class="shell">
+    <a class="brand" href="#top"><img src="./assets/app-icon.svg" width="34" height="34" alt="">SnapClip</a>
+    <a href="https://github.com/realcoderandom/SnapClip">GitHub</a>
+    <a href="https://github.com/realcoderandom/SnapClip/releases" data-en="Release notes">更新日志</a>
+    <a href="https://github.com/realcoderandom/SnapClip/issues" data-en="Feedback">问题反馈</a>
+    <a href="https://github.com/realcoderandom/SnapClip/blob/main/LICENSE" data-en="MIT License">MIT 许可</a>
+  </footer>
+</body>
+</html>
