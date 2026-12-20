@@ -175,9 +175,9 @@ struct ClipboardThemeReader<Content: View>: View {
 extension View {
     /// Leave enough scroll range for the last line to clear the fading edge,
     /// including when a keyboard selection is revealed with scrollTo.
-    func clipboardBottomFade(_ height: CGFloat) -> some View {
+    func clipboardBottomFade(_ height: CGFloat, reserveSpace: Bool = true) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: height).allowsHitTesting(false)
+            if reserveSpace { Color.clear.frame(height: height).allowsHitTesting(false) }
         }
         .mask {
             VStack(spacing: 0) {

@@ -87,6 +87,23 @@ extension L10n {
 
         // MARK: - Quick Look
 
+        static let previewFullText = L10n.text("clipboard.previewFullText", "预览全文")
+        static let backToHistory = L10n.text("clipboard.backToHistory", "返回历史记录")
+        static let findInText = L10n.text("clipboard.findInText", "在正文中查找")
+        static let previousHit = L10n.text("clipboard.previousHit", "上一处")
+        static let nextHit = L10n.text("clipboard.nextHit", "下一处")
+        static let endFind = L10n.text("clipboard.endFind", "结束查找")
+        static let noHits = L10n.text("clipboard.noHits", "无结果")
+        static let readerType = L10n.text("clipboard.readerType", "字体与行距")
+        static let smallerText = L10n.text("clipboard.smallerText", "缩小字号")
+        static let largerText = L10n.text("clipboard.largerText", "放大字号")
+        static let readerSpacing = L10n.text("clipboard.readerSpacing", "行距")
+        static let tightSpacing = L10n.text("clipboard.tightSpacing", "紧凑")
+        static let looseSpacing = L10n.text("clipboard.looseSpacing", "舒展")
+        static let readerFont = L10n.text("clipboard.readerFont", "字体")
+        static let systemFont = L10n.text("clipboard.systemFont", "系统")
+        static let serifFont = L10n.text("clipboard.serifFont", "宋体")
+        static let copyFullText = L10n.text("clipboard.copyFullText", "复制全文")
         static let quickLook = L10n.text("clipboard.quickLook", "快速预览")
         static let closeQuickLook = L10n.text("clipboard.closeQuickLook", "关闭快速预览 (Esc)")
         static let imagePreview = L10n.text("clipboard.imagePreview", "图片预览")

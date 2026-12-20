@@ -7,6 +7,11 @@ import SwiftUI
 @MainActor
 @Observable
 final class ClipboardPanelState {
+    enum Preview {
+        case quickLook
+        case reader(ClipboardReaderState)
+    }
+
     enum Confirmation {
         case exclusion(ClipboardExclusionRequest)
         case clearUnpinned(Set<UUID>)
@@ -15,7 +20,12 @@ final class ClipboardPanelState {
     var presentationToken: Int = 0
     var isPresented: Bool = false
     var isDormant: Bool = true
-    var isShowingQuickLook: Bool = false
+    var preview: Preview?
+    var isShowingQuickLook: Bool { preview != nil }
+    var reader: ClipboardReaderState? {
+        guard case .reader(let reader) = preview else { return nil }
+        return reader
+    }
     var isShowingShortcutsHelp: Bool = false
     var confirmation: Confirmation?
     var recognitionMode: VisionRecognitionMode?
@@ -32,7 +42,7 @@ final class ClipboardPanelState {
         searchQuery = ""
         isCommandHeld = false
         isDormant = false
-        isShowingQuickLook = false
+        preview = nil
         isShowingShortcutsHelp = false
         confirmation = nil
         recognitionMode = nil
@@ -41,7 +51,8 @@ final class ClipboardPanelState {
     }
 
     func focusSearch(selectAll: Bool = false) {
-        guard confirmation == nil, recognitionMode == nil, let searchField, let window = searchField.window else { return }
+        guard confirmation == nil, recognitionMode == nil, preview == nil,
+              let searchField, let window = searchField.window else { return }
         let entering = searchField.currentEditor() == nil
         if entering { window.makeFirstResponder(searchField) }
         guard let editor = searchField.currentEditor() else { return }
@@ -213,7 +224,7 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
         panelState.cancelSearch()
         panelState.onKeyCommand = nil
         panelState.isCommandHeld = false
-        panelState.isShowingQuickLook = false
+        panelState.preview = nil
         panelState.isShowingShortcutsHelp = false
         panelState.confirmation = nil
         panelState.recognitionMode = nil
@@ -371,6 +382,31 @@ public final class ClipboardPanelController: NSObject, NSWindowDelegate {
             }
             guard let editor = panel.firstResponder as? NSTextView else { return false }
             return ClipboardSearchField.handleEditingKey(event, editor: editor)
+        }
+
+        if let reader = panelState.reader {
+            let modifiers = event.modifierFlags.intersection(Self.shortcutModifiers)
+            if reader.isFinding, modifiers == .command || modifiers == [.command, .shift],
+               event.charactersIgnoringModifiers?.lowercased() == "g" {
+                reader.step(by: modifiers.contains(.shift) ? -1 : 1)
+                return true
+            }
+            if let editor = reader.findField?.currentEditor() as? NSTextView {
+                if ClipboardSearchField.handleEditingKey(event, editor: editor) {
+                    reader.updateQuery(editor.string)
+                    return true
+                }
+                switch Self.mapKeyEventToCommand(event) {
+                case .escape, .focusSearch, .toggleQuickLook:
+                    break
+                case .submitPrimary, .submitPlainText:
+                    reader.step(by: modifiers.contains(.shift) ? -1 : 1)
+                    return true
+                default:
+                    // Space, editing shortcuts and IME input belong to the local find field.
+                    return false
+                }
+            }
         }
 
         let overlay = panelState.isShowingQuickLook || panelState.isShowingShortcutsHelp

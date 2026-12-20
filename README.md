@@ -17,7 +17,7 @@
   </p>
 </div>
 
-![Clipboard history, screenshot tools, and a pinned shortcut reference over a code editor](docs/assets/overview.en.webp)
+![SnapClip shows a code review prompt pinned alongside Git and Docker commands above an AI coding assistant](docs/assets/overview.en.webp)
 
 ## Install
 
@@ -45,15 +45,28 @@ If you don’t see SnapClip in settings, double-click it in Applications again a
 
 ## Features
 
-- **Clipboard history** — Browse, search, and filter text, links, and images you’ve copied. Pin favorites to the top.
+- **Clipboard history** — Search and filter copied text, links, and images. Right-click a command or AI prompt and choose **Pin to Top** to keep it handy.
 - **Screenshots** — Capture a window or region, add annotations, and blur sensitive details. OCR and QR code scanning run locally.
 - **Floating pins** — Keep text or images above other windows.
 
-![Capturing code, searching clipboard history for “make”, and pinning previously copied commands above the editor](docs/assets/workflow.en.gif)
+<details>
+<summary>Demo · Reuse a pinned code review prompt in an AI coding assistant</summary>
+
+Press `⌥⇧V` in the prompt box, select the pinned prompt, and press Space to preview it. Press Return to copy the full prompt, then `⌘V` to paste it. Add a question about the current change, such as “Could retrying this request create two orders?”
+
+![Selecting a pinned prompt in SnapClip, pasting it into the assistant, and asking about duplicate orders](docs/assets/workflow.en.gif)
+
+</details>
 
 ### Clipboard history
 
 Start typing as soon as the panel opens. Press `Tab` to switch filters and `↑` or `↓` to select an item. Click an item or press Space to expand it in place. Press Space again to collapse it. Drag to select part of a short entry. Image dimensions appear beside the title. Hover over the thumbnail to see its format and file size, or click it for a larger view.
+
+Long entries expand to a four-line summary. Select or hover over the row and click **Preview Full Text**, or press `⌘Y` to read in the same panel. Use **AA** to adjust type size and spacing. Press `⌘F` to find text and `⌘G` or `⇧⌘G` to move between matches. Press `⌘C` to copy the selection or the entire entry if nothing is selected. Esc closes Find first, then returns to the list.
+
+To check for duplicate orders, search history for `is_test`, open the old SQL query with `⌘Y`, and copy just the `WHERE` clause into the new query.
+
+![Selecting five lines of SQL in SnapClip and reusing them to find two orders with the same request ID](docs/assets/clipboard.en.gif)
 
 By default, Return copies the item and closes the panel. `⌘Return` pastes it into the previous app. Choose **… → Default Action** at the top right to swap these actions. Both shortcuts copy if Accessibility permission or a paste target is missing.
 
@@ -65,25 +78,30 @@ Choose **… → Clear Unpinned Items…** at the top right and confirm to clear
 
 Choose **… → Keyboard Shortcuts** at the top right or press `⌘/` to see common shortcuts.
 
-![Searching for “Capture” finds both an image and a text entry](docs/assets/clipboard.en.webp)
-
 ### Screenshots
 
 Press the screenshot shortcut (default `⌃1`) while clipboard history, recognition results, or a menu is open. Hold `⌥` and click to select the whole panel or menu. Drag to include a menu and its submenu together. To capture what's behind the history panel, choose **More Options → Capture Selection** in the panel.
 
-![Selecting code and pointing to a line with an arrow](docs/assets/capture.en.gif)
+<details>
+<summary>Demo · Capture an API response table and pin it beside your code</summary>
+
+![Selecting the order API response table, pressing P to pin it, and switching back to the editor to copy request_id](docs/assets/capture.en.gif)
+
+</details>
 
 **Record a GIF** — Select an area and press `G` (or choose **More → Record GIF**) to record up to 30 seconds with the pointer, then preview, retake, or save.
 
 ### Floating pins
 
-Hover over a pinned image. When the pointer becomes a text cursor, drag to select text and press `⌘C` to copy it. With no selection, `⌘C` copies the whole image. Drag a blank area or hold Space while dragging to move the pin.
+In the API docs, press `⌃1`, drag around the response table, then press `P` to pin it. Switch back to your editor and hover over the pinned image until the pointer becomes a text cursor. Drag to select `request_id` and press `⌘C` to copy just the field name.
+
+![The request_id field is selected in a screenshot of the orders API pinned beside the TypeScript editor](docs/assets/pin.webp)
+
+With no selection, `⌘C` copies the whole image. Drag a blank area or hold Space while dragging to move the pin.
 
 For monospaced code, SnapClip estimates indentation, spaces and blank lines from the image. Select a whole line to include its indentation, or just a variable name to copy it without extra spaces. If line numbers or comments appear out of order, right-click and choose **Recognize Text** to review and edit the layout before copying.
 
 For images over four megapixels, right-click and choose **Select Text in Image**. You can turn off **Live Text in pinned images** in **Settings → General** and still use **Recognize Text** and **Scan QR Codes**.
-
-![Moving a pin, zooming in, and lowering its opacity](docs/assets/pin.en.gif)
 
 ### Text recognition and QR scanning
 
@@ -138,7 +156,7 @@ Customize these global shortcuts in **Settings → Shortcuts**.
 | `⇧Return` | Paste or copy as plain text (uses OCR text for images) |
 | `⌘1` – `⌘9` | Run default action on numbered item |
 | `Space` / `⇧Space` | Toggle inline details / Insert a space in search |
-| `⌘Y` | Open or close Quick Look |
+| `⌘Y` | Toggle Quick Look or the full-text reader for long entries |
 | `⌘P` | Pin the selected item to the screen |
 | `⌘A` / `⌘C` | Select all or copy within a short entry. Copy uses the full entry when no text is selected. |
 | `⌘⌫` / `⌘Z` | Delete item / Undo deletion. While editing a search, these keys act on the text first. |

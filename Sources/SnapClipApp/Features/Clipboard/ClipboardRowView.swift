@@ -60,6 +60,7 @@ struct ClipboardRowModel: Identifiable, Equatable {
     let timeWidth: CGFloat
     let inlineText: ClipboardInlineText?
     let requiredWidth: CGFloat
+    let summary: ClipboardTextSummary?
 
     let lookup: MatchLookup?
 
@@ -78,6 +79,15 @@ struct ClipboardRowModel: Identifiable, Equatable {
     func inlineText(in rowWidth: CGFloat) -> ClipboardInlineText? {
         let reserved = ClipboardRowLayout.reserved(timeWidth: timeWidth, matchingSource: !sourceMatchRanges.isEmpty)
         return rowWidth - reserved >= requiredWidth ? inlineText : nil
+    }
+
+    @MainActor
+    func needsReader(in rowWidth: CGFloat) -> Bool {
+        guard let summary else { return false }
+        // Compare to the original detail column, before reserving space for the new action.
+        let width = rowWidth - ClipboardRowLayout.reserved(timeWidth: timeWidth, matchingSource: false)
+        guard requiredWidth > width else { return false }
+        return summary.overflows(width: width)
     }
 }
 
@@ -187,6 +197,7 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
     let detail: ClipboardDetailPane?
     let inlineText: ClipboardInlineText?
     let selectedRange: NSRange?
+    let needsReader: Bool
     let theme: ClipboardGlassTheme
     let loadMatch: (String) async -> ClipboardSearchSnippet?
     let onSelect: () -> Void
@@ -208,7 +219,7 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
         lhs.row == rhs.row && lhs.returnAction == rhs.returnAction &&
         lhs.detail?.item == rhs.detail?.item && lhs.detail?.query == rhs.detail?.query &&
         lhs.inlineText == rhs.inlineText && lhs.selectedRange == rhs.selectedRange &&
-        lhs.isSelected == rhs.isSelected && lhs.theme == rhs.theme
+        lhs.needsReader == rhs.needsReader && lhs.isSelected == rhs.isSelected && lhs.theme == rhs.theme
     }
 
     var body: some View {
@@ -217,27 +228,35 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
         let match = loaded?.key == lookup ? loaded?.snippet : nil
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         let headerHeight = detail == nil ? ClipboardRowLayout.height : ClipboardRowLayout.icon
-        HStack(alignment: .top, spacing: ClipboardRowLayout.gap) {
-            leadingVisual
-                .frame(width: ClipboardRowLayout.icon, height: headerHeight)
-                .contentShape(Rectangle())
-                .help(row.source.isEmpty ? row.kind.displayName : row.source)
-                .onTapGesture(perform: onSelect)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: ClipboardRowLayout.gap) {
+                leadingVisual
+                    .frame(width: ClipboardRowLayout.icon, height: headerHeight)
+                    .contentShape(Rectangle())
+                    .help(row.source.isEmpty ? row.kind.displayName : row.source)
+                    .onTapGesture(perform: onSelect)
 
-            VStack(alignment: .leading, spacing: 0) {
-                if let detail, row.kind != .image {
-                    expandedText(detail, match: match)
-                } else {
-                    title(match: match, height: headerHeight)
-                    if let detail {
-                        imageDetail(detail, match: match)
+                VStack(alignment: .leading, spacing: 0) {
+                    if needsReader, detail != nil {
+                        summaryHeader.frame(height: headerHeight)
+                    } else if let detail, row.kind != .image {
+                        expandedText(detail, match: match)
+                    } else {
+                        title(match: match, height: headerHeight)
+                        if let detail {
+                            imageDetail(detail, match: match)
+                        }
                     }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-            trailingAccessory
-                .frame(height: headerHeight)
+                trailingAccessory
+                    .frame(height: headerHeight)
+            }
+            if needsReader, let detail {
+                detail.textSummary(match: match)
+                    .padding(.leading, ClipboardRowLayout.icon + ClipboardRowLayout.gap)
+            }
         }
         .padding(.vertical, detail == nil ? 0 : 10)
         .padding(.horizontal, ClipboardRowLayout.inset)
@@ -291,6 +310,7 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
             if !row.sourceMatchRanges.isEmpty, detail == nil || row.kind == .image {
                 sourceLabel.frame(width: ClipboardRowLayout.sourceMatch, alignment: .trailing)
             }
+            if isSelected, needsReader { summaryCount }
         }
         .frame(height: height)
         .contentShape(Rectangle())
@@ -305,6 +325,32 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
         )
         .lineLimit(1)
         .help(row.source)
+    }
+
+    private var summaryHeader: some View {
+        HStack(spacing: 12) {
+            if row.source.isEmpty {
+                Text(row.kind.displayName)
+                    .font(ClipboardType.callout())
+                    .foregroundStyle(theme.secondaryText)
+            } else {
+                sourceLabel
+            }
+            summaryCount
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+    }
+
+    @ViewBuilder
+    private var summaryCount: some View {
+        if let count = row.summary?.characterCount {
+            Text(L10n.Clipboard.characterCount(count))
+                .font(.system(size: 11.5).monospacedDigit())
+                .foregroundStyle(theme.secondaryText)
+                .fixedSize()
+        }
     }
 
     @ViewBuilder
@@ -434,6 +480,21 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
 
     private var trailingAccessory: some View {
         HStack(spacing: ClipboardRowLayout.slotGap) {
+            if needsReader {
+                let visible = isSelected || isHovered
+                Button(action: onOpenQuickLook) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "eye")
+                        Text(L10n.Clipboard.previewFullText)
+                    }
+                    .foregroundStyle(theme.increasedContrast ? Color.primary : Color.accentColor)
+                }
+                .buttonStyle(ClipboardDetailButtonStyle(theme: theme))
+                .help(L10n.Clipboard.previewFullText + "  ⌘Y")
+                .opacity(visible ? 1 : 0)
+                .allowsHitTesting(visible)
+                .accessibilityHidden(!visible)
+            }
             if selectedRange != nil {
                 // The same space as the time label. Never resize an active text selection.
                 HStack(spacing: 4) {

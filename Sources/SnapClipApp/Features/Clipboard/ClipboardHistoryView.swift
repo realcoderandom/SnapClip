@@ -18,6 +18,7 @@ struct ClipboardHistoryView: View {
     @State private var selectedItemID: UUID?
     @State private var rowWidth = Self.defaultPanelSize.width - 2 * ClipboardRowLayout.listInset
     @State private var detailRequested = false
+    @State private var readerPositions: [UUID: ClipboardReadingPosition] = [:]
     @State private var textSelection: ClipboardInlineText.Selection?
     @State private var history = ClipboardHistoryIndex()
     @State private var summaryPages = ClipboardSummaryPages()
@@ -63,8 +64,11 @@ struct ClipboardHistoryView: View {
                 .allowsHitTesting(!hasStaleResults || searchFailed)
         }
         .disabled(panelState.isShowingQuickLook || panelState.confirmation != nil)
-        .allowsHitTesting(panelState.recognitionMode == nil && !panelState.isShowingShortcutsHelp)
-        .accessibilityHidden(panelState.confirmation != nil || panelState.recognitionMode != nil || panelState.isShowingShortcutsHelp)
+        // Keep the list mounted, including its scroll position and the expanded row.
+        .opacity(panelState.reader == nil ? 1 : 0)
+        .allowsHitTesting(panelState.reader == nil && panelState.recognitionMode == nil && !panelState.isShowingShortcutsHelp)
+        .accessibilityHidden(panelState.isShowingQuickLook || panelState.confirmation != nil ||
+                             panelState.recognitionMode != nil || panelState.isShowingShortcutsHelp)
         .frame(
             minWidth: ClipboardPanelController.minPanelSize.width,
             minHeight: ClipboardPanelController.minPanelSize.height
@@ -96,6 +100,13 @@ struct ClipboardHistoryView: View {
                     }
                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.modalBorder, lineWidth: 0.75))
                 }
+            } else if let reader = panelState.reader {
+                ClipboardTextReader(
+                    state: reader, coordinator: coordinator, theme: theme,
+                    relativeTime: Self.formatRelativeTime(reader.item.updatedAt, relativeTo: referenceDate),
+                    feedback: inlineToastMessage, onBack: closeReader, onCopy: { transferReaderText(reader, .copyInlineText) }
+                )
+                .id(reader.item.id)
             } else if panelState.isShowingQuickLook, let item = activeItem {
                 ClipboardQuickLookOverlay(
                     item: item,
@@ -105,7 +116,7 @@ struct ClipboardHistoryView: View {
                     coordinator: coordinator,
                     theme: theme,
                     onClose: {
-                        panelState.isShowingQuickLook = false
+                        panelState.preview = nil
                     }
                 )
                 .transition(.opacity)
@@ -154,7 +165,10 @@ struct ClipboardHistoryView: View {
             refreshFilteredItems(resetSelection: true)
             panelState.focusSearch()
         }
-        .onChange(of: activeID) { panelState.recognitionMode = nil }
+        .onChange(of: activeID) { _, id in
+            panelState.recognitionMode = nil
+            if let reader = panelState.reader, reader.item.id != id { closeReader() }
+        }
         .onChange(of: selectedItemID) { _, id in
             if textSelection?.source.id != id { textSelection = nil }
         }
@@ -179,6 +193,7 @@ struct ClipboardHistoryView: View {
         .onChange(of: panelState.isPresented) { _, presented in
             if !presented {
                 searchCommands.cancel()
+                readerPositions.removeAll()
                 resetInteraction()
                 summaryPages.removeAll()
                 clearInlineToast()
@@ -379,6 +394,7 @@ struct ClipboardHistoryView: View {
         let row = rowModel(for: item, trait: traits.value)
         let selected = row.id == activeID
         let inline = row.inlineText(in: rowWidth)
+        let needsReader = row.needsReader(in: rowWidth)
         let expanded = selected && detailRequested
         let detail = expanded ? ClipboardDetailPane(
             item: item, trait: traits.value, query: history.query,
@@ -392,7 +408,7 @@ struct ClipboardHistoryView: View {
             row: row, isSelected: selected, returnAction: coordinator.effectiveClipboardReturnAction,
             detail: detail, inlineText: inline,
             selectedRange: selected ? selection(for: item)?.range : nil,
-            theme: theme,
+            needsReader: needsReader, theme: theme,
             loadMatch: { query in
                 let image = item.kind == .image
                 let match = await coordinator.store.loadMatchSnippet(
@@ -414,8 +430,8 @@ struct ClipboardHistoryView: View {
             },
             onPin: { coordinator.store.enqueueTogglePin(id: item.id) },
             onDelete: { deleteItem(item) },
-            onOpenQuickLook: openQuickLook,
-            menuContent: { rowContextMenu(for: item, trait: traits.value) }
+            onOpenQuickLook: { openQuickLook(for: item) },
+            menuContent: { rowContextMenu(for: item, trait: traits.value, needsReader: needsReader) }
         )
         .equatable()
         .accessibilityActions {
@@ -484,7 +500,7 @@ struct ClipboardHistoryView: View {
     }
 
     @ViewBuilder
-    private func rowContextMenu(for item: ClipboardItem, trait: ClipboardTextTrait) -> some View {
+    private func rowContextMenu(for item: ClipboardItem, trait: ClipboardTextTrait, needsReader: Bool) -> some View {
         transferActions(for: item)
         Button {
             copyInPanel(item)
@@ -511,10 +527,9 @@ struct ClipboardHistoryView: View {
         }
 
         Button {
-            selectRow(item.id)
-            openQuickLook()
+            openQuickLook(for: item)
         } label: {
-            Label(L10n.Clipboard.quickLook, systemImage: "eye")
+            Label(needsReader ? L10n.Clipboard.previewFullText : L10n.Clipboard.quickLook, systemImage: "eye")
         }
 
         Button {
@@ -826,10 +841,35 @@ struct ClipboardHistoryView: View {
             return true
         }
 
+        if let reader = panelState.reader {
+            guard currentActiveItem?.id == reader.item.id else { closeReader(); return true }
+            switch command {
+            case .escape where reader.isFormatting:
+                reader.isFormatting = false
+            case .escape where reader.isFinding:
+                reader.endFind()
+            case .escape, .toggleDetail, .toggleQuickLook:
+                closeReader()
+            case .focusSearch:
+                reader.beginFind()
+            case .selectInlineText:
+                reader.editor?.selectAll(nil)
+            case .copyInlineText, .submitPrimary, .submitAlternate, .submitPlainText:
+                transferReaderText(reader, command)
+            case .moveUp: reader.editor?.scrollLineUp(nil)
+            case .moveDown: reader.editor?.scrollLineDown(nil)
+            case .jumpTop: reader.editor?.scrollToBeginningOfDocument(nil)
+            case .jumpBottom: reader.editor?.scrollToEndOfDocument(nil)
+            case .pinToScreen: pinToScreen(reader.item)
+            default: break
+            }
+            return true
+        }
+
         if panelState.isShowingQuickLook {
             switch command {
             case .escape, .toggleDetail, .toggleQuickLook:
-                panelState.isShowingQuickLook = false
+                panelState.preview = nil
                 return true
             case .selectInlineText, .copyInlineText:
                 return false
@@ -890,7 +930,7 @@ struct ClipboardHistoryView: View {
             guard let item = currentActiveItem else { return true }
             activateRow(item)
         case .toggleQuickLook:
-            openQuickLook()
+            if let item = currentActiveItem { openQuickLook(for: item) }
         case .pinToScreen:
             if let item = currentActiveItem { pinToScreen(item) }
         case .selectInlineText:
@@ -943,17 +983,19 @@ struct ClipboardHistoryView: View {
         }
     }
 
-    private func copyInPanel(_ item: ClipboardItem) {
+    private func copyInPanel(_ item: ClipboardItem, readerSelection: ClipboardInlineText.Selection? = nil) {
         guard !hasStaleResults else { return }
         let presentation = panelState.presentationToken
-        coordinator.copyInPanel(item, selection: selection(for: item)) { success in
+        coordinator.copyInPanel(item, selection: readerSelection ?? selection(for: item)) { success in
             guard panelState.isPresented, panelState.presentationToken == presentation else { return }
             showInlineToast(success ? L10n.Common.copied : L10n.Feedback.transferFailed)
         }
     }
 
-    private func submit(_ command: ClipboardPanelCommand, item: ClipboardItem) {
-        let selection = selection(for: item)
+    private func submit(
+        _ command: ClipboardPanelCommand, item: ClipboardItem, readerSelection: ClipboardInlineText.Selection? = nil
+    ) {
+        let selection = readerSelection ?? selection(for: item)
         if command == .submitPlainText {
             guard item.canSubmitText else { return }
             coordinator.performClipboardPlainTextAction(item, selection: selection)
@@ -962,19 +1004,62 @@ struct ClipboardHistoryView: View {
         }
     }
 
-    private func openQuickLook() {
-        guard !hasStaleResults, currentActiveItem != nil else { return }
-        panelState.focusList()
+    private func openQuickLook(for item: ClipboardItem) {
+        guard panelState.isPresented, !hasStaleResults, let item = displayedItem(id: item.id) else { return }
+        let trait = rowCache.traits(for: item).value
+        let longText = rowModel(for: item, trait: trait).needsReader(in: rowWidth)
+        let restoreSearch = panelState.isSearchFocused
+        if selectedItemID != item.id { detailRequested = false }
+        selectRow(item.id)
+        panelState.clickedRowID = nil
         textSelection = nil
         panelState.isShowingShortcutsHelp = false
-        panelState.isShowingQuickLook = true
+        if longText {
+            clearInlineToast()
+            panelState.preview = .reader(ClipboardReaderState(
+                item: item, isCode: trait == .code, query: history.query,
+                startLocation: history.query.isEmpty ? readerPositions[item.id] : nil,
+                restoreSearch: restoreSearch
+            ))
+        } else {
+            panelState.preview = .quickLook
+        }
+    }
+
+    private func closeReader() {
+        guard let reader = panelState.reader else { return }
+        if let editor = reader.editor { readerPositions[reader.item.id] = editor.readingPosition }
+        panelState.preview = nil
+        if reader.restoreSearch {
+            Task { @MainActor in
+                guard panelState.isPresented, panelState.preview == nil else { return }
+                panelState.focusSearch()
+            }
+        }
+    }
+
+    private func transferReaderText(_ reader: ClipboardReaderState, _ command: ClipboardPanelCommand) {
+        guard panelState.reader === reader, currentActiveItem?.id == reader.item.id else { return }
+        var selection: ClipboardInlineText.Selection?
+        if let range = reader.editor?.selectedRange(), range.length > 0 {
+            guard let selected = ClipboardInlineText(completeItem: reader.item)?.selection(range) else {
+                showInlineToast(L10n.Feedback.transferFailed)
+                return
+            }
+            selection = selected
+        }
+        if command == .copyInlineText {
+            copyInPanel(reader.item, readerSelection: selection)
+        } else {
+            submit(command, item: reader.item, readerSelection: selection)
+        }
     }
 
     private func showShortcuts() {
         searchCommands.cancel()
         panelState.focusList()
         textSelection = nil
-        panelState.isShowingQuickLook = false
+        panelState.preview = nil
         panelState.isShowingShortcutsHelp = true
     }
 
@@ -1181,7 +1266,7 @@ struct ClipboardHistoryView: View {
             keyboardScrollTick &+= 1
         }
         history = index
-        if index.ids.isEmpty { panelState.isShowingQuickLook = false }
+        if index.ids.isEmpty { panelState.preview = nil }
     }
 
     private func rowModel(
@@ -1222,6 +1307,7 @@ struct ClipboardHistoryView: View {
                 timeWidth: ClipboardRowLayout.timeWidth(for: relativeTime),
                 inlineText: inline,
                 requiredWidth: ClipboardRowLayout.requiredWidth(inline, trait: trait),
+                summary: ClipboardTextSummary(item: item, trait: trait),
                 lookup: needsMatch ? .init(id: item.id, query: query, revision: coordinator.store.revision) : nil,
                 image: coordinator.store.imageURL(for: item).map {
                     ClipboardRowImage(url: $0, width: item.imageWidth, height: item.imageHeight)

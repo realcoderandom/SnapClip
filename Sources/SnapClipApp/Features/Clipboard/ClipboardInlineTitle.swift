@@ -36,13 +36,65 @@ enum ClipboardRowLayout {
     }
 }
 
+/// Measure only the resident prefix. The row cache owns this result, so a
+/// selection or hover change doesn't trigger another TextKit layout.
+final class ClipboardTextSummary: Equatable, Sendable {
+    static let lineLimit = 4
+    let characterCount: Int?
+    private let text: String
+    private let truncated: Bool
+    private let trait: ClipboardTextTrait
+    @MainActor private var measurement: (width: CGFloat, overflows: Bool)?
+
+    init?(item: ClipboardItem, trait: ClipboardTextTrait) {
+        guard item.kind == .text, trait == .plain || trait == .code,
+              let text = item.textContent, !text.isEmpty else { return nil }
+        self.text = text
+        self.trait = trait
+        truncated = item.isTextContentTruncated
+        characterCount = item.fullTextCharacterCount ?? (item.isTextContentTruncated ? nil : text.count)
+    }
+
+    static func == (lhs: ClipboardTextSummary, rhs: ClipboardTextSummary) -> Bool {
+        lhs === rhs || (lhs.trait == rhs.trait && lhs.truncated == rhs.truncated &&
+            lhs.characterCount == rhs.characterCount && lhs.text == rhs.text)
+    }
+
+    @MainActor
+    func overflows(width: CGFloat) -> Bool {
+        guard width > 0 else { return false }
+        if truncated { return true }
+        if let measurement, measurement.width == width { return measurement.overflows }
+        let string = NSAttributedString(string: text, attributes: [.font: ClipboardRowLayout.font(for: trait)])
+        let overflows = Self.measure(string, width: width).end < string.length
+        measurement = (width, overflows)
+        return overflows
+    }
+
+    @MainActor
+    static func measure(_ string: NSAttributedString, width: CGFloat) -> (end: Int, height: CGFloat) {
+        let storage = NSTextStorage(attributedString: string)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = lineLimit
+        container.lineBreakMode = .byWordWrapping
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let range = layout.characterRange(forGlyphRange: layout.glyphRange(for: container), actualGlyphRange: nil)
+        return (NSMaxRange(range), ceil(layout.usedRect(for: container).height))
+    }
+}
+
 /// Share native tracking between the active one-line title and the expanded
 /// body. Only whole, untruncated one-line titles transfer a range on Return.
 struct ClipboardRowText: NSViewRepresentable {
+    enum Mode { case title, summary, detail }
+
     let text: String
     let trait: ClipboardTextTrait
     let highlights: [NSRange]
-    var multiline = false
+    var mode: Mode = .title
     var selection: NSRange?
     var onSelection: ((NSRange) -> Void)?
     let onClick: () -> Void
@@ -85,8 +137,16 @@ struct ClipboardRowText: NSViewRepresentable {
         ]
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.maximumNumberOfLines = multiline ? 0 : 1
-        view.textContainer?.lineBreakMode = multiline ? .byWordWrapping : .byClipping
+        switch mode {
+        case .title:
+            view.textContainer?.maximumNumberOfLines = 1
+            view.textContainer?.lineBreakMode = .byClipping
+        case .summary:
+            view.textContainer?.maximumNumberOfLines = ClipboardTextSummary.lineLimit
+            view.textContainer?.lineBreakMode = .byTruncatingTail
+        case .detail:
+            view.textContainer?.lineBreakMode = .byWordWrapping
+        }
         view.textContainer?.widthTracksTextView = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.delegate = context.coordinator
@@ -96,9 +156,14 @@ struct ClipboardRowText: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: RowTextView, context: Context) -> CGSize? {
         guard let font = nsView.font, let layout = nsView.layoutManager else { return nil }
         let lineHeight = ceil(layout.defaultLineHeight(for: font))
-        if !multiline {
+        if mode == .title {
             guard let width = proposal.width else { return nil }
             return CGSize(width: width, height: lineHeight)
+        }
+        if mode == .summary {
+            guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+            let size = ClipboardTextSummary.measure(nsView.attributedString(), width: width)
+            return CGSize(width: width, height: max(lineHeight, size.height + 1))
         }
         // Code scrolls horizontally. Other text wraps at the available column width.
         let width = trait == .code ? CGFloat.greatestFiniteMagnitude : max(1, proposal.width ?? 440)
@@ -117,7 +182,7 @@ struct ClipboardRowText: NSViewRepresentable {
         let label = NSMutableAttributedString(string: text, attributes: [
             .font: ClipboardRowLayout.font(for: trait), .foregroundColor: NSColor.labelColor
         ])
-        if multiline {
+        if mode != .title {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 3
             label.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: label.length))
@@ -130,7 +195,7 @@ struct ClipboardRowText: NSViewRepresentable {
         if view.attributedString() != label {
             view.textStorage?.setAttributedString(label)
         }
-        guard !multiline else { return }
+        guard mode == .title else { return }
         if let selection {
             guard view.selectedRange() != selection else { return }
             view.setSelectedRange(selection)

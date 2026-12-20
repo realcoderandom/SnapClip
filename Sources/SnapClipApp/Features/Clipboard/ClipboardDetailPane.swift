@@ -113,6 +113,22 @@ struct ClipboardDetailPane: View {
         }
     }
 
+    /// The expanded long-text row shares the history scroll view. Text outside
+    /// the resident prefix is read only by search and the full reader.
+    func textSummary(match: ClipboardSearchSnippet?) -> some View {
+        let text = item.textContent ?? ""
+        let hit = match ?? ClipboardSearchHighlighter.snippet(
+            in: text, query: query, maxLength: 1_000, leadingContext: 2, preserveFormatting: true
+        )
+        return ClipboardRowText(
+            text: hit?.text ?? text, trait: trait, highlights: hit?.matchRanges ?? [],
+            mode: .summary, onClick: onTapText
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { _ in onResize() }
+    }
+
     private var scrollableDetails: some View {
         VStack(alignment: .leading, spacing: 4) {
             ScrollViewReader { proxy in
@@ -316,7 +332,7 @@ struct DetailText: View {
         let matches = ClipboardSearchHighlighter.matchRanges(of: query, in: text)
         ZStack(alignment: .topLeading) {
             if let onClick {
-                ClipboardRowText(text: text, trait: trait, highlights: matches, multiline: true, onClick: onClick)
+                ClipboardRowText(text: text, trait: trait, highlights: matches, mode: .detail, onClick: onClick)
             } else {
                 highlightedText(matches)
                     .textSelection(.enabled)
