@@ -11,6 +11,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2874CA" alt="MIT 许可证" /></a>
   </p>
   <p>
+    <a href="https://realcoderandom.github.io/SnapClip/"><strong>官网</strong></a> ·
     <a href="https://github.com/realcoderandom/SnapClip/releases/latest"><strong>下载 SnapClip</strong></a> ·
     <a href="#安装">安装</a> · <a href="#功能">功能</a> · <a href="#快捷键">快捷键</a> ·
     <a href="#从源码构建">从源码构建</a>

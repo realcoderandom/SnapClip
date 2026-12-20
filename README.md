@@ -11,6 +11,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2874CA" alt="MIT License" /></a>
   </p>
   <p>
+    <a href="https://realcoderandom.github.io/SnapClip/?lang=en"><strong>Website</strong></a> ·
     <a href="https://github.com/realcoderandom/SnapClip/releases/latest"><strong>Download SnapClip</strong></a> ·
     <a href="#install">Install</a> · <a href="#features">Features</a> · <a href="#shortcuts">Shortcuts</a> ·
     <a href="#build-from-source">Build from source</a>
