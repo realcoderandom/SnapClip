@@ -25,7 +25,7 @@ extension L10n {
     }
 
     enum Capture {
-        static let select = L10n.text("capture.select", "选择 (V)")
+        static let select = L10n.text("capture.select", "选择与移动 (V)")
         static let ellipse = L10n.text("capture.ellipse", "椭圆 (5)")
         static let line = L10n.text("capture.line", "直线 (6)")
         static let text = L10n.text("capture.text", "文字 (T)")

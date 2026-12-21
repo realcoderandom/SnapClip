@@ -67,7 +67,7 @@ struct CaptureToolbar: View {
                     .onEnded { _ in gripStart = nil })
                 .onTapGesture(count: 2, perform: onResetPosition)
             HStack(spacing: 2) {
-                icon("cursorarrow", Labels.select, selected: state.activeTool == nil && editor.input == nil) {
+                icon("hand.point.up.left", Labels.select, selected: state.activeTool == nil && editor.input == nil) {
                     state.selectTool()
                     refreshCursor()
                 }

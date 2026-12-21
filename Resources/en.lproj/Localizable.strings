@@ -101,7 +101,7 @@
 "capture.ring" = "Ring";
 "capture.round" = "Rounded Corners";
 "capture.savePNG" = "Save (S)";
-"capture.select" = "Select (V)";
+"capture.select" = "Select and Move (V)";
 "capture.selectAll" = "Select All (⌘A)";
 "capture.size" = "Size";
 "capture.smaller" = "Decrease";

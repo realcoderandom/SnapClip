@@ -101,7 +101,7 @@
 "capture.ring" = "空心圆";
 "capture.round" = "圆角";
 "capture.savePNG" = "保存 (S)";
-"capture.select" = "选择 (V)";
+"capture.select" = "选择与移动 (V)";
 "capture.selectAll" = "全选标注 (⌘A)";
 "capture.size" = "大小";
 "capture.smaller" = "减小";
