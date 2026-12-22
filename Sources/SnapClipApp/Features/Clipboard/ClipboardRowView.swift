@@ -69,7 +69,6 @@ struct ClipboardRowModel: Identifiable, Equatable {
         let revision: Int
     }
     let image: ClipboardRowImage?
-    let sourceAppBundleID: String?
     let trait: ClipboardTextTrait
     /// 1...9 when visible in the top nine slots, otherwise `nil`.
     let quickSlotIndex: Int?
@@ -192,6 +191,7 @@ final class ClipboardRowCache {
 struct ClipboardRowView<MenuContent: View>: View, Equatable {
     let row: ClipboardRowModel
     let isSelected: Bool
+    let showsImageDimensions: Bool
     let returnAction: ClipboardReturnAction
     let detail: ClipboardDetailPane?
     let inlineText: ClipboardInlineText?
@@ -216,6 +216,7 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
 
     nonisolated static func == (lhs: ClipboardRowView, rhs: ClipboardRowView) -> Bool {
         lhs.row == rhs.row && lhs.returnAction == rhs.returnAction &&
+        lhs.showsImageDimensions == rhs.showsImageDimensions &&
         lhs.detail?.item == rhs.detail?.item && lhs.detail?.query == rhs.detail?.query &&
         lhs.inlineText == rhs.inlineText && lhs.selectedRange == rhs.selectedRange &&
         lhs.needsReader == rhs.needsReader && lhs.isSelected == rhs.isSelected && lhs.theme == rhs.theme
@@ -229,11 +230,12 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
         let headerHeight = detail == nil ? ClipboardRowLayout.height : ClipboardRowLayout.icon
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .top, spacing: ClipboardRowLayout.gap) {
-                leadingVisual
-                    .frame(width: ClipboardRowLayout.icon, height: headerHeight)
-                    .contentShape(Rectangle())
-                    .help(row.source.isEmpty ? row.kind.displayName : row.source)
-                    .onTapGesture(perform: onSelect)
+                if case .color(let colorValue) = row.trait {
+                    colorSwatchTile(colorValue)
+                        .frame(height: headerHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onSelect)
+                }
 
                 VStack(alignment: .leading, spacing: 0) {
                     if needsReader, detail != nil {
@@ -254,7 +256,6 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
             }
             if needsReader, let detail {
                 detail.textSummary(match: match)
-                    .padding(.leading, ClipboardRowLayout.icon + ClipboardRowLayout.gap)
             }
         }
         .padding(.vertical, detail == nil ? 0 : 10)
@@ -309,8 +310,10 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
             }
             rowTitle(match: match)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if !row.sourceMatchRanges.isEmpty, detail == nil || row.kind == .image {
+            if detail == nil, !row.sourceMatchRanges.isEmpty {
                 sourceLabel.frame(width: ClipboardRowLayout.sourceMatch, alignment: .trailing)
+            } else if detail != nil, row.kind == .image, !row.source.isEmpty {
+                sourceLabel
             }
             if isSelected, needsReader { summaryCount }
         }
@@ -399,17 +402,18 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
 
     @ViewBuilder
     private func rowTitle(match: ClipboardSearchSnippet?) -> some View {
-        // A search hit replaces the compact caption, never the thumbnail.
-        if row.kind == .image, detail != nil || (row.titleMatchRanges.isEmpty && match == nil) {
+        if row.kind == .image {
             let dimensions = row.image?.dimensions
             let fallback = detail != nil || dimensions == nil ? row.kind.displayName : nil
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                if let name = row.image?.displayName ?? fallback {
+                if detail == nil, match != nil || !row.titleMatchRanges.isEmpty {
+                    titleText(match: match)
+                } else if let name = row.image?.displayName ?? fallback {
                     Text(verbatim: name)
                         .font(.system(size: 13.5, weight: detail == nil ? .regular : .medium))
                         .truncationMode(.middle)
                 }
-                if let dimensions {
+                if showsImageDimensions, let dimensions {
                     Text(verbatim: dimensions)
                         .font(ClipboardType.callout())
                         .monospacedDigit()
@@ -424,28 +428,17 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
                 selection: selectedRange, onSelection: onSelection, onClick: onSelect
             )
         } else {
-            highlightedText(
-                match?.text ?? row.title, ranges: match?.matchRanges ?? row.titleMatchRanges,
-                font: Font(ClipboardRowLayout.font(for: row.trait)), baseColor: .primary
-            )
-            .lineLimit(1)
-            .truncationMode(.tail)
+            titleText(match: match)
         }
     }
 
-    // MARK: - Leading Visual
-
-    @ViewBuilder
-    private var leadingVisual: some View {
-        if case .color(let colorValue) = row.trait {
-            colorSwatchTile(colorValue)
-        } else if let bundleID = row.sourceAppBundleID, !bundleID.isEmpty {
-            ClipboardRowAppIcon(bundleID: bundleID, fallbackSymbolName: fallbackSymbolName, theme: theme)
-        } else {
-            Image(systemName: fallbackSymbolName)
-                .font(.system(size: 15))
-                .foregroundStyle(theme.secondaryText)
-        }
+    private func titleText(match: ClipboardSearchSnippet?) -> some View {
+        highlightedText(
+            match?.text ?? row.title, ranges: match?.matchRanges ?? row.titleMatchRanges,
+            font: Font(ClipboardRowLayout.font(for: row.trait)), baseColor: .primary
+        )
+        .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     private func colorSwatchTile(_ colorValue: ClipboardColorValue) -> some View {
@@ -460,17 +453,6 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(theme.imageFrameBorder, lineWidth: 0.75)
         )
-    }
-
-    private var fallbackSymbolName: String {
-        switch row.trait {
-        case .code: return "chevron.left.forwardslash.chevron.right"
-        case .email: return "envelope"
-        case .phone: return "phone"
-        case .filePath: return "folder"
-        case .color: return "paintpalette"
-        case .plain: return row.kind.systemImage
-        }
     }
 
     // MARK: - Trailing Accessory
@@ -519,6 +501,7 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
                     .frame(width: row.timeWidth, alignment: .trailing)
                     .lineLimit(1)
                     .contentShape(Rectangle())
+                    .help(row.source.isEmpty ? row.kind.displayName : row.source)
                     .onTapGesture(perform: onSelect)
             }
             if let slot = row.quickSlotIndex {
@@ -644,7 +627,7 @@ private struct ClipboardRowThumbnail: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(theme.imageFrameBorder, lineWidth: 0.5))
         // Keep the border on the image and the caption aligned, even while loading.
-        .frame(width: size.width, height: size.height)
+        .frame(width: size.width, height: size.height, alignment: .leading)
         .accessibilityHidden(true)
     }
 }

@@ -405,7 +405,8 @@ struct ClipboardHistoryView: View {
             onResize: { if selectedItemID == item.id { keyboardScrollTick &+= 1 } }
         ) : nil
         return ClipboardRowView(
-            row: row, isSelected: selected, returnAction: coordinator.effectiveClipboardReturnAction,
+            row: row, isSelected: selected, showsImageDimensions: selected || history.kind == .image,
+            returnAction: coordinator.effectiveClipboardReturnAction,
             detail: detail, inlineText: inline,
             selectedRange: selected ? selection(for: item)?.range : nil,
             needsReader: needsReader, theme: theme,
@@ -1312,7 +1313,6 @@ struct ClipboardHistoryView: View {
                 image: coordinator.store.imageURL(for: item).map {
                     ClipboardRowImage(url: $0, width: item.imageWidth, height: item.imageHeight)
                 },
-                sourceAppBundleID: item.sourceAppBundleID,
                 trait: trait,
                 quickSlotIndex: slot,
                 accessibilitySummary: makeAccessibilitySummary(item: item, title: title, relativeTime: relativeTime)

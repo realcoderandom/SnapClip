@@ -20,8 +20,10 @@ enum ClipboardRowLayout {
         max(72, ceil((value as NSString).size(withAttributes: [.font: timeFont]).width) + 2)
     }
 
+    // Only text eligible for inline selection or the reader uses this measurement.
+    // Image thumbnails and color swatches occupy space only in their own rows.
     static func reserved(timeWidth: CGFloat, matchingSource: Bool) -> CGFloat {
-        2 * inset + icon + 2 * gap + timeWidth + slotGap + slotWidth + (matchingSource ? sourceMatch + gap : 0)
+        2 * inset + gap + timeWidth + slotGap + slotWidth + (matchingSource ? sourceMatch + gap : 0)
     }
 
     static func font(for trait: ClipboardTextTrait) -> NSFont {
