@@ -34,7 +34,7 @@ final class ClipboardImageCache {
 
         var pixels: Int {
             switch self {
-            case .thumbnail: 72
+            case .thumbnail: Int(ClipboardRowLayout.thumbnail.width * 2)
             case .preview: 640
             case .quickLook(let pixels): pixels
             }

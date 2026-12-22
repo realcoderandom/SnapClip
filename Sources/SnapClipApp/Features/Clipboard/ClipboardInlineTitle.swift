@@ -9,6 +9,7 @@ enum ClipboardRowLayout {
     static let gap: CGFloat = 11
     static let icon: CGFloat = 24
     static let height: CGFloat = 38
+    static let thumbnail = CGSize(width: 84, height: height - 6)
     static let sourceMatch: CGFloat = 82
     static let slotWidth: CGFloat = 26
     static let slotGap: CGFloat = 16

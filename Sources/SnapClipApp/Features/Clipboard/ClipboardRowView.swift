@@ -23,9 +23,8 @@ struct ClipboardRowImage: Equatable {
     var fileName: String { url.lastPathComponent }
 
     /// The store names captured images with UUIDs. Keep those out of the title.
-    var displayName: String {
-        UUID(uuidString: url.deletingPathExtension().lastPathComponent) == nil
-            ? fileName : ClipboardContentKind.image.displayName
+    var displayName: String? {
+        UUID(uuidString: url.deletingPathExtension().lastPathComponent) == nil ? fileName : nil
     }
 
     var dimensions: String? {
@@ -305,6 +304,9 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
 
     private func title(match: ClipboardSearchSnippet?, height: CGFloat) -> some View {
         HStack(spacing: ClipboardRowLayout.gap) {
+            if detail == nil, let image = row.image {
+                ClipboardRowThumbnail(image: image, theme: theme)
+            }
             rowTitle(match: match)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !row.sourceMatchRanges.isEmpty, detail == nil || row.kind == .image {
@@ -397,13 +399,17 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
 
     @ViewBuilder
     private func rowTitle(match: ClipboardSearchSnippet?) -> some View {
-        // An image keeps its own title. Only a matching search may show a one-line excerpt.
+        // A search hit replaces the compact caption, never the thumbnail.
         if row.kind == .image, detail != nil || (row.titleMatchRanges.isEmpty && match == nil) {
+            let dimensions = row.image?.dimensions
+            let fallback = detail != nil || dimensions == nil ? row.kind.displayName : nil
             HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Text(verbatim: row.image?.displayName ?? row.kind.displayName)
-                    .font(.system(size: 13.5, weight: detail == nil ? .regular : .medium))
-                    .truncationMode(.middle)
-                if let dimensions = row.image?.dimensions {
+                if let name = row.image?.displayName ?? fallback {
+                    Text(verbatim: name)
+                        .font(.system(size: 13.5, weight: detail == nil ? .regular : .medium))
+                        .truncationMode(.middle)
+                }
+                if let dimensions {
                     Text(verbatim: dimensions)
                         .font(ClipboardType.callout())
                         .monospacedDigit()
@@ -435,8 +441,6 @@ struct ClipboardRowView<MenuContent: View>: View, Equatable {
             colorSwatchTile(colorValue)
         } else if let bundleID = row.sourceAppBundleID, !bundleID.isEmpty {
             ClipboardRowAppIcon(bundleID: bundleID, fallbackSymbolName: fallbackSymbolName, theme: theme)
-        } else if let image = row.image, detail == nil {
-            ClipboardRowThumbnail(fileName: image.fileName, imageURL: image.url, isSelected: isSelected, theme: theme)
         } else {
             Image(systemName: fallbackSymbolName)
                 .font(.system(size: 15))
@@ -616,30 +620,32 @@ struct ClipboardRowAppIcon: View {
     }
 }
 
-struct ClipboardRowThumbnail: View {
-    let fileName: String
-    let imageURL: URL
-    let isSelected: Bool
+private struct ClipboardRowThumbnail: View {
+    let image: ClipboardRowImage
     let theme: ClipboardGlassTheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
-        ClipboardImageView(fileName: fileName, url: imageURL, size: .thumbnail) { displayImage in
+        let size = ClipboardRowLayout.thumbnail
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        ClipboardImageView(fileName: image.fileName, url: image.url, size: .thumbnail) { displayImage in
             if let displayImage {
                 Image(nsImage: displayImage)
                     .resizable()
                     .interpolation(.high)
-                    .scaledToFill()
+                    .scaledToFit()
             } else {
                 Image(systemName: "photo")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isSelected ? .primary : theme.secondaryText)
+                    .font(.system(size: 16))
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(width: size.width, height: size.height)
             }
         }
-        .frame(width: 20, height: 20)
         .background(theme.imageBackdropFill)
         .clipShape(shape)
         .overlay(shape.strokeBorder(theme.imageFrameBorder, lineWidth: 0.5))
+        // Keep the border on the image and the caption aligned, even while loading.
+        .frame(width: size.width, height: size.height)
+        .accessibilityHidden(true)
     }
 }
 

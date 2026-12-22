@@ -31,7 +31,8 @@ Press `⌥⇧V` in the prompt box, select the pinned prompt, and press `Space` t
 
 Start typing as soon as the panel opens. Press `Tab` to switch filters and `↑` / `↓` to select an item.
 
-- **Inline preview**: Click an item or press `Space` to expand it in place; press `Space` again to collapse it. Drag to select part of a short entry. For images, dimensions appear beside the title; hover over the thumbnail to see its format and file size, or click it for a larger view.
+- Click an item or press `Space` to **expand it in place**. Press `Space` again to collapse it. Drag to select part of a short entry.
+- Images show an **uncropped thumbnail and dimensions** in the list. Click the thumbnail to expand the entry. Hover over the expanded image to see its format and file size, or click it to zoom in.
 - **Full-text reader**: Long entries expand to a four-line summary in the list. Click **Preview Full Text** or press `⌘Y` to read in the same panel:
   - Click **AA** to adjust font size and line spacing.
   - Press `⌘F` to find text, and `⌘G` / `⇧⌘G` to jump between matches.
